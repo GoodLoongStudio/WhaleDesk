@@ -197,7 +197,7 @@ public:
 
         RECT initialBounds = InitialHarnessWindowRect();
         whaledesk::window_placement::Load(kHarnessPlacementValue, initialBounds, 640, 480);
-        hwnd_ = CreateWindowExW(0, kHarnessWindowClass, L"妙喵工作台 · DeepSeek Harness",
+        hwnd_ = CreateWindowExW(0, kHarnessWindowClass, L"鲸鱼工作台 · DeepSeek Harness",
                                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                 initialBounds.left, initialBounds.top,
                                 initialBounds.right - initialBounds.left,
@@ -205,7 +205,7 @@ public:
                                 nullptr, nullptr, instance_, this);
         if (!hwnd_) return false;
 
-        status_ = CreateWindowExW(0, L"EDIT", L"正在连接妙喵工作台…",
+        status_ = CreateWindowExW(0, L"EDIT", L"正在连接鲸鱼工作台…",
                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP |
                                       ES_MULTILINE | ES_CENTER | ES_READONLY | ES_NOHIDESEL,
                                   24, 24, 1100, 120, hwnd_, nullptr, instance_, nullptr);
@@ -231,7 +231,7 @@ public:
         }
 
         if (!LaunchBackgroundHarnessOwner()) {
-            SetStatus(L"妙喵工作台后台服务启动失败。" + HarnessLogHint());
+            SetStatus(L"鲸鱼工作台后台服务启动失败。" + HarnessLogHint());
             return true;
         }
 
@@ -311,14 +311,14 @@ private:
         if (harness_.ServiceReady()) {
             KillTimer(hwnd_, kReadyTimerId);
             harnessReady_ = true;
-            SetStatus(L"妙喵工作台已就绪，正在打开界面…");
+            SetStatus(L"鲸鱼工作台已就绪，正在打开界面…");
             NavigateIfReady();
             return;
         }
 
         if (!NamedMutexExists(kBackgroundMutexName)) {
             KillTimer(hwnd_, kReadyTimerId);
-            SetStatus(L"妙喵工作台后台服务在 Web UI 就绪前退出。" + HarnessLogHint());
+            SetStatus(L"鲸鱼工作台后台服务在 Web UI 就绪前退出。" + HarnessLogHint());
             return;
         }
 
@@ -331,7 +331,7 @@ private:
 
     void UpdateStartingStatus(ULONGLONG now) {
         const ULONGLONG elapsedSeconds = startedAt_ == 0 ? 0 : (now - startedAt_) / 1000;
-        std::wstring text = L"正在连接妙喵工作台… 已等待 " + std::to_wstring(elapsedSeconds) + L" 秒。";
+        std::wstring text = L"正在连接鲸鱼工作台… 已等待 " + std::to_wstring(elapsedSeconds) + L" 秒。";
         text += L"\r\nDeepSeek Harness 正在后台预热；关闭此窗口不会停止后台服务。";
         if (elapsedSeconds >= 45) text += L"\r\n启动时间异常偏长，请检查共享 RuntimeCache 和下方日志。";
         text += HarnessLogHint();
@@ -392,7 +392,7 @@ private:
         const std::wstring url = whaledesk::HarnessProcessManager::DefaultUrl();
         const HRESULT hr = webview_->Navigate(url.c_str());
         if (FAILED(hr)) {
-            SetStatus(L"打开妙喵工作台 Web UI 失败：" + HrText(hr));
+            SetStatus(L"打开鲸鱼工作台 Web UI 失败：" + HrText(hr));
             return;
         }
         navigated_ = true;
@@ -440,7 +440,7 @@ private:
 void ActivateExistingHarnessWindow() {
     const HWND existing = FindWindowW(kHarnessWindowClass, nullptr);
     if (!existing) return;
-    SetWindowTextW(existing, L"妙喵工作台 · DeepSeek Harness");
+    SetWindowTextW(existing, L"鲸鱼工作台 · DeepSeek Harness");
     ShowWindow(existing, SW_SHOWNORMAL);
     SetForegroundWindow(existing);
 }

@@ -204,7 +204,7 @@ struct DialogState {
         if (!creator::OpenConversation(CreatorKind(), window, &error)) {
             MessageBoxW(window,
                         error.empty() ? L"无法打开 AI 创作窗口。" : error.c_str(),
-                        L"妙喵 AI", MB_OK | MB_ICONERROR);
+                        L"鲸鱼 AI", MB_OK | MB_ICONERROR);
         }
     }
 };
@@ -322,8 +322,8 @@ bool ShowContentSkillBrowserDialog(
         WS_EX_DLGMODALFRAME,
         kSkillBrowserWindowClass,
         domain == ContentSkillBrowserDomain::Widget
-            ? L"妙喵 · 小组件创作 Skills"
-            : L"妙喵 · 壁纸创作 Skills",
+            ? L"鲸鱼 · 小组件创作 Skills"
+            : L"鲸鱼 · 壁纸创作 Skills",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME,
         CW_USEDEFAULT, CW_USEDEFAULT,
         outer.right - outer.left, outer.bottom - outer.top,

@@ -424,7 +424,7 @@ bool ContentWidgetInstanceStore::SelfTest() {
     const fs::path file = root / L"test.ini";
     ContentParameterValues original;
     original.emplace(L"opacity", 0.42);
-    original.emplace(L"title", std::wstring(L"妙喵 Content"));
+    original.emplace(L"title", std::wstring(L"鲸鱼 Content"));
     std::wstring error;
     const bool saved = SaveOverridesToPath(file, definition, original, &error);
 
@@ -445,7 +445,7 @@ bool ContentWidgetInstanceStore::SelfTest() {
     fs::remove_all(root, ec);
     if (!saved || decoded.size() != 2) return false;
     return std::get<double>(decoded.at(L"opacity")) == 0.42 &&
-           std::get<std::wstring>(decoded.at(L"title")) == L"妙喵 Content";
+           std::get<std::wstring>(decoded.at(L"title")) == L"鲸鱼 Content";
 }
 
 } // namespace whaledesk::content

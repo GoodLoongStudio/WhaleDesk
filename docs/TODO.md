@@ -433,7 +433,7 @@
     2. **预览窗口会在取消后照样弹出来（这半已修）**：`Stop()` 不终止 Pi 进程，`CleanupProcess()`（唯一 `TerminateProcess`）只在析构和换 provider 时调。而 `CreateWallpaperPreview` 写完沙盒后**阻塞式** `SendMessageTimeoutW` 通知主进程，主进程侧 `SearchPreviewBridgeProc` 原本**没有任何 turn 判断**，收到就 `ShowPreviewWindow` —— 于是取消之后桌面上可能留着一个用户被告知"已停止。"的轮次的预览窗，点一下"应用"就能改桌面。已加门：runtime 不忙就整个吞掉这次 COPYDATA。选**共享 runtime 的 Busy()** 而不是面板自己的 busy 标志，因为创作窗驱动的是同一个 runtime，按面板判断会把创作面合法产生的预览也误杀。代价是正常结束后才到的迟到预览也不弹窗了——弹在轮次结束之后本来就是困惑的，而 transcript 里的 artifact 路径照旧传达结果。**未修的部分**：`Stop()` 依然不终止进程。`CreateWallpaperPreview` 写完沙盒会**阻塞式** `SendMessageTimeoutW` 通知主进程，主进程侧 `SearchPreviewBridgeProc` 无任何 turn 门，会直接建出带"应用/拒绝"按钮的可见沙盒窗。于是取消之后桌面上可能留着一个用户被告知"已停止"的轮次的预览窗，点一下应用就能改桌面。
     3. ~~创作面**没有任何取消手段**~~：**已修**。原来 `SetBusy` 把发送按钮禁掉并改叫"生成中…"，生成中只剩"新对话"和关窗，两者都会通过共享 `gPiRuntime` 反过来取消对话面正在进行的轮次。现在发送按钮在忙时保持可用并显示"停止"，点击停当前轮，与对话面行为一致；`stopRequested` 让 `kRequestDone` 报"本轮已按你的要求停止"而不是那句会骗人的"本轮请求结束"。提示里明确写了"已经开始执行的操作可能已经完成，不会被撤销"——因为 `PiRuntime::Stop()` 只请求停止不终止 worker，光说"已停止"会让人以为副作用也停了。prompt EDIT 仍未子类化，Esc 在这面上依旧无效。
     4. `AskAsync` 里 `worker_ = std::jthread(...)` 的移动赋值会 join 旧 worker，而调用线程就是**UI 线程**；旧 worker 若卡在 `ReadLine` 的 1000ms 轮询或 `WaitForSingleObject(2000)`，整个界面会阻塞最多约 2 秒。
-    5. ~~`AskAsync` 对"已在忙"只回一句 `Pi Runtime 正忙`，调用方（创作面）把它当成"本轮生成已完成"提示给用户——请求根本没发出去。~~ **已修**：`kRequestDone` 识别该拒绝并改为"没有发出请求：妙喵正在处理对话窗口里的任务。等那边结束，或先在对话里停止，再试一次。"。这根因是创作面与对话面**共用一个 `PiRuntime` 却各有一个 busy 闩**，所以面板在跑时创作面的闩是空的、请求能进到 `AskAsync` 才被拒。测试把两边的字符串钉在一起（`PiRuntime` 发什么 / 创作面认什么），改名会立刻红，不会静默退化成继续说"已完成"。
+    5. ~~`AskAsync` 对"已在忙"只回一句 `Pi Runtime 正忙`，调用方（创作面）把它当成"本轮生成已完成"提示给用户——请求根本没发出去。~~ **已修**：`kRequestDone` 识别该拒绝并改为"没有发出请求：鲸鱼正在处理对话窗口里的任务。等那边结束，或先在对话里停止，再试一次。"。这根因是创作面与对话面**共用一个 `PiRuntime` 却各有一个 busy 闩**，所以面板在跑时创作面的闩是空的、请求能进到 `AskAsync` 才被拒。测试把两边的字符串钉在一起（`PiRuntime` 发什么 / 创作面认什么），改名会立刻红，不会静默退化成继续说"已完成"。
 
 ### CREATE-01 创作流程与上一可用结果保留
 
@@ -571,7 +571,7 @@
 
 - **本轮核验（2026-09-27，未勾选：需干净 x64 环境实装）**：
   - **三个正式目标里有一个会永久丢掉文件搜索，且未登记为已知限制。** 文件搜索走 client/server：`goz.exe` 只查询，真正读 NTFS MFT/USN 索引的 `gozd.exe` 必须以**提权的 Windows 服务**运行（`packaging/windows/installer.nsi:42` 的注释就是这条）。EXE 安装器做了：`installer.nsi:106` 调 `gozd.exe install`，`:110` 失败即 `Abort`。**MSIX 工作流完全没有这一动作**——`grep gozd|Goz|service .github/workflows/package-windows-x64-msix.yml` 零命中，而它确实通过 `stage.ps1:42-43` 把 `Goz\goz.exe` 和 `Goz\gozd.exe` 都放进去了。二进制在、服务没装，所以 MSIX 装完后 `GozSearch::Available()` 一路为 false。
-  - **后果不是白屏，是静默少一个主功能**：搜索框的三件事变成两件。UI 侧降级是诚实且做得好的——`SearchWindow.cpp:907` 会给一行"文件搜索未连接 / 当前仍可搜索应用；按 Enter 可交给妙喵 AI"，不会假装有结果。所以问题不在欺骗用户，在于**搜索框 headline 能力在 MSIX 上等于没有，而 `RC_KNOWN_LIMITATIONS.md` 里只字未提**。
+  - **后果不是白屏，是静默少一个主功能**：搜索框的三件事变成两件。UI 侧降级是诚实且做得好的——`SearchWindow.cpp:907` 会给一行"文件搜索未连接 / 当前仍可搜索应用；按 Enter 可交给鲸鱼 AI"，不会假装有结果。所以问题不在欺骗用户，在于**搜索框 headline 能力在 MSIX 上等于没有，而 `RC_KNOWN_LIMITATIONS.md` 里只字未提**。
   - **待确认的平台问题（本机无法回答）**：MSIX 在 Win11 上可以带 full-trust service（`desktop6:Service` 一类扩展），所以"MSIX 装不了服务"未必成立。需要分清是**有意不为**（MSIX 定位为受限目标）还是**漏做**。两种结论的下一步完全不同：有意则补进 `RC_KNOWN_LIMITATIONS.md` 并说明不进 RC 范围；漏做则补安装步骤。
   - 建议：在补之前，MSIX 这一目标不应被视为"三个 headline 能力齐全"来验收。
 

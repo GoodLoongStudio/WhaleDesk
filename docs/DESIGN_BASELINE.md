@@ -25,7 +25,7 @@ WhaleDesK
 
 ```text
 WhaleDesK Content Framework
-妙喵内容框架
+鲸鱼内容框架
 ```
 
 目标不是恢复旧式大型 Editor，而是把 Wallpaper / Widget 的内容从宿主代码中抽离为统一的 Package、Definition、Instance、Parameter、Scene Runtime 与 Capability 模型，让官方内容与用户内容使用同一套底层框架。

@@ -53,7 +53,7 @@ const wchar_t* KindLabel(ResultKind kind) {
     case ResultKind::App: return L"应用";
     case ResultKind::File: return L"文件";
     case ResultKind::Folder: return L"文件夹";
-    case ResultKind::Answer: return L"妙喵 AI";
+    case ResultKind::Answer: return L"鲸鱼 AI";
     case ResultKind::Status: return L"状态";
     }
     return L"";
@@ -268,7 +268,7 @@ bool SearchWindow::Create(bool showOnLaunch) {
     if (subtitleFormat_) subtitleFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
     hwnd_ = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"妙喵", WS_POPUP,
+        WS_EX_TOOLWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"鲸鱼", WS_POPUP,
         CW_USEDEFAULT, CW_USEDEFAULT, kWindowWidth, kCollapsedHeight,
         nullptr, nullptr, instance_, this);
     if (!hwnd_) {
@@ -319,7 +319,7 @@ bool SearchWindow::Create(bool showOnLaunch) {
             log::Warn(L"SearchWindow", hotkeyNotice +
                 L" Win32=" + std::to_wstring(primaryError));
         } else {
-            hotkeyNotice = L"全局快捷键均被其他程序占用，请使用托盘图标打开妙喵。";
+            hotkeyNotice = L"全局快捷键均被其他程序占用，请使用托盘图标打开鲸鱼。";
             log::Warn(L"SearchWindow", hotkeyNotice +
                 L" AltSpaceWin32=" + std::to_wstring(primaryError) +
                 L" FallbackWin32=" + std::to_wstring(GetLastError()));
@@ -393,7 +393,7 @@ bool SearchWindow::OpenContentCreator(creator::ContentCreatorKind kind) {
     SetExpanded(false);
 
     if (!creator::ShowContentCreatorDialog(instance_, hwnd_, l3_, kind)) {
-        SetStatus(L"妙喵 AI 创作窗口启动失败", L"窗口没有成功创建，请查看实时日志后重试。");
+        SetStatus(L"鲸鱼 AI 创作窗口启动失败", L"窗口没有成功创建，请查看实时日志后重试。");
         return false;
     }
 
@@ -540,7 +540,7 @@ void SearchWindow::AddTray() {
     tray_.uCallbackMessage = kTrayMessage;
     HICON packagedIcon = LoadWhaleWhaleTrayIcon();
     tray_.hIcon = packagedIcon ? packagedIcon : LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(tray_.szTip, L"妙喵");
+    wcscpy_s(tray_.szTip, L"鲸鱼");
     trayAdded_ = Shell_NotifyIconW(NIM_ADD, &tray_) != FALSE;
     if (packagedIcon) DestroyIcon(packagedIcon);
 }
@@ -564,7 +564,7 @@ void SearchWindow::HandleTray(UINT mouseMessage) {
     AppendMenuW(menu, MF_STRING, kTraySettings, L"设置");
     AppendMenuW(menu, MF_STRING, kTrayStartupSettings, L"开机启动设置");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kTrayExit, L"退出妙喵");
+    AppendMenuW(menu, MF_STRING, kTrayExit, L"退出鲸鱼");
 
     POINT point{};
     GetCursorPos(&point);
@@ -583,7 +583,7 @@ void SearchWindow::HandleTray(UINT mouseMessage) {
 void SearchWindow::OpenSettingsCenter() {
     if (l3_.Busy()) l3_.Stop();
     if (!ShowSettingsCenterWindow(instance_, hwnd_, l3_))
-        SetStatus(L"设置启动失败", L"无法创建妙喵设置窗口。");
+        SetStatus(L"设置启动失败", L"无法创建鲸鱼设置窗口。");
 }
 
 void SearchWindow::StartWindowsVoiceTyping() {
@@ -986,7 +986,7 @@ void SearchWindow::OnQueryChanged() {
 
     if (query.front() == L'/') {
         results_.push_back({
-            ResultKind::Status, L"妙喵命令",
+            ResultKind::Status, L"鲸鱼命令",
             L"按 Enter 执行 · /help 查看可用命令", L"", 0});
         Draw();
         return;
@@ -1027,8 +1027,8 @@ void SearchWindow::MergeResults() {
     const bool hasLocalResults = !results_.empty();
     if (!hasLocalResults && !currentQuery_.empty()) {
         results_.push_back({
-            ResultKind::Answer, L"询问妙喵 AI",
-            L"按 Enter 让妙喵处理「" + currentQuery_ + L"」", L"", 0});
+            ResultKind::Answer, L"询问鲸鱼 AI",
+            L"按 Enter 让鲸鱼处理「" + currentQuery_ + L"」", L"", 0});
 
         // 文件搜索那一桶的状态诊断。三岔 if/else 与三句文案原先都内联在下面 ——
         // 和排序、去重、代号算术是同一个病:住在要 `<windows.h>` 的文件里,本机一行
@@ -1113,7 +1113,7 @@ void SearchWindow::StartL3(const std::wstring& prompt) {
     SetExpanded(false);
 
     if (!ShowL3CliWindow(instance_, hwnd_, l3_, prompt)) {
-        SetStatus(L"妙喵 AI 启动失败", L"请检查模型配置后重试。");
+        SetStatus(L"鲸鱼 AI 启动失败", L"请检查模型配置后重试。");
         return;
     }
 
@@ -1401,7 +1401,7 @@ void SearchWindow::Draw() {
                 queryLayout.Get(), textBrush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     } else {
-        static constexpr wchar_t placeholder[] = L"搜索应用、文件或妙喵 AI";
+        static constexpr wchar_t placeholder[] = L"搜索应用、文件或鲸鱼 AI";
         const float placeholderX = static_cast<float>(kEditLeft) + (editFocused_ ? 6.0f : 0.0f);
         renderTarget_->DrawText(
             placeholder, static_cast<UINT32>(std::size(placeholder) - 1), inputFormat_.Get(),
@@ -1443,8 +1443,8 @@ void SearchWindow::Draw() {
     if (expanded_ && results_.empty()) {
         const std::wstring title = currentQuery_.empty() ? L"开始搜索" : L"没有本地结果";
         const std::wstring hint = currentQuery_.empty()
-            ? L"搜索应用、文件，或点击右侧星光进入妙喵 AI"
-            : L"按 Enter 交给妙喵 AI · Ctrl + Enter 强制进入妙喵 AI";
+            ? L"搜索应用、文件，或点击右侧星光进入鲸鱼 AI"
+            : L"按 Enter 交给鲸鱼 AI · Ctrl + Enter 强制进入鲸鱼 AI";
 
         renderTarget_->DrawText(
             title.c_str(), static_cast<UINT32>(title.size()), titleFormat_.Get(),

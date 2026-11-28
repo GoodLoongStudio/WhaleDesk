@@ -205,7 +205,7 @@ desktop::DesktopControlResult RunGoldenPath() {
     if (!wallpaper.success) return wallpaper;
     auto widgets = EnsureShowcaseWidgets();
     if (!widgets.success) return widgets;
-    return {true, L"演示桌面已就绪：妙喵云境动态壁纸 + 玻璃时钟、今日待办、玻璃天气。按 Alt+Space 可继续和妙喵聊天。"};
+    return {true, L"演示桌面已就绪：鲸鱼云境动态壁纸 + 玻璃时钟、今日待办、玻璃天气。按 Alt+Space 可继续和鲸鱼聊天。"};
 }
 
 bool TryHandleDemoPrompt(std::wstring_view prompt, std::wstring* reply) {
@@ -228,7 +228,7 @@ bool TryHandleDemoPrompt(std::wstring_view prompt, std::wstring* reply) {
     }) && lower.size() <= 12;
 
     if (greeting) {
-        *reply = L"在。我是妙喵。还没配置 API Key 时也能先体验桌面："
+        *reply = L"在。我是鲸鱼。还没配置 API Key 时也能先体验桌面："
                  L"可以说「给我一个动态壁纸」「右上角加个待办小组件」，也可以说「一键体验」。";
         return true;
     }
@@ -294,10 +294,10 @@ void OfferGoldenPath(HWND owner, bool quietStatus) {
     const int choice = MessageBoxW(
         owner,
         L"立即布置演示桌面？\r\n\r\n"
-        L"• 应用 妙喵云境动态壁纸\r\n"
+        L"• 应用 鲸鱼云境动态壁纸\r\n"
         L"• 添加三款小组件（玻璃时钟 / 今日待办 / 玻璃天气）\r\n\r\n"
         L"无需 API Key。之后可用 Alt+Space 继续体验。",
-        L"妙喵 · 一键体验",
+        L"鲸鱼 · 一键体验",
         MB_OKCANCEL | MB_ICONINFORMATION | MB_DEFBUTTON1);
     if (choice != IDOK) return;
 
@@ -307,7 +307,7 @@ void OfferGoldenPath(HWND owner, bool quietStatus) {
     if (quietStatus && result.success) return;
     MessageBoxW(owner,
                 result.success ? result.message.c_str() : (L"未能完成演示：\r\n" + result.message).c_str(),
-                L"妙喵",
+                L"鲸鱼",
                 result.success ? MB_OK | MB_ICONINFORMATION : MB_OK | MB_ICONWARNING);
 }
 
@@ -316,11 +316,11 @@ void MaybeShowFirstRun(HWND owner) {
 
     const int choice = MessageBoxW(
         owner,
-        L"欢迎使用妙喵 — 会说话的动态桌面。\r\n\r\n"
+        L"欢迎使用鲸鱼 — 会说话的动态桌面。\r\n\r\n"
         L"快捷键 Alt+Space 打开搜索与 AI。\r\n"
         L"现在可以一键体验动态壁纸和桌面小组件（无需 API Key）。\r\n\r\n"
         L"选择「确定」立即体验，「取消」稍后再说。",
-        L"妙喵",
+        L"鲸鱼",
         MB_OKCANCEL | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
 
     MarkFirstRunCompleted();

@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 constexpr std::array<BuiltinWallpaperDefinition, 3> kRuntimeWallpapers{{
     {L"scene-aurora", L"aurora", L"aurora_flow", L"WhaleCloud.mdwall",
      L"content:com.goodloong.whaledesk.theme.whale-cloud",
-     L"妙喵云境", L"云端妙喵 · 星光花瓣"},
+     L"鲸鱼云境", L"云端鲸鱼 · 星光花瓣"},
     {L"scene-neon", L"neon", L"neon_flow", L"NeonCity.mdwall",
      L"content:com.goodloong.whaledesk.theme.neon-city",
      L"霓虹之城", L"未来都市 · 雨夜光轨"},
@@ -36,7 +36,7 @@ constexpr std::array<BuiltinWallpaperDefinition, 3> kRuntimeWallpapers{{
 constexpr std::array<BuiltinWallpaperDefinition, 3> kLibraryWallpapers{{
     {L"content:com.goodloong.whaledesk.theme.whale-cloud", L"aurora", L"aurora_flow", L"WhaleCloud.mdwall",
      L"content:com.goodloong.whaledesk.theme.whale-cloud",
-     L"妙喵云境", L"云端妙喵 · 星光花瓣"},
+     L"鲸鱼云境", L"云端鲸鱼 · 星光花瓣"},
     {L"content:com.goodloong.whaledesk.theme.neon-city", L"neon", L"neon_flow", L"NeonCity.mdwall",
      L"content:com.goodloong.whaledesk.theme.neon-city",
      L"霓虹之城", L"未来都市 · 雨夜光轨"},
@@ -131,11 +131,11 @@ bool UnicodeProfileRoundTripSelfTest() noexcept {
     bool ok = std::wstring_view(buffer) == L"中文主题标题";
 
     // Exercise Unicode user text in both values and Profile section/key names.
-    ok = WritePrivateProfileStringW(L"主题", L"作者", L"妙喵作者 · Grüße", path.c_str()) != FALSE && ok;
+    ok = WritePrivateProfileStringW(L"主题", L"作者", L"鲸鱼作者 · Grüße", path.c_str()) != FALSE && ok;
     WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
     buffer[0] = L'\0';
     GetPrivateProfileStringW(L"主题", L"作者", L"", buffer, bufferCount, path.c_str());
-    ok = std::wstring_view(buffer) == L"妙喵作者 · Grüße" && ok;
+    ok = std::wstring_view(buffer) == L"鲸鱼作者 · Grüße" && ok;
 
     // User wallpaper paths are persisted through the same Profile API. Include
     // Chinese, German and a non-BMP character so the self-test catches any

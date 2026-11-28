@@ -10,7 +10,7 @@
 
 ## 1. 命名与目标
 
-正式命名：**Whale Scene Engine（妙喵场景引擎）**。
+正式命名：**Whale Scene Engine（鲸鱼场景引擎）**。
 
 它不是 Wallpaper Editor 或 Widget Editor，而是 Wallpaper 与 Widget 共用的可编程内容引擎。目标是承载 Wallpaper Engine 级动态桌面效果，同时天然适合 AI 生成内容。
 

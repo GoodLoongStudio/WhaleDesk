@@ -1,4 +1,4 @@
-# WhaleDesK Content Framework（妙喵内容框架）
+# WhaleDesK Content Framework（鲸鱼内容框架）
 
 - 状态：内容框架技术契约；阶段性“下一步”描述保留为建设背景，当前排期见开发路线
 - 日期：2026-09-05
@@ -18,7 +18,7 @@
 
 ```text
 WhaleDesK Content Framework
-妙喵内容框架
+鲸鱼内容框架
 ```
 
 它是产品级总称，不叫 Wallpaper Editor、Widget Editor，也不叫 Scene Editor。

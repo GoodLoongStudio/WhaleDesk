@@ -217,7 +217,7 @@ void PaintGlassClock(const NativeWidgetPaintContext& ctx) {
     auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.98f);
     auto muted = Brush(ctx.target, 0.84f, 0.92f, 1.0f, 0.84f);
     DrawCatMark(ctx.target, 25.0f * s, 25.0f * s, 0.72f * s, muted.Get());
-    Text(ctx.target, ctx.dwrite, L"妙喵", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
+    Text(ctx.target, ctx.dwrite, L"鲸鱼", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
          39.0f * s, 16.0f * s, 90.0f * s, 24.0f * s);
 
@@ -276,7 +276,7 @@ void PaintWeatherGlass(const NativeWidgetPaintContext& ctx) {
         location.resize(23);
         location += L"…";
     }
-    const std::wstring header = L"妙喵 · " + location;
+    const std::wstring header = L"鲸鱼 · " + location;
     const float headerSize = NativeWidgetTextSize(location.size() > 18 ? 11.5f : 13.0f, s, 12.0f, 30.0f);
     Text(ctx.target, ctx.dwrite, header, headerSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
          39.0f * s, 14.0f * s, ctx.width * 0.62f, 25.0f * s);
@@ -387,7 +387,7 @@ void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
     auto teal = Brush(ctx.target, 0.34f, 0.98f, 0.82f, 0.96f);
     auto amber = Brush(ctx.target, 1.0f, 0.67f, 0.28f, 0.96f);
     DrawCatMark(ctx.target, 24.0f * s, 24.0f * s, 0.7f * s, muted.Get());
-    Text(ctx.target, ctx.dwrite, L"妙喵", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
+    Text(ctx.target, ctx.dwrite, L"鲸鱼", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
          39.0f * s, 15.0f * s, 90.0f * s, 24.0f * s);
     Text(ctx.target, ctx.dwrite, L"今日待办", NativeWidgetTextSize(24.0f, s, 21.0f, 52.0f),

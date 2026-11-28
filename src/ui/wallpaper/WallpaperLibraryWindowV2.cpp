@@ -524,7 +524,7 @@ struct WallpaperLibraryWindow::Impl {
             MessageBoxW(
                 window,
                 error.empty() ? L"无法打开 AI 创作窗口。" : error.c_str(),
-                L"妙喵 AI", MB_OK | MB_ICONERROR);
+                L"鲸鱼 AI", MB_OK | MB_ICONERROR);
             return;
         }
         SetStatus(page == Page::Widgets
@@ -1285,7 +1285,7 @@ struct WallpaperLibraryWindow::Impl {
         std::wstring error;
         if (!library->SetFavorite(selected->id, !selected->favorite, &error)) {
             whaledesk::log::Error(L"UI.Library", L"收藏操作失败: " + error);
-            MessageBoxW(window, error.c_str(), L"妙喵", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, error.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
             return;
         }
         selectedWallpaperId = selected->id;
@@ -1296,12 +1296,12 @@ struct WallpaperLibraryWindow::Impl {
         const auto selected = SelectedWallpaper();
         if (!selected || !library || selected->kind == LibraryWallpaperKind::Scene) return;
         whaledesk::log::Info(L"UI.Library", L"用户请求移除壁纸: \"" + selected->title + L"\" (id=" + selected->id + L")");
-        if (MessageBoxW(window, (L"从桌面库移除“" + selected->title + L"”？").c_str(), L"妙喵",
+        if (MessageBoxW(window, (L"从桌面库移除“" + selected->title + L"”？").c_str(), L"鲸鱼",
                         MB_YESNO | MB_ICONQUESTION) != IDYES) return;
         std::wstring error;
         if (!library->Remove(selected->id, selected->managedCopy, &error)) {
             whaledesk::log::Error(L"UI.Library", L"移除壁纸失败: " + error);
-            MessageBoxW(window, error.c_str(), L"妙喵", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, error.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
             return;
         }
         whaledesk::log::Info(L"UI.Library", L"成功移除壁纸: " + selected->id);
@@ -1316,7 +1316,7 @@ struct WallpaperLibraryWindow::Impl {
         auto imported = library->ImportFile(path, {}, &error);
         if (!imported) {
             whaledesk::log::Error(L"UI.Library", L"导入失败: " + error);
-            MessageBoxW(window, error.empty() ? L"导入失败。" : error.c_str(), L"妙喵", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, error.empty() ? L"导入失败。" : error.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
             return;
         }
         whaledesk::log::Info(L"UI.Library", L"导入成功: \"" + imported->title + L"\" (id=" + imported->id + L")");
@@ -1373,7 +1373,7 @@ struct WallpaperLibraryWindow::Impl {
         std::wstring error;
         auto imported = library->ImportWebUrl(url, {}, &error);
         if (!imported) {
-            MessageBoxW(window, error.empty() ? L"Web URL 导入失败。" : error.c_str(), L"妙喵", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, error.empty() ? L"Web URL 导入失败。" : error.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
             return;
         }
         selectedWallpaperId = imported->id;
@@ -1403,7 +1403,7 @@ struct WallpaperLibraryWindow::Impl {
         const auto result = widgetController.CreatePreset(preset, PrimaryMonitorId(), &created);
         if (!result.success) {
             whaledesk::log::Error(L"UI.Widgets", L"创建小组件预设失败: " + result.message);
-            MessageBoxW(window, result.message.empty() ? L"创建小组件失败。" : result.message.c_str(), L"妙喵", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, result.message.empty() ? L"创建小组件失败。" : result.message.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
             return;
         }
         whaledesk::log::Info(L"UI.Widgets", L"成功创建小组件: \"" + created.title + L"\" (id=" + created.id + L")");
@@ -1473,7 +1473,7 @@ struct WallpaperLibraryWindow::Impl {
         const auto result = widgetController.SetEnabled(current->id, target);
         whaledesk::log::Info(L"UI.Widgets", L"切换小组件启停结果: " + result.message);
         if (!result.success) {
-            MessageBoxW(window, result.message.empty() ? L"更新小组件失败。" : result.message.c_str(), L"妙喵", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, result.message.empty() ? L"更新小组件失败。" : result.message.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
             return;
         }
         selectedWidgetId = current->id;
@@ -1484,12 +1484,12 @@ struct WallpaperLibraryWindow::Impl {
         const auto current = SelectedWidget();
         if (!current) return;
         whaledesk::log::Info(L"UI.Widgets", L"用户请求删除小组件: \"" + current->title + L"\" (id=" + current->id + L")");
-        if (MessageBoxW(window, (L"删除小组件“" + current->title + L"”？").c_str(), L"妙喵",
+        if (MessageBoxW(window, (L"删除小组件“" + current->title + L"”？").c_str(), L"鲸鱼",
                         MB_YESNO | MB_ICONQUESTION) != IDYES) return;
         const auto result = widgetController.Remove(current->id);
         whaledesk::log::Info(L"UI.Widgets", L"删除小组件结果: " + result.message);
         if (!result.success) {
-            MessageBoxW(window, result.message.empty() ? L"删除小组件失败。" : result.message.c_str(), L"妙喵", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, result.message.empty() ? L"删除小组件失败。" : result.message.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
             return;
         }
         selectedWidgetId.clear();
@@ -1998,7 +1998,7 @@ struct WallpaperLibraryWindow::Impl {
                 DesktopWidget created;
                 const auto result = self->widgetController.CreateClock(self->PrimaryMonitorId(), &created);
                 if (!result.success) {
-                    MessageBoxW(self->window, result.message.empty() ? L"创建小组件失败。" : result.message.c_str(), L"妙喵", MB_OK | MB_ICONERROR);
+                    MessageBoxW(self->window, result.message.empty() ? L"创建小组件失败。" : result.message.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
                 } else {
                     self->selectedWidgetId = created.id;
                     self->RefreshWidgets();
@@ -2082,7 +2082,7 @@ struct WallpaperLibraryWindow::Impl {
         gridClass.style = CS_DBLCLKS;
         if (!RegisterClassExW(&gridClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
-        window = CreateWindowExW(WS_EX_APPWINDOW, kLibraryWindowClass, L"妙喵",
+        window = CreateWindowExW(WS_EX_APPWINDOW, kLibraryWindowClass, L"鲸鱼",
                                  WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                  CW_USEDEFAULT, CW_USEDEFAULT, S(1160), S(790),
                                  nullptr, nullptr, instance, this);
@@ -2104,7 +2104,7 @@ struct WallpaperLibraryWindow::Impl {
                                         window, ControlId(id), instance, nullptr), bodyFont);
         };
 
-        title = label(L"妙喵", brandFont);
+        title = label(L"鲸鱼", brandFont);
         sectionTitle = label(L"壁纸库", titleFont);
         search = font(CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                                      0, 0, 10, 10, window, ControlId(kSearchId), instance, nullptr), bodyFont);

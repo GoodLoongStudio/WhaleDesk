@@ -12,7 +12,7 @@ WhaleDesK 分成两部分：
 Windows PC
   └─ WhaleDesK
       ├─ 搜索
-      ├─ 妙喵 AI
+      ├─ 鲸鱼 AI
       ├─ 动态壁纸
       ├─ Widget
       └─ Agent Skills
@@ -115,7 +115,7 @@ WhaleDesK 支持保存多套 API。
 
 - 探测到模型；
 - 在 Model 下拉框选择模型；
-- 妙喵 AI 正常回复；
+- 鲸鱼 AI 正常回复；
 - AI 壁纸 / Widget 创作窗口正常调用对应模型。
 
 ## 四、StepFun 云端配置示例
@@ -137,7 +137,7 @@ API Key：用户自己的 StepFun Key
 最简单的演示顺序：
 
 1. 在 API 配置中心选择“本地 DGX Spark”；
-2. 打开妙喵 AI；
+2. 打开鲸鱼 AI；
 3. 询问一个普通问题，确认本地模型可以回复；
 4. 输入“帮我做一个动态壁纸”；
 5. Agent 读取壁纸 Skill；

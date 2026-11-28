@@ -120,7 +120,7 @@ private:
         window_ = CreateWindowExW(
             WS_EX_APPWINDOW,
             kClassName,
-            L"妙喵 · 实时运行调试日志控制台 (持续输出 / 支持选择与复制)",
+            L"鲸鱼 · 实时运行调试日志控制台 (持续输出 / 支持选择与复制)",
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT, CW_USEDEFAULT, S(920), S(600),
             nullptr, nullptr, instance_, this);

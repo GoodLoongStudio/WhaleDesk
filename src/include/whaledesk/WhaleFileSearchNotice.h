@@ -46,7 +46,7 @@ const std::wstring& FileSearchNoticeTitle(FileSearchNotice notice) noexcept;
 // 文案受一条不变式约束:**不许断言输入没有建立的事实**。"已连接"只在
 // 真的拿到过一次成功回包时才说,而那不是这里的任何一个输入能证明的 ——
 // 这里的输入只证明"客户端二进制在"。所以 QueryFailed 说的是这次没拿到结果,
-// 以及下一步按 Enter 可以交给妙喵 AI,不提连接状态。
+// 以及下一步按 Enter 可以交给鲸鱼 AI,不提连接状态。
 const std::wstring& FileSearchNoticeDetail(FileSearchNotice notice) noexcept;
 
 } // namespace whaledesk

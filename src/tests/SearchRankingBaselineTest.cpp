@@ -56,8 +56,8 @@ std::vector<SearchRankEntry> BaselineIndex() {
         {L"日历", L"calendar outlook", L"Outlook.exe", L"Windows"},
         {L"邮件", L"mail outlook", L"Outlook.exe", L"邮件"},
         {L"时钟", L"clock alarm", L"Clock.exe", L"Windows"},
-        {L"妙喵壁纸", L"whaledesk wallpaper", L"WhaleDesK.exe", L"桌面"},
-        {L"妙喵壁纸设置", L"whaledesk settings", L"WhaleDesK.exe", L"桌面"},
+        {L"鲸鱼壁纸", L"whaledesk wallpaper", L"WhaleDesK.exe", L"桌面"},
+        {L"鲸鱼壁纸设置", L"whaledesk settings", L"WhaleDesK.exe", L"桌面"},
         // 同名不同目标:两分钟uild it up 的重复项,用来钉去重与稳定序。
         {L"Steam", L"steam games", L"Steam.exe", L"游戏"},
         {L"Steam 客户端", L"steam client", L"Steam.exe", L"游戏"},

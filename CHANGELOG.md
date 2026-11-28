@@ -1052,7 +1052,7 @@ shim 存在两份(js 源真相 + cpp 逐字节副本),`scripts/verify-web-audio-
 ### 新增
 
 - WhaleDesK 桌面底座：Search / AI / Settings 主程序、Wallpaper 运行时、DeepSeek Harness 独立 WebView2 宿主
-- 妙喵（WhaleWhale）应用图标，x64 与 ARM64 双架构构建
+- 鲸鱼（WhaleWhale）应用图标，x64 与 ARM64 双架构构建
 - Windows ARM64 打包流水线
 - 路径安全的构建 / 安装契约：外部短路径 staging，源码树内构建目录一律拒绝
 - Runtime V3 统一 DSH 与 Pi Agent workspace，浅层 CMake install staging

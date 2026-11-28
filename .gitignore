@@ -111,3 +111,6 @@ logs/.codely-cli/
 tests/extracted-image-provider.mts
 # Same for the OpenAI image shim extractor.
 tests/extracted-image-openai-shim.mjs
+
+# Local working notes / agent memory, not part of the product.
+/.workbuddy/

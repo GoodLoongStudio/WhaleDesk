@@ -16,9 +16,9 @@ WhaleDesK 的目标不是堆出最多功能，而是成为一个用户愿意每�
 
 用户主要感知三个界面：
 
-1. 顶部搜索框：应用搜索、文件搜索、进入妙喵 AI；
+1. 顶部搜索框：应用搜索、文件搜索、进入鲸鱼 AI；
 2. 动态桌面：Wallpaper、Widgets、Content Framework 与 AI 创作内容；
-3. 妙喵 AI / DeepSeek Harness：持续助手与专业工作台。
+3. 鲸鱼 AI / DeepSeek Harness：持续助手与专业工作台。
 
 新增必达目标：**Wallpaper Engine 级壁纸、macOS 级组件、专业 AI 创作**。底层能力与 AI 知识/样例/评测同步交付。完整目标与 S0～S7 出口见总体规划；本面板是唯一执行队列。
 
@@ -65,7 +65,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 | Wallpaper | 约 80% | Scene/Image/Video/Web 主链存在，真实生命周期验收仍不足 |
 | Widgets | 约 85% | Native Host、三内置组件、Content Widget、PaintReady 已有 |
 | Search | 约 80% | App + Goz 文件搜索已通，排序与异常恢复还需数据化 |
-| 妙喵 AI | 约 80% | Pi/Provider/多会话/持久化已成型，交互与恢复继续打磨 |
+| 鲸鱼 AI | 约 80% | Pi/Provider/多会话/持久化已成型，交互与恢复继续打磨 |
 | AI Content Creator | 约 75% | 壁纸/组件生成、预览、应用主链存在，质量与 E2E 需系统验收 |
 | Content Framework | 约 80% | Definition/Instance/Package/Parameter/Scene 主体已落地 |
 | Scene Runtime | 约 65% | 2D 主链较完整，输入/音频/沙箱/更深 GPU 能力未完全闭环 |
@@ -112,7 +112,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 | SEARCH-04 | 🟡 | Goz 服务故障自动恢复 | 是 | 服务未就绪/退出后可诊断并恢复，不丢 App Search。**"可诊断"那一半已落地并修掉一句误导用户的诊断**：三桶状态与三句文案提成 `WhaleFileSearchNotice`（24 项断言 + 反空洞自检 + 文案不变量 + 8 处变异全红）；原来说"文件索引已连接，但本次查询失败"，而它键的状态只证明 goz.exe 客户端二进制装着 —— 服务没起来时照样为真，于是把"服务没起来"说成了"查询出错"，排查方向被引反（见下）。**"可恢复"那一半（`EnsurePipeAvailable` 起服务 + 轮询）仍未提纯**，不丢 App Search 也已由 `MergeResults` 的顺序保证但没回归 **"可恢复"那一半也已落地**:`EnsurePipeAvailable` 一路上看得见每个环节(SCM 打不打得开、服务在不在、状态是什么、StartService 成没成、等到没有),但此前**每一步都当场丢掉、只回一个 bool** —— 于是 `WhaleFileSearchNotice` 的第三桶只能说"可能服务没起来,也可能查询超时",一句诚实的猜测而不是诊断。判定提成 `WhaleGozRecovery`(61 项断言 + 8 处变异全红),观测经出参交出来,提示行在失败那一桶追加真正的原因。**顺带修了三处**:① 轮询从 `do{...}while` 改成先判再睡 —— 原来 `waitMs==0` 也会先睡满 100ms;② 不再对 `START_PENDING` 的服务叫 `StartService`(会拿到 `ERROR_SERVICE_ALREADY_RUNNING`,而返回值一律被忽略,于是"其实已经在起"被记成"启动被拒绝",用户看到假的原因);③ `ServiceMissing`(要装 gozd)与 `AccessDenied`(要提权)分开 —— 上一版都报成"没连上",而下一步完全相反。**真机恢复仍未验：Windows 升级/ resume 后 gozd 被留停着，只有真机能造出这个状态** |
 | SEARCH-05 | 🟡 | Search → AI 连续上下文 | 是 | 搜索无结果或主动转 AI 时，原查询自然成为对话上下文。**交接那一一下已修掉一个用户看得见的缺陷并提成可测策略**：面板已开且正忙/等确认时，搜索框那段词以前**整段消失**（不进输入框也不发出），现在非空的词永不丢下 —— 空闲照旧当场发，忙时只填进输入框（见下）。**"搜索无结果时自动转 AI"那半与跨重启的会话延续仍待查** |
 
-## 7. P1 — 妙喵 AI
+## 7. P1 — 鲸鱼 AI
 
 | ID | 状态 | 任务 | 自动推进 | 完成标准 |
 | --- | --- | --- | --- | --- |
@@ -1002,7 +1002,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 ### 本轮推进记录（2026-10-04 再续十六，SEARCH-05：搜索框那段词整段消失）
 
 - 代码提交：本次。
-- **缺陷**：用户在搜索框打一段话按 Enter 交给妙喵 AI。`ShowL3CliWindow` 有两条路 ——
+- **缺陷**：用户在搜索框打一段话按 Enter 交给鲸鱼 AI。`ShowL3CliWindow` 有两条路 ——
   面板已开（复用）与新建。复用那一路原来是：
 
       if (!Trim(initialPrompt).empty() && !busy && !pendingConfirmation) {

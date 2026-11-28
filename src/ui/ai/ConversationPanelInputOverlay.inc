@@ -278,7 +278,7 @@ void ApplySemanticActivity(ConversationState& state, const PiActivityEvent& even
         state.activity.visible = true;
         state.activity.failed = false;
         state.activity.title = L"正在重试";
-        state.activity.detail = event.message.empty() ? L"服务暂时没有响应，妙喵正在自动恢复" : event.message;
+        state.activity.detail = event.message.empty() ? L"服务暂时没有响应，鲸鱼正在自动恢复" : event.message;
         break;
     case PiActivityKind::Recovered:
         state.activity.visible = true;
@@ -420,7 +420,7 @@ LRESULT CALLBACK ConversationOverlayPanelProc(HWND hwnd, UINT message, WPARAM wP
         // id, and PiRuntime::Stop() does not join its worker -- so a tool event
         // emitted just before the stop is noticed still gets posted. Without this
         // gate the card comes back on a finished turn, showing "正在继续 /
-        // 妙喵正在处理下一步" next to a header that says 在线: exactly the
+        // 鲸鱼正在处理下一步" next to a header that says 在线: exactly the
         // "已结束仍执行中" state AI-02 forbids.
         if (payload && state && state->busy && state->activeRuntime == ActiveRuntime::Pi) {
             ApplySemanticActivity(*state, payload->event);

@@ -172,7 +172,7 @@
           "id": "component://brand/text",
           "kind": "textRenderer",
           "properties": [
-            {"name": "value", "type": "string", "default": "妙喵"},
+            {"name": "value", "type": "string", "default": "鲸鱼"},
             {"name": "fontSize", "type": "float", "default": 14.0},
             {"name": "color", "type": "color", "default": [0.88, 0.95, 1.0, 1.0]},
             {"name": "opacity", "type": "float", "default": 1.0},

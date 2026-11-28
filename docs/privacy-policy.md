@@ -1,8 +1,8 @@
-# 妙喵 WhaleDesK 隐私政策
+# 鲸鱼 WhaleDesK 隐私政策
 
 *最后更新：2026 年 9 月 20 日*
 
-本政策适用于 Microsoft Windows 上的妙喵 WhaleDesK 桌面应用（"本应用"，产品名：WhaleDesK；发布者：GoodLoongStudio）。
+本政策适用于 Microsoft Windows 上的鲸鱼 WhaleDesK 桌面应用（"本应用"，产品名：WhaleDesK；发布者：GoodLoongStudio）。
 
 **一句话总结：本应用无账号、无遥测、无广告。你的数据只在你的设备、你自己的局域网、与你自己选择的 AI 服务商之间流动 —— 三者都不经过 GoodLoongStudio。**
 

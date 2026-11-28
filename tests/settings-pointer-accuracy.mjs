@@ -6,7 +6,7 @@ const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
 
 // The API configuration page is a left-sidebar nav tab labelled "API 配置", reached
 // from the tray's 设置. Several user-facing strings point somewhere else instead:
-// "右上角 AI 设置" (a corner with nothing in it) and "设置 →「妙喵 AI」" (a tab that
+// "右上角 AI 设置" (a corner with nothing in it) and "设置 →「鲸鱼 AI」" (a tab that
 // does not exist). The worst of them is the "未配置 API Key" error, which fires at
 // exactly the moment a user is blocked and needs correct directions.
 //
@@ -36,7 +36,7 @@ const ROUTE = "托盘右键 → 设置 → 左侧「API 配置」";
 // Wrong destinations: a nonexistent corner entry, and a nonexistent nav tab.
 const BAD = [
   [/右上角[^"]{0,16}(AI 设置|设置)/g, "右上角 (a top-right AI settings entry that does not exist)"],
-  [/设置[^"]{0,12}「妙喵 AI」/g, "设置 →「妙喵 AI」 (there is no such nav tab)"],
+  [/设置[^"]{0,12}「鲸鱼 AI」/g, "设置 →「鲸鱼 AI」 (there is no such nav tab)"],
 ];
 
 const offenders = [];

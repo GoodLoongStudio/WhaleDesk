@@ -1236,7 +1236,7 @@
 ### P2-0 DGX Spark 节点已连通并跑起第一个本地模型 ✅(2026-09-22)
 
 - **依据**:`LOCAL_AI_DEPLOYMENT.md` §0 / §1;队内节点《登录信息表.xlsx》
-- **已打通**:节点 `gx10-9e57`(妙喵爱美丽),`ssh -p 6017 asus_gx10@61.172.235.130`。
+- **已打通**:节点 `gx10-9e57`(鲸鱼爱美丽),`ssh -p 6017 asus_gx10@61.172.235.130`。
   DGX OS 7.5.0 / GB10 / 128 GB 统一内存 / 916 GB NVMe(余 769 GB)/ 20 核。
   **部署零下载** —— 节点上已有 `~/envs/vllm`(vllm 0.28.0 / torch 2.13.0+cu130)与
   `~/models/Nemotron-3.5-Lightning-30B-A3B-NVFP4`(21 GB,52 shard,NVFP4 混合精度)。

@@ -1486,7 +1486,7 @@ struct DialogState {
         SetBusy(false);
         SetWindowTextW(resultNote,
             L"已停止本轮生成。已经开始执行的操作可能已经完成，不会被撤销。");
-        AppendTranscript(L"\r\n\r\n妙喵：本轮已停止。\r\n");
+        AppendTranscript(L"\r\n\r\n鲸鱼：本轮已停止。\r\n");
     }
 
     content::ContentKind ExpectedKind() const noexcept {
@@ -1799,7 +1799,7 @@ struct DialogState {
         std::wstring error;
         if (!content::WhaleContentPackage::Load(generatedPackage, &package, &error)) {
             MessageBoxW(window, error.empty() ? L"内容包预览校验失败。" : error.c_str(),
-                        L"妙喵 AI", MB_OK | MB_ICONERROR);
+                        L"鲸鱼 AI", MB_OK | MB_ICONERROR);
             return false;
         }
 
@@ -1816,7 +1816,7 @@ struct DialogState {
         MessageBoxW(window,
                     L"该内容包没有可直接打开的 manifest.preview，已打开内容包目录。"
                     L"\n生成内容仍需在应用前由你确认。",
-                    L"妙喵 AI · Preview-first", MB_OK | MB_ICONINFORMATION);
+                    L"鲸鱼 AI · Preview-first", MB_OK | MB_ICONINFORMATION);
         return true;
     }
 
@@ -1839,7 +1839,7 @@ struct DialogState {
         if (!result.success || inspected.kind != kind) {
             MessageBoxW(window,
                         result.message.empty() ? L"生成内容包校验失败。" : result.message.c_str(),
-                        L"妙喵 AI", MB_OK | MB_ICONERROR);
+                        L"鲸鱼 AI", MB_OK | MB_ICONERROR);
             SetValidationFailure(package, result.success
                 ? L"生成的内容包类型与当前模式不符。"
                 : (result.message.empty() ? L"内容包校验失败，但校验器没有给出原因。" : result.message));
@@ -1866,7 +1866,7 @@ struct DialogState {
             if (!result.success) {
                 MessageBoxW(window,
                             result.message.empty() ? L"加入内容库失败。" : result.message.c_str(),
-                            L"妙喵 AI", MB_OK | MB_ICONERROR);
+                            L"鲸鱼 AI", MB_OK | MB_ICONERROR);
                 return false;
             }
         }
@@ -1898,7 +1898,7 @@ struct DialogState {
             if (!result.success) {
                 MessageBoxW(window,
                             result.message.empty() ? L"组件已入库，但添加到桌面失败。" : result.message.c_str(),
-                            L"妙喵 AI", MB_OK | MB_ICONERROR);
+                            L"鲸鱼 AI", MB_OK | MB_ICONERROR);
                 return false;
             }
             control.EnsureRuntime();
@@ -1920,7 +1920,7 @@ struct DialogState {
         if (!result.success) {
             MessageBoxW(window,
                         result.message.empty() ? L"壁纸已入库，但应用到桌面失败。" : result.message.c_str(),
-                        L"妙喵 AI", MB_OK | MB_ICONERROR);
+                        L"鲸鱼 AI", MB_OK | MB_ICONERROR);
             return false;
         }
         control.EnsureRuntime();
@@ -1937,10 +1937,10 @@ struct DialogState {
 
     std::wstring GreetingText() const {
         return IsWidget()
-            ? L"妙喵：你好！我是妙喵组件助手。\r\n"
+            ? L"鲸鱼：你好！我是鲸鱼组件助手。\r\n"
               L"你可以描述天气、时钟、待办、桌面宠物等组件需求。\r\n"
               L"我会按右侧 Skills 生成 .mdwidget，并先让你预览确认。\r\n"
-            : L"妙喵：你好！我是妙喵壁纸助手。\r\n"
+            : L"鲸鱼：你好！我是鲸鱼壁纸助手。\r\n"
               L"你可以描述风格、主题、动态效果和希望保留的桌面可读性。\r\n"
               L"我会按右侧 Skills 生成 .mdwall，并先让你预览确认。\r\n";
     }
@@ -1971,7 +1971,7 @@ struct DialogState {
             start += marker.size();
         }
         if (start == 0 && saved.rfind(L"你：", 0) == 0) start = 2;
-        std::size_t end = saved.find(L"\r\n\r\n妙喵：", start);
+        std::size_t end = saved.find(L"\r\n\r\n鲸鱼：", start);
         if (end == std::wstring_view::npos) end = saved.size();
         return Trim(std::wstring(saved.substr(start, end - start)));
     }
@@ -2074,7 +2074,7 @@ struct DialogState {
             return;
         }
         lastUserPrompt = text;
-        AppendTranscript(L"\r\n你：" + text + L"\r\n\r\n妙喵：");
+        AppendTranscript(L"\r\n你：" + text + L"\r\n\r\n鲸鱼：");
         SetWindowTextW(prompt, L"");
         SetBusy(true);
         generatedPackageIsCurrentRound = false;
@@ -2570,8 +2570,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         // process; claiming it completed is the one outcome that must not happen.
         if (done && done->find(kBusyRejectionMarker) != std::wstring::npos) {
             SetWindowTextW(state->resultNote,
-                L"没有发出请求：妙喵正在处理对话窗口里的任务。等那边结束，或先在对话里停止，再试一次。");
-            state->AppendTranscript(L"\r\n妙喵：未发送，当前有任务在进行。\r\n");
+                L"没有发出请求：鲸鱼正在处理对话窗口里的任务。等那边结束，或先在对话里停止，再试一次。");
+            state->AppendTranscript(L"\r\n鲸鱼：未发送，当前有任务在进行。\r\n");
             state->SaveTranscript();
             return 0;
         }
@@ -2756,7 +2756,7 @@ bool ShowContentCreatorDialog(HINSTANCE instance, HWND owner, L3Agent& agent, Co
             whaledesk::paths::PiAgentRoot().wstring(), workspace, std::wstring{}));
     }
 
-    const wchar_t* title = kind == ContentCreatorKind::Widget ? L"妙喵 · AI 制作组件" : L"妙喵 · AI 制作壁纸";
+    const wchar_t* title = kind == ContentCreatorKind::Widget ? L"鲸鱼 · AI 制作组件" : L"鲸鱼 · AI 制作壁纸";
     const CreatorWindowPlacement placement = ResolveCreatorWindowPlacement(owner);
     HWND window = CreateWindowExW(
         WS_EX_APPWINDOW, kCreatorWindowClass, title,

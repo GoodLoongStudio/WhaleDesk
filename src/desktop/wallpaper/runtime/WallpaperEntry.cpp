@@ -237,7 +237,7 @@ void LaunchDeepSeekHarness(HWND owner) {
     for (const wchar_t* className : {L"WhaleDesK.Native.HarnessWindow", L"WhaleDesK.Native.HarnessWindow"}) {
         const HWND existing = FindWindowW(className, nullptr);
         if (!existing) continue;
-        SetWindowTextW(existing, L"妙喵工作台 · DeepSeek Harness");
+        SetWindowTextW(existing, L"鲸鱼工作台 · DeepSeek Harness");
         ShowWindow(existing, SW_SHOWNORMAL);
         SetForegroundWindow(existing);
         return;
@@ -247,7 +247,7 @@ void LaunchDeepSeekHarness(HWND owner) {
     if (harness.empty()) {
         MessageBoxW(owner,
                     L"未找到 DeepSeek Harness 工作台程序。请确认安装包包含 Harness 运行时。",
-                    L"妙喵工作台", MB_OK | MB_ICONERROR);
+                    L"鲸鱼工作台", MB_OK | MB_ICONERROR);
         return;
     }
 
@@ -255,7 +255,7 @@ void LaunchDeepSeekHarness(HWND owner) {
     const auto result = reinterpret_cast<INT_PTR>(
         ShellExecuteW(owner, L"open", harness.c_str(), L"--ui", directory.c_str(), SW_SHOWNORMAL));
     if (result <= 32) {
-        MessageBoxW(owner, L"DeepSeek Harness 工作台启动失败。", L"妙喵工作台", MB_OK | MB_ICONERROR);
+        MessageBoxW(owner, L"DeepSeek Harness 工作台启动失败。", L"鲸鱼工作台", MB_OK | MB_ICONERROR);
     }
 }
 
@@ -311,7 +311,7 @@ void EnsureSettingsWorkbenchEntry(HWND window) {
     if (!entry) {
         const HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(window, GWLP_HINSTANCE));
         entry = CreateWindowExW(
-            0, L"BUTTON", L"妙喵工作台  ↗",
+            0, L"BUTTON", L"鲸鱼工作台  ↗",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
             0, 0, 10, 10, window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kWorkbenchEntryId)), instance, nullptr);

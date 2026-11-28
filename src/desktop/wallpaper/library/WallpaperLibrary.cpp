@@ -764,7 +764,7 @@ bool WallpaperLibrary::SelfTest() {
         ok = ok && library.Favorites().size() == 1;
         ok = ok && !library.RecentlyUsed(1).empty();
     }
-    ok = ok && library.UpsertScene(L"scene-aurora", L"妙喵云境", &error);
+    ok = ok && library.UpsertScene(L"scene-aurora", L"鲸鱼云境", &error);
     constexpr wchar_t kNeonCanonical[] = L"content:com.goodloong.whaledesk.theme.neon-city";
     ok = ok && library.UpsertScene(kNeonCanonical, L"霓虹之城", &error);
     const auto legacyNeonAlias = library.Find(L"scene-neon");
@@ -773,7 +773,7 @@ bool WallpaperLibrary::SelfTest() {
         ok = ok && legacyNeonAlias->id == kNeonCanonical;
         ok = ok && legacyNeonAlias->title == L"霓虹之城";
     }
-    ok = ok && library.Search(L"妙喵云境").empty();
+    ok = ok && library.Search(L"鲸鱼云境").empty();
     const auto visibleInitial = library.Search(L"");
     ok = ok && std::none_of(visibleInitial.begin(), visibleInitial.end(), [](const auto& item) {
         return FindLegacyBuiltinWallpaper(item.id) != nullptr;
@@ -838,11 +838,11 @@ bool WallpaperLibrary::SelfTest() {
     WallpaperLibrary reloaded(root / L"Library");
     ok = ok && reloaded.Load(&error);
     const auto unicodeScene = reloaded.Find(L"scene-aurora");
-    ok = ok && unicodeScene.has_value(); if (unicodeScene) ok = ok && unicodeScene->title == L"妙喵云境";
+    ok = ok && unicodeScene.has_value(); if (unicodeScene) ok = ok && unicodeScene->title == L"鲸鱼云境";
     ok = ok && !reloaded.Find(L"legacy-scene").has_value();
     ok = ok && reloaded.Find(L"external-scene").has_value();
     ok = ok && reloaded.Find(L"scene-user-custom").has_value();
-    ok = ok && reloaded.Search(L"妙喵云境").empty();
+    ok = ok && reloaded.Search(L"鲸鱼云境").empty();
     const auto visibleReloaded = reloaded.Search(L"");
     ok = ok && std::none_of(visibleReloaded.begin(), visibleReloaded.end(), [](const auto& item) {
         return FindLegacyBuiltinWallpaper(item.id) != nullptr;

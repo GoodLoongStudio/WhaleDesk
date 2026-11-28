@@ -190,17 +190,17 @@ void PromptForConsentIfNeeded() {
 
     const bool packaged = IsPackaged();
     const wchar_t* prompt = packaged
-        ? L"妙喵已配置为随 Windows 登录自动启动，是否保持开启？\r\n\r\n"
+        ? L"鲸鱼已配置为随 Windows 登录自动启动，是否保持开启？\r\n\r\n"
           L"登录启动时只会驻留在系统托盘，不会自动弹出搜索框；"
           L"你可以随时在 Windows“设置 > 应用 > 启动”中关闭。"
-        : L"是否允许妙喵在你登录 Windows 后自动启动？\r\n\r\n"
-          L"启用后，妙喵只会驻留在系统托盘，不会自动弹出搜索框；"
+        : L"是否允许鲸鱼在你登录 Windows 后自动启动？\r\n\r\n"
+          L"启用后，鲸鱼只会驻留在系统托盘，不会自动弹出搜索框；"
           L"你可以随时在 Windows“设置 > 应用 > 启动”中关闭。";
 
     const int choice = MessageBoxW(
         nullptr,
         prompt,
-        L"妙喵 · 登录后自动启动",
+        L"鲸鱼 · 登录后自动启动",
         MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_DEFBUTTON1);
 
     if (choice != IDYES) {
@@ -229,7 +229,7 @@ void PromptForConsentIfNeeded() {
         nullptr,
         (L"无法启用登录后自动启动。\r\n\r\n" + error +
          L"\r\n\r\n你仍可在 Windows“设置 > 应用 > 启动”中检查该功能。").c_str(),
-        L"妙喵 · 启动设置失败",
+        L"鲸鱼 · 启动设置失败",
         MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
 }
 

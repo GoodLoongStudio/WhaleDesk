@@ -187,7 +187,7 @@ jobs:
           if (-not $task) { throw 'windows.startupTask is missing.' }
           if ($task.TaskId -ne 'WhaleDesKStartup') { throw "Unexpected startup TaskId: $($task.TaskId)" }
           if ($task.Enabled -ne 'true') { throw "Startup task must default to enabled; actual=$($task.Enabled)" }
-          if ($task.DisplayName -ne '妙喵') { throw "Unexpected startup display name: $($task.DisplayName)" }
+          if ($task.DisplayName -ne '鲸鱼桌面') { throw "Unexpected startup display name: $($task.DisplayName)" }
           if ($manifest.Package.Identity.Version -ne '0.1.3.0') { throw "Unexpected MSIX version: $($manifest.Package.Identity.Version)" }
           if ($manifest.Package.Identity.Name -ne '52383Nontrix.42913C45ABF3E') { throw "Unexpected Store identity: $($manifest.Package.Identity.Name)" }
           foreach ($relative in @(

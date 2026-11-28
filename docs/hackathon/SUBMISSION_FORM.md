@@ -10,7 +10,7 @@ https://github.com/GoodLoongStudio/WhaleDesK
 
 ## 一句话介绍
 
-WhaleDesK 是一个 AI 原生 Windows 智能桌面：用户可以通过搜索框和妙喵 AI 搜索应用与文件、管理桌面，并让 Agent 直接生成动态壁纸和桌面组件；DGX Spark 用于在本地运行大模型和图像模型。
+WhaleDesK 是一个 AI 原生 Windows 智能桌面：用户可以通过搜索框和鲸鱼 AI 搜索应用与文件、管理桌面，并让 Agent 直接生成动态壁纸和桌面组件；DGX Spark 用于在本地运行大模型和图像模型。
 
 ## 项目特点
 

@@ -254,14 +254,14 @@ struct IndependentWallpaperHost::Impl {
             ApplyVideoSettings(*slot.video);
             if (!slot.video->Start(slot.window, slot.wallpaper.source.wstring())) {
                 const auto mediaError = slot.video->LastErrorText();
-                FallbackSlotToWhaleCloud(slot, mediaError.empty() ? L"独立视频无法启动，已回退妙喵云境" : mediaError);
+                FallbackSlotToWhaleCloud(slot, mediaError.empty() ? L"独立视频无法启动，已回退鲸鱼云境" : mediaError);
             } else {
                 slot.video->SetPaused(paused);
             }
             return true;
         }
         if (slot.wallpaper.kind == wallpaper::ResolvedWallpaperKind::Image) {
-            if (!LoadImage(slot)) FallbackSlotToWhaleCloud(slot, L"独立图片无法解码，已回退妙喵云境");
+            if (!LoadImage(slot)) FallbackSlotToWhaleCloud(slot, L"独立图片无法解码，已回退鲸鱼云境");
             return true;
         }
         if (slot.wallpaper.kind == wallpaper::ResolvedWallpaperKind::Scene) {
@@ -270,14 +270,14 @@ struct IndependentWallpaperHost::Impl {
                 bool useGpu = false;
                 std::wstring backendError;
                 if (!CanonicalSceneUsesGpu(packageRoot, &useGpu, &backendError)) {
-                    FallbackSlotToWhaleCloud(slot, backendError.empty() ? L"外部 Scene 校验失败，已回退妙喵云境" : backendError);
+                    FallbackSlotToWhaleCloud(slot, backendError.empty() ? L"外部 Scene 校验失败，已回退鲸鱼云境" : backendError);
                     return true;
                 }
                 if (useGpu) {
                     slot.gpuScene = std::make_unique<content::WhaleSceneD3D11Renderer>();
                     std::wstring error;
                     if (!slot.gpuScene->Load(packageRoot, slot.window, &error)) {
-                        FallbackSlotToWhaleCloud(slot, error.empty() ? L"GPU Scene 加载失败，已回退妙喵云境" : error);
+                        FallbackSlotToWhaleCloud(slot, error.empty() ? L"GPU Scene 加载失败，已回退鲸鱼云境" : error);
                     }
                     return true;
                 }
@@ -288,7 +288,7 @@ struct IndependentWallpaperHost::Impl {
                 slot.canonicalScene = std::make_unique<content::WhaleSceneD2DRenderer>();
                 std::wstring error;
                 if (!slot.canonicalScene->Load(packageRoot, slot.renderTarget.Get(), &error)) {
-                    FallbackSlotToWhaleCloud(slot, error.empty() ? L"外部 Scene 加载失败，已回退妙喵云境" : error);
+                    FallbackSlotToWhaleCloud(slot, error.empty() ? L"外部 Scene 加载失败，已回退鲸鱼云境" : error);
                 }
             }
             return true;
@@ -431,7 +431,7 @@ struct IndependentWallpaperHost::Impl {
         if (slot.gpuScene) {
             std::wstring error;
             if (!slot.gpuScene->Draw(time, &error)) {
-                FallbackSlotToWhaleCloud(slot, error.empty() ? L"GPU Scene 绘制失败，已回退妙喵云境" : error);
+                FallbackSlotToWhaleCloud(slot, error.empty() ? L"GPU Scene 绘制失败，已回退鲸鱼云境" : error);
             }
             return;
         }
@@ -449,7 +449,7 @@ struct IndependentWallpaperHost::Impl {
         } else if (slot.canonicalScene) {
             std::wstring error;
             if (!slot.canonicalScene->Draw(time, size, &error)) {
-                FallbackSlotToWhaleCloud(slot, error.empty() ? L"外部 Scene 绘制失败，已回退妙喵云境" : error);
+                FallbackSlotToWhaleCloud(slot, error.empty() ? L"外部 Scene 绘制失败，已回退鲸鱼云境" : error);
                 DrawWhaleCloud(slot, size);
             }
         } else if (slot.wallpaper.sceneKey == L"neon") {
@@ -466,7 +466,7 @@ struct IndependentWallpaperHost::Impl {
             slot.brush.Reset();
             slot.renderTarget.Reset();
             if (slot.wallpaper.kind == wallpaper::ResolvedWallpaperKind::Image) {
-                if (!LoadImage(slot)) FallbackSlotToWhaleCloud(slot, L"Direct2D 设备恢复后图片重载失败，已回退妙喵云境");
+                if (!LoadImage(slot)) FallbackSlotToWhaleCloud(slot, L"Direct2D 设备恢复后图片重载失败，已回退鲸鱼云境");
             } else if (slot.wallpaper.kind == wallpaper::ResolvedWallpaperKind::Scene) {
                 PrepareSlot(slot);
             }

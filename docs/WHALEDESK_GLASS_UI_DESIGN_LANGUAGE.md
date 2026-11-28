@@ -159,7 +159,7 @@ Visual rules:
 - same glass material family;
 - same text/icon color hierarchy;
 - outer panel around ~560 logical px wide for first implementation;
-- header is quiet: `妙喵 AI`, optional status and compact menu;
+- header is quiet: `鲸鱼 AI`, optional status and compact menu;
 - user messages may use a slightly tinted light bubble;
 - Pi text may sit directly on glass or in a very subtle bubble;
 - activity cards are distinct but visually quieter than messages;

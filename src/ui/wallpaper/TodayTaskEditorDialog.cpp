@@ -94,7 +94,7 @@ LRESULT CALLBACK ItemProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         if (LOWORD(wParam) == kItemOkId) {
             const std::wstring title = Trim(WindowText(state->titleEdit));
             if (title.empty()) {
-                MessageBoxW(hwnd, L"待办标题不能为空。", L"妙喵", MB_OK | MB_ICONWARNING);
+                MessageBoxW(hwnd, L"待办标题不能为空。", L"鲸鱼", MB_OK | MB_ICONWARNING);
                 SetFocus(state->titleEdit);
                 return 0;
             }

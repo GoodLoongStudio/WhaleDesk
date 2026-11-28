@@ -512,10 +512,10 @@ NativeToolResult OpenSettingsCenter(std::string_view) {
     constexpr wchar_t kSearchWindowClass[] = L"WhaleDesK.Native.SearchWindow";
     constexpr int kSettingsButtonId = 102;
     const HWND search = FindWindowW(kSearchWindowClass, nullptr);
-    if (!search) return {false, L"没有找到正在运行的妙喵主窗口。"};
+    if (!search) return {false, L"没有找到正在运行的鲸鱼主窗口。"};
     if (!PostMessageW(search, WM_COMMAND, MAKEWPARAM(kSettingsButtonId, BN_CLICKED), 0))
-        return {false, L"无法向妙喵发送打开设置中心命令。"};
-    return {true, L"已打开妙喵设置中心。"};
+        return {false, L"无法向鲸鱼发送打开设置中心命令。"};
+    return {true, L"已打开鲸鱼设置中心。"};
 }
 
 // Content-creation skills ship next to the executable. The skill name is a closed

@@ -96,7 +96,7 @@ struct ConversationState {
     L3Agent* agent{};
     PiRuntime* pi{};
     ConversationPanelMode mode{ConversationPanelMode::General};
-    std::wstring headerTitle{L"妙喵 AI"};
+    std::wstring headerTitle{L"鲸鱼 AI"};
     std::wstring inputCue{L"输入消息…"};
     std::vector<api_runtime_profile::RuntimeProfile> apiProfiles;
     HBRUSH inputBrush{};
@@ -413,7 +413,7 @@ std::wstring ConversationContextText(const std::vector<ChatEntry>& entries) {
     std::wstring context;
     for (const auto& entry : entries) {
         if (entry.kind == EntryKind::System || entry.text.empty()) continue;
-        context += entry.kind == EntryKind::User ? L"你：" : L"妙喵：";
+        context += entry.kind == EntryKind::User ? L"你：" : L"鲸鱼：";
         context += entry.text;
         context += L"\n";
     }
@@ -497,7 +497,7 @@ std::wstring ConversationWelcome(ConversationPanelMode mode, bool demoMode) {
             : L"这里是组件 AI 创作工作台。告诉我组件要显示什么、尺寸和交互方式；我会按 content-package-basics → widget-content → content-review 生成可预览的 .mdwidget，你确认后才放到桌面。";
     }
     return demoMode
-        ? L"你好，我是妙喵。当前是演示模式：可以说「一键体验」「给我一个动态壁纸」或「右上角加个待办小组件」。配置 API Key 后解锁完整 Agent。"
+        ? L"你好，我是鲸鱼。当前是演示模式：可以说「一键体验」「给我一个动态壁纸」或「右上角加个待办小组件」。配置 API Key 后解锁完整 Agent。"
         : L"你好，我在这里。直接告诉我你想做什么 —— 也可以说「做一个有飘落落叶的动态壁纸」或「帮我做一个桌面倒数日组件」，我会按内置创作规范生成，你确认后才落到桌面。";
 }
 
@@ -711,13 +711,13 @@ void OpenChatArtifact(HWND owner, const ChatArtifact& artifact) {
     if (artifact.path.empty()) return;
     if (artifact.kind == ChatArtifactKind::OpenPreview) {
         if (!preview::OpenPreviewById(owner, artifact.path)) {
-            MessageBoxW(owner, L"找不到对应的预览内容，可能已被关闭或清理。", L"妙喵 AI", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(owner, L"找不到对应的预览内容，可能已被关闭或清理。", L"鲸鱼 AI", MB_OK | MB_ICONINFORMATION);
         }
         return;
     }
     const HINSTANCE result = ShellExecuteW(owner, L"open", artifact.path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     if (reinterpret_cast<INT_PTR>(result) <= 32) {
-        MessageBoxW(owner, (L"无法打开：" + artifact.path).c_str(), L"妙喵 AI", MB_OK | MB_ICONERROR);
+        MessageBoxW(owner, (L"无法打开：" + artifact.path).c_str(), L"鲸鱼 AI", MB_OK | MB_ICONERROR);
     }
 }
 
@@ -764,7 +764,7 @@ std::wstring RuntimeStatusText(ConversationState& state) {
 std::wstring UserFacingLocalReply(const std::wstring& command, const ConversationState& state, const std::wstring& raw) {
     if (command == L"/status") {
         const auto& config = state.agent->Config();
-        std::wstring text = L"妙喵 AI";
+        std::wstring text = L"鲸鱼 AI";
         text += L" · Provider=" + (config.providerId.empty() ? std::wstring(L"未识别") : config.providerId);
         text += L" · Model=" + (config.model.empty() ? std::wstring(L"未配置") : config.model);
         text += L" · API Key=" + std::wstring(state.agent->HasStoredApiKey() ? L"已配置" : L"未配置");
@@ -824,7 +824,7 @@ void UpdateToolStart(ConversationState& state, const std::wstring& tool) {
     state.activity.visible = true;
     state.activity.failed = false;
     state.activity.title = L"正在执行：" + FriendlyToolName(tool);
-    state.activity.detail = L"妙喵正在操作你的电脑";
+    state.activity.detail = L"鲸鱼正在操作你的电脑";
     InvalidateConversation(state, true);
 }
 
@@ -839,7 +839,7 @@ void UpdateToolEnd(ConversationState& state, const std::wstring& tool, bool fail
     } else {
         state.activity.steps.clear();
         state.activity.title = L"正在继续";
-        state.activity.detail = L"妙喵正在处理下一步";
+        state.activity.detail = L"鲸鱼正在处理下一步";
         state.activity.failed = false;
         if (!resultText.empty()) TryAppendAssistantArtifact(state, tool, resultText);
     }
@@ -875,7 +875,7 @@ void PollPiActivity(ConversationState& state) {
         } else if (line.find(L"auto-retry started") != std::wstring::npos) {
             state.activity.visible = true;
             state.activity.title = L"正在重试";
-            state.activity.detail = L"服务暂时没有响应，妙喵正在自动恢复";
+            state.activity.detail = L"服务暂时没有响应，鲸鱼正在自动恢复";
             InvalidateConversation(state, true);
         }
     }
@@ -1142,7 +1142,7 @@ void SendPrompt(ConversationState& state) {
             return;
         }
         AppendCompleted(state, typedPrompt,
-                        L"妙喵 AI 尚未配置。演示模式可说「一键体验」「换壁纸」「右上角加个待办小组件」；"
+                        L"鲸鱼 AI 尚未配置。演示模式可说「一键体验」「换壁纸」「右上角加个待办小组件」；"
                         L"完整能力请从托盘右键 → 设置 → 左侧「API 配置」进入。");
         return;
     }
@@ -1284,7 +1284,7 @@ void DrawConfirmationCard(HDC dc, ConversationState& state, int left, int top, i
     RECT title{left + Px(state, 18), top + Px(state, 14), left + width - Px(state, 18), top + Px(state, 38)};
     DrawWrapped(dc, state.bodyBoldFont, RGB(74, 57, 44), L"需要你确认", title, DT_SINGLELINE);
     RECT detail{left + Px(state, 18), top + Px(state, 42), left + width - Px(state, 18), top + Px(state, 72)};
-    DrawWrapped(dc, state.smallFont, RGB(116, 92, 72), L"这项操作可能删除、覆盖或改变本机内容。确认后妙喵才会继续。", detail);
+    DrawWrapped(dc, state.smallFont, RGB(116, 92, 72), L"这项操作可能删除、覆盖或改变本机内容。确认后鲸鱼才会继续。", detail);
 
     const int buttonW = Px(state, 92);
     const int buttonH = Px(state, 34);
@@ -1783,7 +1783,7 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         if (state->assistantIndex < state->entries.size()) state->entries[state->assistantIndex].text = state->streaming;
         if (state->activity.visible && state->activity.steps.empty()) {
             state->activity.title = L"正在回复";
-            state->activity.detail = L"妙喵正在组织回答";
+            state->activity.detail = L"鲸鱼正在组织回答";
         }
         InvalidateConversation(*state, true);
         return 0;
@@ -2011,7 +2011,7 @@ bool ShowL3CliWindow(HINSTANCE instance, HWND owner, L3Agent& agent, const std::
     CreateFonts(*state);
 
     HWND window = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_LAYERED, kConversationClass, L"妙喵 AI",
+        WS_EX_TOOLWINDOW | WS_EX_LAYERED, kConversationClass, L"鲸鱼 AI",
         WS_POPUP | WS_CLIPCHILDREN,
         0, 0, Px(*state, 560), Px(*state, 620), owner, nullptr, instance, state);
     if (!window) {

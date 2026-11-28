@@ -223,7 +223,7 @@ ContentInstance
 
 ```text
 WhaleDesK Content Framework
-妙喵内容框架
+鲸鱼内容框架
 ```
 
 详细技术契约：

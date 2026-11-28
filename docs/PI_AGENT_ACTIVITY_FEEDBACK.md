@@ -191,7 +191,7 @@ Show what actually changed:
 
 ```text
 ✓ 已应用壁纸
-妙喵云境 已设为当前桌面壁纸
+鲸鱼云境 已设为当前桌面壁纸
 ```
 
 ### Failure

@@ -92,11 +92,11 @@ void EnsureConversationPlacementPersistence(HWND window) {
 
 const wchar_t* ConversationTitle(ConversationPanelMode mode) {
     switch (mode) {
-    case ConversationPanelMode::WallpaperCreator: return L"妙喵 · 壁纸 AI";
-    case ConversationPanelMode::WidgetCreator: return L"妙喵 · 组件 AI";
+    case ConversationPanelMode::WallpaperCreator: return L"鲸鱼 · 壁纸 AI";
+    case ConversationPanelMode::WidgetCreator: return L"鲸鱼 · 组件 AI";
     case ConversationPanelMode::General: break;
     }
-    return L"妙喵 AI";
+    return L"鲸鱼 AI";
 }
 
 const wchar_t* ConversationInputCue(ConversationPanelMode mode) {

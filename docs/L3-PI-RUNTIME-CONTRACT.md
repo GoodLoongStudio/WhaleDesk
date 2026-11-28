@@ -6,7 +6,7 @@ Status: normative runtime contract.
 
 ## 1. 默认 AI 路由
 
-普通妙喵 AI / Desktop Agent 请求默认走：
+普通鲸鱼 AI / Desktop Agent 请求默认走：
 
 ```text
 Conversation Panel

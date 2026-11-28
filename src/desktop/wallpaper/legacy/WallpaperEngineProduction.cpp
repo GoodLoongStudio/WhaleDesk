@@ -62,7 +62,7 @@ inline void PaintMysticMoonProduction(const ScenePaintContext& context, const D2
 namespace {
 
 BOOL WINAPI WhaleDesKWallpaperShellNotifyIconW(DWORD, PNOTIFYICONDATAW) {
-    // Production has exactly one tray owner: the main 妙喵 process.
+    // Production has exactly one tray owner: the main 鲸鱼 process.
     // Historical wallpaper-host tray calls become successful no-ops.
     return TRUE;
 }

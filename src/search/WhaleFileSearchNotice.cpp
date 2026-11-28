@@ -10,12 +10,12 @@ const std::wstring kQueryFailedTitle = L"文件查询失败";
 
 // 每一句说明都不许断言输入没有建立的事实。见头文件里那段关于"已连接"的说明。
 const std::wstring kInFlightDetail =
-    L"文件索引查询仍在进行；你也可以直接按 Enter 交给妙喵 AI。";
+    L"文件索引查询仍在进行；你也可以直接按 Enter 交给鲸鱼 AI。";
 const std::wstring kNotInstalledDetail =
-    L"当前仍可搜索应用；按 Enter 可交给妙喵 AI。";
+    L"当前仍可搜索应用；按 Enter 可交给鲸鱼 AI。";
 const std::wstring kQueryFailedDetail =
     L"这一次没有拿到文件结果（可能索引服务没起来，也可能这次查询超时）；"
-    L"应用搜索仍然可用，按 Enter 可交给妙喵 AI。";
+    L"应用搜索仍然可用，按 Enter 可交给鲸鱼 AI。";
 
 } // namespace
 

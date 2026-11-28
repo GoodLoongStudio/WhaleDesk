@@ -48,7 +48,7 @@
           <desktop:StartupTask
             TaskId="WhaleDesKStartup"
             Enabled="true"
-            DisplayName="妙喵" />
+            DisplayName="鲸鱼桌面" />
         </desktop:Extension>
         <desktop6:Extension
           Category="windows.service"
