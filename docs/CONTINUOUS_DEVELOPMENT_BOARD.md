@@ -3,7 +3,7 @@
 - 状态：**当前唯一执行队列**
 - 建立：2026-10-03
 - 代码核对基线 SHA：`d02812d63a2dbf480c4cb00faffb4f69a38b3bc4`（建立台账时的基线，**不是** HEAD；允许与 HEAD 不同，由 `scripts/verify-status-truth.sh` 只校验"可解析"）。
-- **当前 HEAD / 最新代码提交 `426197ec`**（2026-11-28，`fix(tests)` 提交）。本机 `scripts/run-pure-logic-tests.sh` 现登记 **65 个纯逻辑目标**（比 `991d10f3` 时多一个 `SearchIsolationPolicyTest`，由 `69bd0119` 引入；AI-05 起已含 `ProfileSwitchGuardTest`）。2026-11-28 全量复核：**65 个目标全部 PASS、0 个 BUILD FAIL、2042 项断言 0 失败**。备注：`SearchIsolationPolicyTest` 曾因定义 `int main()` 与本机脚本注入的"`main` 转接 `wmain`" shim 冲突而链接失败（`wmain()` 未定义），已于 `426197ec` 改为 `int wmain()` 修复；也就是说 `991d10f3` 那条"64 个全通过"为真，而"65 个全通过"在 `426197ec` 之前从未成立。这一行的 SHA 的处理规则不是"永远等于 HEAD"（提交本身就会移动 HEAD，那会变成每次改文档都得回头改自己刚写下的 SHA）：它必须是 HEAD 的祖先，**且它到 HEAD 之间不得有改动 `src/`、`packaging/`、`.github/`、`CMakeLists.txt` 的提交**；只改文档/脚本的提交允许落后。越界即判红，判据在 `scripts/verify-status-truth.sh`，该门已接入 `.github/workflows/repo-hygiene.yml`（step `Verify the execution board states the truth about itself`）。
+- **当前 HEAD / 最新代码提交 `5916bc77`**（2026-11-28，`feat(widgets)` CAP-05 生产接线）。本机 `scripts/run-pure-logic-tests.sh` 现登记 **66 个纯逻辑目标**（比 `426197ec` 时多一个 `SceneBackendGapTest`，由 CAP-04 落地引入；`SearchIsolationPolicyTest` 由 `69bd0119` 引入，AI-05 起已含 `ProfileSwitchGuardTest`）。2026-11-28 全量复核（在 `5916bc77` 上）：**66 个目标全部 PASS、0 个 BUILD FAIL、0 个 RUN FAIL，exit 0**；本轮未逐目标重算断言总数（此前 `426197ec` 记为 2042 项），只确认 `WidgetDataActionContractTest` 由 41 项增至 **77 项**、`TodayTaskPresentationTest` 仍 27 项。备注：`SearchIsolationPolicyTest` 曾因定义 `int main()` 与本机脚本注入的"`main` 转接 `wmain`" shim 冲突而链接失败（`wmain()` 未定义），已于 `426197ec` 改为 `int wmain()` 修复；也就是说 `991d10f3` 那条"64 个全通过"为真，而"65 个全通过"在 `426197ec` 之前从未成立。这一行的 SHA 的处理规则不是"永远等于 HEAD"（提交本身就会移动 HEAD，那会变成每次改文档都得回头改自己刚写下的 SHA）：它必须是 HEAD 的祖先，**且它到 HEAD 之间不得有改动 `src/`、`packaging/`、`.github/`、`CMakeLists.txt` 的提交**；只改文档/脚本的提交允许落后。越界即判红，判据在 `scripts/verify-status-truth.sh`，该门已接入 `.github/workflows/repo-hygiene.yml`（step `Verify the execution board states the truth about itself`）。
 - 历史核对记录（**按当时提交记录的事实保留，不随 HEAD 前移改写**）：`991d10f3`（AI-05 profile 切换闸门）当时本机 **64 个纯逻辑目标全通过，exit 0**（前台跑，拿到真实退出码；AI-05 起多一个 `ProfileSwitchGuardTest`）；全量 mingw 语法门真实错误 0 行；22 道仓库门 + 58 道 node 契约门全通过。同 SHA CI：`e7edf59b` 与 `2826ffa4` 两个 SHA 的五条发布链全 success、`RC Same-SHA Gate` 判 verdict 0；`3ffa2eea` 与 `c399cb62` 上该门各红过两次（已改成让红自己留下 annotation，见再续十八）；`0f10c685` 上红的那一次被新装的 annotation **当场说清** —— 是"连推顶掉了工作流"加"CI 环境漏进自检探针"，两个都已修（见再续十九）。`a85efd5c`（CAP-03）的 CI 已 **8/8 全 success**。`991d10f3`（AI-05）与它的 docs 提交
 `5f0b9378` 上五条发布链**全 success**、`RC Same-SHA Gate` 判 verdict 0 —— 这是 AI-05
 拿到真 Evidence 的那一条：run 37216824988 / 24981 / 25028 / 24985 / 24990。
@@ -1611,7 +1611,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 | D-4/D-5 | 🟡 半关 | 目录能查出"仅声明／后端不支持"；渲染器的静默忽略待 WALL-01/04 |
 | CAP-01 | 见下表 | 68 条能力、四类查询、导出与自述已接；真机设备探测未做 |
 | CAP-02 | 见下表 | 能力卡已补齐（组件/资产/后处理/通道），漏教门已上线；3 个真实渲染样例与 AI 评测未做 |
-| CAP-05 | 见下表 | Provider 六态 + Action 幂等契约与测试已交付；官方 Provider 与动作注册表尚未接入（WPRO-03/04） |
+| CAP-05 | 见下表 | 待办 Provider 已产出六态快照并经动作注册表完成待办（卡片命中 → Dispatch → SetCompleted）；weather/time Provider 未接线（缺观察时间戳，且刷新间隔与有效期要求冲突），见下表 |
 | D-6/D-7 | ✅ 已关 | 校验器 entry 规则只认工作区布局、把 8 个发行包全拒；已改规则 + 新增发行包包级校验回归门 |
 | D-8/D-9 | ✅ 已关 | 待办组件沉默截断（计数说真话、只画 4 行、无提示）；已补溢出说明并让槽位数单一来源 |
 | D-2 | ✅ 已修 | 原生待办卡片改读 `TodayTaskStore`；行模型纯逻辑 + 宿主闸门 + 预览同源 |
@@ -1627,7 +1627,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 | CAP-02 | S2 | 🟡 | 能力卡、配方与参考知识库。**已交付**：能力卡（组件/资产/后处理/通道）+ 漏教门 `verify-skill-teaches-executable-capabilities.sh`（45 条可创作且可执行的能力全部被至少一份 Skill 提到，往目录加一个没人教的能力即红）+ 两个示例包的加载链覆盖，提交 `34a6d55b`、`bd23cfe6`；**未做**：每项能力的最小例+组合例、3+3 个真实渲染样例、AI 检索与解释评测（后两项需真实渲染与真实模型调用）。详见 TODO §11 CAP-02 | CAP-01、PRO-02 |
 | CAP-03 | S2 | 🟡 | 内容包演进与可复用资产 | CAP-01、P0-09 |
 | CAP-04 | S2 | ⏳ | 统一预览、桌面与渲染证据 | CAP-01、CAP-03、DESK-01 |
-| CAP-05 | S2 | 🟡 | 组件数据与动作公共契约。**已交付**：Provider 六态快照 + Action 幂等/撤销/回放契约（`WidgetDataActionContract`，41 项测试：六态各自可辨、无时间戳按过期处理、重复 operationId 回放且不二次执行、权限撤销拒绝），提交 `34a6d55b`；**未接线**：三个官方 Provider（time/weather/tasks）仍各用自己结构，动作注册表尚无生产调用方——接入属 WPRO-03/04 | CAP-01 |
+| CAP-05 | S2 | 🟡 | 组件数据与动作公共契约。**已交付**：① 契约本体（`WidgetDataActionContract`：六态、无时间戳按过期、重复 operationId 回放、权限撤销拒绝），提交 `34a6d55b`；② **生产接线**（提交 `5916bc77`）：`TodayTaskProviderSnapshot` 把待办取数收成 `ProviderSnapshot`（六态不合并、`observedAtUnixMs` + 5 分钟有效期），桌面卡片 / 内容宿主 / 管理预览消费同一份快照；原生待办卡片点击行 → `WidgetActionRegistry::Dispatch` → `TodayTaskStore::SetCompleted`（`requiresWritePermission=true`、`idempotent=true`，组件被禁用/移除时以 `Revoked` 明确拒绝）；行命中与绘制共用同一组几何常量；`WidgetDataActionContractTest` 41→77 项。**未接线**：weather/time Provider 仍是各自结构 —— `NativeWeatherSnapshot` 没有观察时间戳（契约规定无时间戳即不可用，直接从缓存构造会让天气永久不可用），且产品天气刷新是 15 分钟，长于本项要求的 ≤10 分钟有效期，需先定策略；真机点击与视觉未取证 | CAP-01 |
 | WALL-01 | S3 | ⏳ | 专业构图与基础绘制原语 | CAP-03、CAP-04；运行时扩展遵守 S1 稳定门 |
 | WALL-02 | S3 | ⏳ | 深度视差与局部动态 | WALL-01 |
 | WALL-03 | S3 | 🟡 | 动画、状态与有界行为。**已交付**：`WhaleSceneTimelinePolicy`（暂停/恢复时间语义、平滑参数过渡、循环接缝与一帧瞬移检查、两条动画写同一属性拒绝）+ 发行内容动画连续性门，提交 `7e08e97b`；**未做**：事件/状态图（行为图）、动画混合、确定性随机的独立设施、AI 组合说明；真机动画采样未取证 | WALL-01、CAP-01 |
