@@ -11,6 +11,7 @@
 #include "whaledesk/LiveLogWindow.h"
 #include "whaledesk/NativeWidgetPainter.h"
 #include "whaledesk/NativeWidgetPreset.h"
+#include "whaledesk/TodayTaskContentProvider.h"
 #include "whaledesk/TodayTaskPresentation.h"
 #include "whaledesk/TodayTaskStore.h"
 #include "whaledesk/NativeWeatherService.h"
@@ -989,18 +990,14 @@ struct WallpaperLibraryWindow::Impl {
             context.hasTime = true;
         }
         if (preset == NativeWidgetPreset::TodayTasks) {
-            // D-2:预览也用真实快照。这里读不到时 previewTaskModel 保持 invalid,
-            // 卡片于是显示"任务数据暂不可用"—— 不拿三条示例待办冒充用户的待办。
-            desktop::TodayTaskSnapshot previewTasks;
+            // D-2/CAP-05:预览与桌面卡片消费同一份 ProviderSnapshot(同一个
+            // CaptureProviderSnapshot → BuildTodayTaskCardModel 路径)。预览看不到
+            // 卡片显示不出来的状态,也不会自己编一个状态。
+            desktop::ProviderSnapshot previewSnapshot;
             std::wstring previewTaskError;
-            if (desktop::TodayTaskStore::Load(&previewTasks, &previewTaskError) &&
-                previewTasks.valid) {
-                previewTaskModel = desktop::BuildTodayTaskCardModel(previewTasks, kPreviewTaskRows);
-            } else {
-                desktop::TodayTaskSnapshot unavailable;
-                previewTaskModel =
-                    desktop::BuildTodayTaskCardModel(unavailable, kPreviewTaskRows);
-            }
+            desktop::TodayTaskContentProvider::CaptureProviderSnapshot(&previewSnapshot, &previewTaskError);
+            previewTaskModel = desktop::BuildTodayTaskCardModel(
+                previewSnapshot, kPreviewTaskRows, desktop::NowUnixMsForPresentation());
             context.tasks = &previewTaskModel;
         }
         widgetPreviewTarget->BeginDraw();

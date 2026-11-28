@@ -10,6 +10,7 @@
 //
 // 全部在本机实跑:契约是纯逻辑,不需要 Windows。
 #include "whaledesk/WidgetDataActionContract.h"
+#include "whaledesk/TodayTaskPresentation.h"
 
 #include <cstdio>
 #include <string>
@@ -55,6 +56,24 @@ WidgetActionRequest Complete(std::wstring operationId) {
     request.targetId = L"t1";
     request.operationId = std::move(operationId);
     return request;
+}
+
+TodayTaskItem Task(std::wstring id, bool completed) {
+    TodayTaskItem item;
+    item.id = std::move(id);
+    item.title = L"标题";
+    item.detail = L"今天";
+    item.completed = completed;
+    return item;
+}
+
+TodayTaskProviderInput ProviderInput() {
+    TodayTaskProviderInput input;
+    input.loaded = true;
+    input.observedAtUnixMs = 200000;
+    input.generation = 3;
+    input.items = {Task(L"t0", true), Task(L"t1", false), Task(L"t2", false)};
+    return input;
 }
 
 } // namespace
@@ -171,6 +190,120 @@ int wmain() {
     const auto late = restored.Dispatch(Complete(L"op-1"), handler);
     Check(late.succeeded && late.replayed, "重启后迟到的重复请求仍得到同一结果。");
     Check(calls == 1, "并且没有重新执行。");
+
+    // ---- 3. 生产接线:待办 Provider 六态 ----
+    //
+    // 这一节钉的是"契约真的被官方 Provider 用上了",而不是一个只有测试在用的形状。
+    const auto input = ProviderInput();
+    const auto available = BuildTodayTaskProviderSnapshot(input);
+    Check(available.state == ProviderState::Available, "有数据时状态是 Available。");
+    Check(available.statusText == L"3 项待办", "状态文案报真实数量。");
+    Check(JudgeProviderSnapshot(available, input.observedAtUnixMs).usable, "刚取到的快照可用。");
+    Check(available.values.count(L"tasks.total") == 1, "计数进了内容可绑定的 values。");
+    Check(std::holds_alternative<std::int64_t>(available.values.at(L"tasks.completed")) &&
+              std::get<std::int64_t>(available.values.at(L"tasks.completed")) == 1,
+          "已完成数来自快照,不是另算一个。");
+    Check(available.values.count(L"tasks.state") == 1, "六态本身也是可绑定数据。");
+
+    const auto card = BuildTodayTaskCardModel(available, 4, input.observedAtUnixMs);
+    Check(card.valid && card.rows.size() == 3, "卡片行由同一份快照构造。");
+    Check(card.rows[0].id == L"t0", "行带着待办 id —— 点击才能说清要完成哪一条。");
+    Check(card.rows[0].completed && !card.rows[1].completed, "完成标记来自快照。");
+
+    // 空:问过了,确实没有。它是可用状态,而且要显示成空态。
+    auto emptyInput = ProviderInput();
+    emptyInput.items.clear();
+    const auto emptySnapshot = BuildTodayTaskProviderSnapshot(emptyInput);
+    Check(emptySnapshot.state == ProviderState::Empty, "没有待办时状态是 Empty,不是 Failed。");
+    Check(JudgeProviderSnapshot(emptySnapshot, emptyInput.observedAtUnixMs).usable,
+          "空是可用状态 —— 它要显示『还没有待办』,而不是报错。");
+    const auto emptyCard = BuildTodayTaskCardModel(emptySnapshot, 4, emptyInput.observedAtUnixMs);
+    Check(emptyCard.valid && emptyCard.rows.empty(), "空态卡片有效但没有行。");
+    Check(emptyCard.progress == 0.0f, "空态进度是 0,不是满格。");
+
+    // 离线与失败:都不是"没有数据",而且彼此可辨。
+    auto offlineInput = ProviderInput();
+    offlineInput.loaded = false;
+    offlineInput.failure = ProviderFailureKind::Unreachable;
+    offlineInput.errorText = L"连不上待办服务";
+    const auto offline = BuildTodayTaskProviderSnapshot(offlineInput);
+
+    auto failedInput = ProviderInput();
+    failedInput.loaded = false;
+    failedInput.failure = ProviderFailureKind::Corrupt;
+    failedInput.errorText = L"待办文件损坏";
+    const auto failedSnapshot = BuildTodayTaskProviderSnapshot(failedInput);
+
+    Check(offline.state == ProviderState::Offline, "不可达是 Offline。");
+    Check(failedSnapshot.state == ProviderState::Failed, "数据损坏是 Failed。");
+    Check(emptySnapshot.state != offline.state && emptySnapshot.state != failedSnapshot.state &&
+              offline.state != failedSnapshot.state,
+          "空/离线/失败三态不合并 —— 合成一个『无数据』会同时骗到三类用户。");
+    Check(offline.statusText == L"连不上待办服务" && failedSnapshot.statusText == L"待办文件损坏",
+          "失败原因原样带给用户,不换成通用文案。");
+    Check(offline.statusText != failedSnapshot.statusText, "离线与失败的说明不相同。");
+    Check(!JudgeProviderSnapshot(offline, offlineInput.observedAtUnixMs).usable &&
+              !JudgeProviderSnapshot(failedSnapshot, failedInput.observedAtUnixMs).usable,
+          "离线与失败都不可用。");
+    Check(!BuildTodayTaskCardModel(offline, 4, offlineInput.observedAtUnixMs).valid &&
+              !BuildTodayTaskCardModel(offline, 4, offlineInput.observedAtUnixMs).statusText.empty(),
+          "离线卡片无效,但卡片上有话说。");
+
+    // 没有时间戳:契约按不可用处理。Provider 必须真的给出时间戳,否则卡片永远不可用。
+    auto timelessInput = ProviderInput();
+    timelessInput.observedAtUnixMs = 0;
+    const auto timelessSnapshot = BuildTodayTaskProviderSnapshot(timelessInput);
+    Check(!JudgeProviderSnapshot(timelessSnapshot, 200000).usable, "无时间戳的快照不可用。");
+    Check(!BuildTodayTaskCardModel(timelessSnapshot, 4, 200000).valid, "无时间戳构造出的卡片无效。");
+
+    // 过期:有过期内容,但不能再当"现在"显示。
+    const auto staleCard = BuildTodayTaskCardModel(
+        available, 4, input.observedAtUnixMs + kTodayTaskValidForMs + 1);
+    Check(!staleCard.valid && !staleCard.statusText.empty(), "过期快照的卡片无效且有说明。");
+
+    // ---- 4. 动作走注册表唯一入口 ----
+    WidgetActionRegistry taskRegistry;
+    taskRegistry.Register(CompleteTask());
+    auto writes = 0;
+    std::wstring lastWritten;
+    const auto write = [&writes, &lastWritten](std::wstring_view id) {
+        ++writes;
+        lastWritten = std::wstring(id);
+        return true;
+    };
+
+    const auto click = CompleteTodayTaskThroughRegistry(taskRegistry, L"t1", L"op-click-1", write);
+    Check(click.accepted && click.succeeded && !click.replayed, "第一次点击完成待办成功。");
+    Check(writes == 1 && lastWritten == L"t1", "写入落在被点击的那一条上。");
+
+    // 同一个 operationId 再派发:回放,不二次执行。
+    const auto replayClick = CompleteTodayTaskThroughRegistry(taskRegistry, L"t1", L"op-click-1", write);
+    Check(replayClick.succeeded && replayClick.replayed,
+          "同一个 operationId 的重复派发是回放。");
+    Check(writes == 1, "重复派发没有产生第二次写入 —— 这正是重复点击不得写两次的那条。");
+
+    // 权限撤销:明确拒绝,并且没有写。
+    const auto revokedClick =
+        CompleteTodayTaskThroughRegistry(taskRegistry, L"t2", L"op-click-2", write, /*permissionRevoked=*/true);
+    Check(!revokedClick.accepted && revokedClick.code == L"Revoked", "权限撤销时明确拒绝。");
+    Check(writes == 1, "被撤销的请求没有写数据。");
+
+    // 未注册的动作(宿主没接):拒绝而不是"什么也没发生"。
+    WidgetActionRegistry bare;
+    const auto unknownClick = CompleteTodayTaskThroughRegistry(bare, L"t1", L"op-click-3", write);
+    Check(!unknownClick.accepted && unknownClick.code == L"UnknownAction",
+          "没有注册动作时不执行,并说清不认识这个动作。");
+
+    // ---- 5. 命中与绘制同一套几何 ----
+    // 430x520 是设计画布,scale = 1:第 0/1/2 行分别在 y=160..204 / 209..253 / 258..302。
+    Check(TodayTaskRowAtPoint(430.0f, 520.0f, 100.0f, 165.0f, 3) == 0, "第 0 行命中自己。");
+    Check(TodayTaskRowAtPoint(430.0f, 520.0f, 100.0f, 214.0f, 3) == 1, "第 1 行命中自己。");
+    Check(TodayTaskRowAtPoint(430.0f, 520.0f, 100.0f, 263.0f, 3) == 2, "第 2 行命中自己。");
+    Check(TodayTaskRowAtPoint(430.0f, 520.0f, 5.0f, 165.0f, 3) == -1, "左侧留白不算命中。");
+    Check(TodayTaskRowAtPoint(430.0f, 520.0f, 100.0f, 400.0f, 3) == -1, "没有第 4 行就不命中。");
+    // 卡片被压得很矮时,放不下的行画不出来,也不该可点 —— 判据与 painter 的 break 相同。
+    Check(TodayTaskRowAtPoint(430.0f, 200.0f, 100.0f, 170.0f, 4) == -1,
+          "放不下的行不可点,否则用户点的是空白。");
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

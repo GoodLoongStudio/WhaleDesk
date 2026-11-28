@@ -58,12 +58,19 @@ struct NativeWidgetDesignCanvas {
 
 inline NativeWidgetDesignCanvas NativeWidgetCanvasFor(NativeWidgetPreset preset) {
     // Landscape presets share the clock/weather 16:9 card; the task card is
-    // portrait and scales from its own canvas.
-    if (preset == NativeWidgetPreset::TodayTasks) return {430.0f, 520.0f};
+    // portrait and scales from its own canvas. The task canvas lives with the
+    // row geometry and the hit test (TodayTaskPresentation.h) so that clicking
+    // a row cannot land on a different row than the one that was painted.
+    if (preset == NativeWidgetPreset::TodayTasks) {
+        return {::whaledesk::desktop::today_task_card_layout::kDesignWidth,
+                ::whaledesk::desktop::today_task_card_layout::kDesignHeight};
+    }
     return {560.0f, 315.0f};
 }
 
 inline float NativeWidgetCardScale(NativeWidgetPreset preset, float widthDip, float heightDip) {
+    if (preset == NativeWidgetPreset::TodayTasks)
+        return ::whaledesk::desktop::TodayTaskCardScale(widthDip, heightDip);
     const NativeWidgetDesignCanvas canvas = NativeWidgetCanvasFor(preset);
     return std::clamp(std::min(std::max(1.0f, widthDip) / canvas.width,
                                std::max(1.0f, heightDip) / canvas.height),
@@ -434,13 +441,17 @@ void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
     // 于是用户在管理界面编辑的内容从不出现在常驻桌面的卡片上。
     const std::vector<::whaledesk::desktop::TodayTaskRow> empty;
     const auto& tasks = (ctx.tasks && ctx.tasks->valid) ? ctx.tasks->rows : empty;
-    float y = progressTop + 34.0f * s;
+    namespace layout = ::whaledesk::desktop::today_task_card_layout;
+    float y = layout::kFirstRowTop * s;
     auto rowFill = Brush(ctx.target, 0.95f, 1.0f, 1.0f, 0.075f);
     auto rowBorder = Brush(ctx.target, 0.95f, 1.0f, 1.0f, 0.11f);
     for (std::size_t i = 0; i < tasks.size(); ++i) {
-        if (y + 48.0f * s > ctx.height - 12.0f * s) break;
+        // 行几何与命中判定同源(TodayTaskPresentation 的 today_task_card_layout):
+        // 这里改了距离而那里没改,点到的就会是隔壁那一条。
+        if (y + layout::kRowNeeds * s > ctx.height - layout::kRowBottomGuard * s) break;
         const auto& task = tasks[i];
-        const D2D1_RECT_F row{14.0f * s, y, ctx.width - 14.0f * s, y + 44.0f * s};
+        const D2D1_RECT_F row{layout::kSideInset * s, y, ctx.width - layout::kSideInset * s,
+                              y + layout::kRowHeight * s};
         RoundRect(ctx.target, rowFill.Get(), rowBorder.Get(), row, 13.0f * s, 0.8f * s);
         auto status = task.completed ? teal : (i == 0 ? amber : muted);
         ctx.target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(row.left + 15.0f * s, row.top + 17.0f * s), 6.0f * s, 6.0f * s), status.Get(), 1.8f * s);
@@ -454,7 +465,7 @@ void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
         Text(ctx.target, ctx.dwrite, task.detail.c_str(), NativeWidgetTextSize(11.5f, s, 10.5f, 26.0f),
              DWRITE_FONT_WEIGHT_NORMAL, muted.Get(),
              row.left + 30.0f * s, row.top + 25.0f * s, row.right - row.left - 40.0f * s, 16.0f * s);
-        y += 49.0f * s;
+        y += layout::kRowStride * s;
     }
 }
 

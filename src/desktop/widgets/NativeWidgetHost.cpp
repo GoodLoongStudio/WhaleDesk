@@ -8,8 +8,10 @@
 #include "whaledesk/NativeWidgetPreset.h"
 #include "whaledesk/NativeWeatherService.h"
 #include "whaledesk/RuntimeLogger.h"
+#include "whaledesk/TodayTaskContentProvider.h"
 #include "whaledesk/TodayTaskPresentation.h"
 #include "whaledesk/TodayTaskStore.h"
+#include "whaledesk/WidgetDataActionContract.h"
 #include "whaledesk/WidgetRefreshPolicy.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
 #include "whaledesk/WebDesktopSurfaceChild.h"
@@ -21,10 +23,12 @@
 #include <dwrite.h>
 #include <dxgi1_2.h>
 #include <shellapi.h>
+#include <windowsx.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -139,6 +143,10 @@ std::wstring HexValue(unsigned long long value) {
     stream << L"0x" << std::hex << std::uppercase << value;
     return stream.str();
 }
+
+// 快照的观察时刻。契约要求有时间戳才谈得上新鲜,否则按不可用处理 ——
+// 这里给的就是"刚才取到"的真实时刻。时钟与卡片判定共用一份。
+std::uint64_t NowUnixMs() { return ::whaledesk::desktop::NowUnixMsForPresentation(); }
 
 std::wstring RectText(const RECT& value) {
     return L"[" + std::to_wstring(value.left) + L"," + std::to_wstring(value.top) +
@@ -275,6 +283,16 @@ struct NativeWidgetHostApp {
     // D-2:待办卡片的行模型。放在这里而不是栈上,是因为 PaintSlot 里多处引用它,
     // 而它只在 TodayTasks preset 下被填。
     ::whaledesk::desktop::TodayTaskCardModel taskModel;
+    // CAP-05:驱动这张卡片的六态快照。命中判定要用它算出"点的是第几行",
+    // 而"能点什么"必须与"画了什么"是同一份数据 —— 分开读两次就会出现卡片上
+    // 看到 4 行、点第 4 行却没反应(那一次读到了 3 条)。
+    ::whaledesk::desktop::ProviderSnapshot taskSnapshot;
+    // CAP-05:完成待办的唯一入口。注册表在这里,而不是各调用点自己调 store。
+    ::whaledesk::desktop::WidgetActionRegistry taskActions;
+    bool taskActionsRegistered{};
+    // operationId 的唯一性来源:每次点击一个新凭据(计数器 + 时间戳)。凭据唯一的
+    // 意义是"同一次点击的重复派发"能被 Dispatch 认出来回放;用户再点一次则是新意图。
+    unsigned long long taskOperationCounter{};
     ComPtr<ID2D1Factory1> d2dFactory;
     std::vector<std::unique_ptr<NativeSlot>> slots;
     std::wstring lastSurfaceError;
@@ -738,15 +756,13 @@ struct NativeWidgetHostApp {
             weather = weatherService.Snapshot();
             context.weather = &weather;
         } else if (slot.preset == NativeWidgetPreset::TodayTasks) {
-            // D-2:原生待办卡片原来画三条写死的待办,从不读存储。这里读真实快照,
-            // 于是用户在管理界面编辑的待办会出现在常驻桌面的卡片上。
-            // 每帧读一次是刻意的:这个 preset 的刷新间隔是 0(事件驱动),本来就没有
-            // 定时轮询,所以再引入一条缓存失效路径只会多一个出错的地方。
-            ::whaledesk::desktop::TodayTaskSnapshot tasks;
+            // D-2/CAP-05:卡片读的是 ProviderSnapshot,不再是"读到了/没读到"一个布尔。
+            // 空、离线、失败、过期各有自己的状态文案,卡片因此不会把"读不到"说成
+            // "今天没有待办"。
             std::wstring taskError;
-            const bool loaded = ::whaledesk::desktop::TodayTaskStore::Load(&tasks, &taskError);
-            if (loaded && !tasks.valid) tasks = ::whaledesk::desktop::TodayTaskSnapshot{};
-            taskModel = ::whaledesk::desktop::BuildTodayTaskCardModel(tasks, kNativeTaskRows);
+            ::whaledesk::desktop::TodayTaskContentProvider::CaptureProviderSnapshot(&taskSnapshot, &taskError);
+            taskModel = ::whaledesk::desktop::BuildTodayTaskCardModel(
+                taskSnapshot, kNativeTaskRows, NowUnixMs());
             context.tasks = &taskModel;
         }
         context.target->BeginDraw();
@@ -774,6 +790,82 @@ struct NativeWidgetHostApp {
         } else {
             ReportFailure(&slot, L"Widget presentation failed after successful EndDraw");
         }
+    }
+
+    // CAP-05:动作声明只注册一次。requiresWritePermission 与 idempotent 都在这里声明,
+    // 于是"这个动作会写数据"对宿主与将来的权限界面是同一条事实,而不是调用点各说一次。
+    void EnsureTaskActions() {
+        if (taskActionsRegistered) return;
+        ::whaledesk::desktop::WidgetActionDefinition definition;
+        definition.id = ::whaledesk::desktop::kTodayTaskCompleteActionId;
+        definition.targetProviderId = L"tasks";
+        definition.summary = L"完成一条待办";
+        definition.requiresWritePermission = true;
+        definition.idempotent = true;
+        taskActions.Register(std::move(definition));
+        taskActionsRegistered = true;
+    }
+
+    // 完成待办是否已被撤销:组件被禁用或已从桌面移除后,常驻卡片还在的那一小段时间里
+    // 也不该让它继续写数据。返回 true 表示"明确拒绝",不是静默失败。
+    bool TaskWriteRevoked(const NativeSlot& slot) const {
+        DesktopWidgetStore store;
+        std::wstring ignored;
+        if (!store.Load(&ignored)) return true;
+        const auto found = store.Find(slot.widgetId);
+        return !found || !found->enabled;
+    }
+
+    // 点击命中待办行 → 经注册表完成这一条。返回 true 表示这次点击被卡片消费,
+    // 不再当作拖动起点。
+    bool TryCompleteTaskAt(NativeSlot& slot, LPARAM lParam) {
+        if (slot.preset != NativeWidgetPreset::TodayTasks) return false;
+        if (!slot.hwnd || !IsWindow(slot.hwnd)) return false;
+        RECT client{};
+        if (!GetClientRect(slot.hwnd, &client)) return false;
+
+        // 绘制用的是 DIP(D2D 目标按 dpi 折算过),鼠标给的是像素。
+        const UINT dpi = std::max<UINT>(USER_DEFAULT_SCREEN_DPI, GetDpiForWindow(slot.hwnd));
+        const float toDip = 96.0f / static_cast<float>(dpi);
+        const float x = static_cast<float>(GET_X_LPARAM(lParam)) * toDip;
+        const float y = static_cast<float>(GET_Y_LPARAM(lParam)) * toDip;
+        const float width = static_cast<float>(std::max<LONG>(1, client.right - client.left)) * toDip;
+        const float height = static_cast<float>(std::max<LONG>(1, client.bottom - client.top)) * toDip;
+
+        const int index = ::whaledesk::desktop::TodayTaskRowAtPoint(
+            width, height, x, y, taskModel.rows.size());
+        if (index < 0) return false;
+        const std::wstring taskId = taskModel.rows[static_cast<std::size_t>(index)].id;
+        if (taskId.empty()) return false;
+
+        EnsureTaskActions();
+        // 每次点击给一个新凭据:用户重新点一次是新的意图,应当重新落地;而调用方
+        // 重试同一个请求(同一个 operationId)时,注册表回放原结果,不写第二次。
+        const std::wstring operationId = std::wstring(L"tasks.complete/") + slot.widgetId + L"/" +
+                                         taskId + L"/" + std::to_wstring(++taskOperationCounter) + L"/" +
+                                         std::to_wstring(GetTickCount64());
+        const bool revoked = TaskWriteRevoked(slot);
+        const auto result = ::whaledesk::desktop::CompleteTodayTaskThroughRegistry(
+            taskActions, taskId, operationId,
+            [](std::wstring_view id) {
+                std::wstring error;
+                return ::whaledesk::desktop::TodayTaskStore::SetCompleted(id, true, &error);
+            },
+            revoked);
+
+        if (!result.succeeded) {
+            // 拒绝也要说清原因:权限撤销、未实现、写失败各有自己的 code。
+            LogSlot(whaledesk::log::Level::Warn, L"完成待办被拒绝", slot,
+                    L"code=" + result.code + L" target=" + taskId + L" message=" + result.message);
+            return true;
+        }
+        LogSlot(whaledesk::log::Level::Info, result.replayed ? L"完成待办(回放)" : L"完成待办", slot,
+                L"target=" + taskId + L" operation=" + operationId);
+        if (!result.replayed) {
+            // 这张卡是事件驱动(nextRefreshAt==0),调度器不会替我们重画。
+            PaintSlot(slot);
+        }
+        return true;
     }
 
     bool BeginDrag(NativeSlot& slot) {
@@ -880,6 +972,9 @@ struct NativeWidgetHostApp {
         case WM_NCHITTEST: return HTCLIENT;
         case WM_ERASEBKGND: return 1;
         case WM_LBUTTONDOWN:
+            // 命中待办行时这次点击属于"完成待办",不再当作拖动起点:
+            // 卡片上的复选框若点不动,它就不是复选框,只是一块画上去的圆。
+            if (slot->owner->TryCompleteTaskAt(*slot, lParam)) return 0;
             if (slot->owner->BeginDrag(*slot)) SetCapture(hwnd);
             return 0;
         case WM_MOUSEMOVE:
