@@ -52,8 +52,9 @@ private:
     void SavePosition();
     void SetStatus(std::wstring title, std::wstring subtitle = {});
     void SetExpanded(bool expanded);
-    void AddTray();
+    bool AddTray();          // 返回 NIM_ADD 是否成功
     void RemoveTray();
+    void RestoreTrayAfterTaskbarRebuild();  // 带退避重试的托盘恢复
     void HandleTray(UINT mouseMessage);
     void ExitApplication();
     void UpdateFocusVisual();
@@ -96,6 +97,11 @@ private:
     NOTIFYICONDATAW tray_{};
     bool trayAdded_{false};
     UINT taskbarCreated_{0};
+    // 任务栏重建后托盘图标的可靠恢复:Explorer 尚未就绪时 NIM_ADD 会失败,
+    // 此前一次性尝试失败就永久丢失,搜索框是 TOOLWINDOW 没有任务栏按钮,
+    // 于是在用户看来"搜索框找不到了"。裁决见 WhaleSearchIsolationPolicy。
+    int trayRestoreFailures_{0};
+    bool taskbarRebuildPending_{false};
     HFONT uiFont_{};
     HFONT smallFont_{};
 

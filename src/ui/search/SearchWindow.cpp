@@ -5,6 +5,7 @@
 #include "whaledesk/L3CliWindow.h"
 #include "whaledesk/WhaleFileSearchNotice.h"
 #include "whaledesk/WhaleGozRecovery.h"
+#include "whaledesk/WhaleSearchIsolationPolicy.h"
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/SettingsCenterWindow.h"
 #include "whaledesk/StartupManager.h"
@@ -27,6 +28,8 @@ constexpr int kHotkeyId = 1;
 constexpr int kSearchEditId = 100;
 constexpr int kCaretTimerId = 2;
 constexpr int kFirstRunTimerId = 3;
+// 任务栏重建后托盘图标的延迟重试。见 WhaleSearchIsolationPolicy。
+constexpr int kTrayRestoreTimerId = 4;
 constexpr int kWindowWidth = 720;
 constexpr int kCollapsedHeight = 56;
 constexpr int kExpandedHeight = 408;
@@ -529,8 +532,8 @@ void SearchWindow::PositionWindow() {
                  SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-void SearchWindow::AddTray() {
-    if (!hwnd_ || trayAdded_) return;
+bool SearchWindow::AddTray() {
+    if (!hwnd_ || trayAdded_) return trayAdded_;
 
     tray_ = {};
     tray_.cbSize = sizeof(tray_);
@@ -543,6 +546,51 @@ void SearchWindow::AddTray() {
     wcscpy_s(tray_.szTip, L"鲸鱼");
     trayAdded_ = Shell_NotifyIconW(NIM_ADD, &tray_) != FALSE;
     if (packagedIcon) DestroyIcon(packagedIcon);
+    return trayAdded_;
+}
+
+// 任务栏重建后的托盘恢复。
+//
+// 根因:Explorer 重建桌面(组件同步 -> shell Refresh -> 0x052C 也会触发)会广播
+// TaskbarCreated 并清掉托盘图标。此前只尝试一次 AddTray(),若 Explorer 尚未
+// 就绪导致 NIM_ADD 失败,trayAdded_ 停在 false 就再也没有重试 —— 搜索框作为
+// TOOLWINDOW 没有任务栏按钮,托盘图标一丢用户就再也找不到它。
+//
+// 这里用 WhaleSearchIsolationPolicy 的裁决驱动:失败就延迟重试(有界 12 次,
+// 约 3 秒),成功即收工。这样"移动组件"这条间接链不会再让搜索框永久消失。
+void SearchWindow::RestoreTrayAfterTaskbarRebuild() {
+    const bool addSucceeded = AddTray();
+    if (addSucceeded) {
+        trayRestoreFailures_ = 0;
+        taskbarRebuildPending_ = false;
+        KillTimer(hwnd_, kTrayRestoreTimerId);
+        return;
+    }
+
+    const search_isolation::TrayRestoreDecision decision =
+        search_isolation::DecideTrayRestore(search_isolation::TrayRestoreInput{
+            .trayAdded = trayAdded_,
+            .taskbarCreated = taskbarRebuildPending_,
+            .addSucceeded = addSucceeded,
+            .consecutiveFailures = trayRestoreFailures_,
+        });
+    ++trayRestoreFailures_;
+
+    if (decision.giveUp) {
+        // 有界:放弃本轮,不再排帧。下一次 TaskbarCreated 会重新开始。
+        taskbarRebuildPending_ = false;
+        KillTimer(hwnd_, kTrayRestoreTimerId);
+        whaledesk::log::Warn(
+            L"SearchWindow",
+            L"任务栏重建后托盘图标恢复失败,已尝试 " +
+                std::to_wstring(trayRestoreFailures_) + L" 次;等待下一次系统广播。");
+        return;
+    }
+    if (decision.scheduleRetry) {
+        taskbarRebuildPending_ = true;
+        SetTimer(hwnd_, kTrayRestoreTimerId,
+                 search_isolation::kTrayRestoreIntervalMs, nullptr);
+    }
 }
 
 void SearchWindow::RemoveTray() {
@@ -733,8 +781,11 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         return 0;
     }
     if (taskbarCreated_ != 0 && message == taskbarCreated_) {
+        // Explorer 重建把托盘图标清了。重置计数,开启一轮可靠恢复(带退避重试)。
         trayAdded_ = false;
-        AddTray();
+        trayRestoreFailures_ = 0;
+        taskbarRebuildPending_ = true;
+        RestoreTrayAfterTaskbarRebuild();
         return 0;
     }
 
@@ -763,7 +814,25 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         break;
 
     case WM_ACTIVATE:
-        if (LOWORD(wParam) == WA_INACTIVE && expanded_) SetExpanded(false);
+        if (LOWORD(wParam) == WA_INACTIVE && expanded_) {
+            // 隔离:只有"用户真的把注意力移走"才折叠。组件/创作这类产品内部
+            // 焦点交接,以及同进程的鼠标捕获(对话面板拖动),都不该让结果面板
+            // 突然消失 —— 那看起来就像"搜索框丢了"。用户点桌面/别的程序仍折叠。
+            const HWND activated = reinterpret_cast<HWND>(lParam);
+            DWORD activatedPid = 0;
+            const bool internalHandoff =
+                activated && IsWindow(activated) &&
+                GetWindowThreadProcessId(activated, &activatedPid) != 0 &&
+                activatedPid == GetCurrentProcessId();
+            const HWND captured = GetCapture();
+            const bool otherCapture = captured && captured != hwnd_;
+            const search_isolation::DeactivateInput di{
+                .otherWindowHasCapture = otherCapture,
+                .internalFocusHandoff = internalHandoff,
+                .expanded = expanded_,
+            };
+            if (search_isolation::ShouldCollapseOnDeactivate(di)) SetExpanded(false);
+        }
         return 0;
 
     case WM_MOUSEMOVE: {
@@ -826,6 +895,10 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         if (wParam == kFirstRunTimerId) {
             KillTimer(hwnd_, kFirstRunTimerId);
             demo::MaybeShowFirstRun(hwnd_);
+            return 0;
+        }
+        if (wParam == kTrayRestoreTimerId) {
+            RestoreTrayAfterTaskbarRebuild();
             return 0;
         }
         if (wParam == kCaretTimerId && editFocused_) {
@@ -943,6 +1016,7 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
 
     case WM_DESTROY:
         KillTimer(hwnd_, kCaretTimerId);
+        KillTimer(hwnd_, kTrayRestoreTimerId);
         l3_.Stop();
         files_.Shutdown();
         RemoveTray();

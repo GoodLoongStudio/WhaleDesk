@@ -495,6 +495,9 @@ add_executable(WhaleDesKWidgetGeometryTest tests/WidgetGeometryTest.cpp)
 add_executable(WhaleDesKShippedWidgetGeometry tests/ShippedWidgetGeometry.cpp)
 # WPRO-05:失败退避。它修的是一直烧 CPU 的那个失败循环。
 add_executable(WhaleDesKWidgetRefreshPolicyTest tests/WidgetRefreshPolicyTest.cpp)
+# 搜索框/组件隔离:TaskbarCreated 后托盘图标必须可靠回到托盘(失败有界重试),
+# 且组件拖动导致的失活不得折叠搜索框。裁决是纯逻辑,本机真跑。
+add_executable(WhaleDesKSearchIsolationPolicyTest tests/SearchIsolationPolicyTest.cpp)
 # CAP-03:每个声明的资产都有人引用,同一份字节不打两遍。走真实加载链 +
 # WhaleAssetDatabase::Build —— 验收项"资产不重复打包"此前没有任何门。
 add_executable(WhaleDesKShippedPackageAssets tests/ShippedPackageAssets.cpp)

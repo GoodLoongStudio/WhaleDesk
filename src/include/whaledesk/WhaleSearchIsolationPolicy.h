@@ -1,0 +1,108 @@
+#pragma once
+
+// 搜索框与桌面组件隔离:宿主侧的无状态裁决。
+//
+// 背景:用户报告"移动组件之后搜索框丢失"。调查结论是搜索框与组件在窗口类、
+// 存储、互斥锁、z-order 管理上本来就是隔离的;真正的耦合在 Win32 的共享领域:
+//
+//   ① 组件同步周期性触发 DesktopShellHost::Refresh -> RequestWallpaperLayer(0x052C)
+//      -> Explorer 重建桌面 -> 广播 TaskbarCreated。搜索框的托盘重加在
+//      TaskbarCreated 时是"一次性"的:trayAdded_=false 后 AddTray() 若因 Explorer
+//      尚未就绪而失败(NIM_ADD 失败 -> trayAdded_ 仍为 false),没有任何重试,
+//      托盘图标永久消失。搜索框又是 WS_EX_TOOLWINDOW,没有任务栏按钮,
+//      托盘没了就等于"找不回来"。
+//
+//   ② 组件拖动持有 SetCapture,期间若搜索框被热键/托盘/IPC 唤出,ShowAndFocus
+//      抢前台;组件因 WM_CAPTURECHANGED 提交移动,搜索框因 WM_ACTIVATE(WA_INACTIVE)
+//      折叠。两边互不感知。
+//
+// 这里把"该不该重加托盘""该不该折叠""这次失活算不算用户主动离开"这些判断
+// 提成纯逻辑(不碰盘、不 import Windows 头),于是隔离性质在本机就能真验:
+// 托盘广播绝不会让图标永久丢失、组件拖动的失活绝不会折叠搜索框、重加有界不会
+// 无限排帧。真正的 Shell_NotifyIconW / SetForegroundWindow 留给宿主执行。
+
+#include <cstdint>
+
+namespace whaledesk::search_isolation {
+
+// 一次托盘重加尝试的裁决输入。
+struct TrayRestoreInput {
+    // 当前托盘图标是否已在册。
+    bool trayAdded{false};
+    // 是否收到 TaskbarCreated(Explorer/任务栏重建)。
+    bool taskbarCreated{false};
+    // 本次 NIM_ADD 是否成功。
+    bool addSucceeded{false};
+    // 已经连续失败的次数(用来决定退避与放弃)。
+    int consecutiveFailures{0};
+};
+
+// 一次裁决的结论,全部是"宿主下一步该做什么"。
+struct TrayRestoreDecision {
+    // 是否需要(重新)登记托盘图标。
+    bool shouldAdd{false};
+    // 是否需要安排一次延迟重试(Explorer 可能还没准备好)。
+    bool scheduleRetry{false};
+    // 是否放弃本轮(失败次数已达上限,等下一次系统广播)。
+    bool giveUp{false};
+};
+
+// 托盘重加裁决。
+//
+// 规则:
+//   · 已在册且没有任务栏重建 -> 什么都不做(幂等,避免每次 tick 都 NIM_ADD)。
+//   · 收到 TaskbarCreated -> 无论之前在不在册,都要重加(Explorer 把旧图标清了)。
+//   · 重加成功 -> 收工,清掉重试。
+//   · 重加失败 -> 安排延迟重试,直到达到上限;绝不"失败一次就永久放弃"。
+//
+// 关键不变量:只要 TaskbarCreated 发生过,并且图标还没成功回到托盘,就一定会
+// 有下一次 shouldAdd —— 这就是"不会永久丢失"的可证形式。
+inline constexpr int kMaxTrayRestoreRetries = 12;
+
+inline TrayRestoreDecision DecideTrayRestore(const TrayRestoreInput& input) noexcept {
+    TrayRestoreDecision d{};
+    if (input.trayAdded && !input.taskbarCreated) return d;
+
+    const bool needAdd = input.taskbarCreated || !input.trayAdded;
+    if (!needAdd) return d;
+
+    d.shouldAdd = true;
+    if (input.addSucceeded) return d;  // 成功即收工
+
+    if (input.consecutiveFailures + 1 >= kMaxTrayRestoreRetries) {
+        d.giveUp = true;               // 有界:不无限排帧,等下一次系统广播
+        return d;
+    }
+    d.scheduleRetry = true;
+    return d;
+}
+
+// 一次"搜索框失活"的裁决输入 —— 决定 WA_INACTIVE 时该不该折叠。
+struct DeactivateInput {
+    // 失活时是否有别的窗口持有鼠标捕获(典型:组件正在拖动)。
+    bool otherWindowHasCapture{false};
+    // 失活是否由本产品内部的焦点抢夺引起(创作窗/IPC 唤出)。
+    bool internalFocusHandoff{false};
+    // 用户当前是否有展开的结果面板。
+    bool expanded{false};
+};
+
+// 失活折叠裁决。
+//
+// 规则:只有"用户真的把注意力移走"才折叠。组件拖动导致的失活属于桌面内部事件,
+// 用户并没有离开搜索框 —— 折叠它只会让结果面板在拖组件时突然消失,看起来像
+// "搜索框丢了"。这两种失活必须隔离。
+//
+// 返回 true 表示应当折叠。
+inline bool ShouldCollapseOnDeactivate(const DeactivateInput& input) noexcept {
+    if (!input.expanded) return false;                    // 本来就折叠着
+    if (input.otherWindowHasCapture) return false;        // 组件拖动中,不折叠
+    if (input.internalFocusHandoff) return false;         // 产品内部交接,不折叠
+    return true;                                          // 用户主动离开
+}
+
+// 重试间隔(毫秒):固定 250ms,12 次约 3 秒,足够覆盖 Explorer 重建窗口,
+// 又不至于让用户在任务栏迟迟不回来时等太久。
+inline constexpr unsigned kTrayRestoreIntervalMs = 250;
+
+} // namespace whaledesk::search_isolation
