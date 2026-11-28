@@ -11,6 +11,7 @@
 // 全部在本机实跑:契约是纯逻辑,不需要 Windows。
 #include "whaledesk/WidgetDataActionContract.h"
 #include "whaledesk/TodayTaskPresentation.h"
+#include "whaledesk/UiRegionState.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
 
 #include <cstdio>
@@ -377,6 +378,62 @@ int wmain() {
     // 卡片被压得很矮时,放不下的行画不出来,也不该可点 —— 判据与 painter 的 break 相同。
     Check(TodayTaskRowAtPoint(430.0f, 200.0f, 100.0f, 170.0f, 4) == -1,
           "放不下的行不可点,否则用户点的是空白。");
+
+    // ---- 6. UX-05:空/加载/错误/离线/撤销的统一判定 ----
+    //
+    // 这一节钉的是"界面没有内容可显示时该说什么、能不能操作、要不要给重试"。
+    // 最容易糊过去的是"空"与"错误"被写成同一句 —— 空态给了重试按钮(按了还是空),
+    // 错误态反而没有(用户只能干等)。
+    const UiRegionState regionStates[] = {UiRegionState::Loading, UiRegionState::Empty,
+                                          UiRegionState::Error, UiRegionState::Offline,
+                                          UiRegionState::Revoked};
+    int distinctTitles = 0;
+    for (std::size_t i = 0; i < 5; ++i) {
+        const auto first = DescribeUiRegion(regionStates[i]);
+        Check(first.state == regionStates[i], "区域判定保留原状态。");
+        Check(!first.title.empty(), "每种状态都有主文案。");
+        bool unique = true;
+        for (std::size_t j = 0; j < 5; ++j) {
+            if (j == i) continue;
+            if (DescribeUiRegion(regionStates[j]).title == first.title) unique = false;
+        }
+        if (unique) ++distinctTitles;
+    }
+    Check(distinctTitles == 5, "五态两两文案都不相同 —— 合成一句等于把五种情况合成一种。");
+
+    Check(!DescribeUiRegion(UiRegionState::Empty).offersRetry,
+          "空态不给重试入口 —— 请求成功过,再按一次还是空。");
+    Check(DescribeUiRegion(UiRegionState::Empty).retryLabel.empty(), "空态没有重试文案。");
+    Check(DescribeUiRegion(UiRegionState::Error).offersRetry, "错误态给重试。");
+    Check(DescribeUiRegion(UiRegionState::Offline).offersRetry, "离线态给重试。");
+    Check(!DescribeUiRegion(UiRegionState::Loading).offersRetry, "加载中不给重试。");
+    Check(!DescribeUiRegion(UiRegionState::Revoked).offersRetry,
+          "撤销不给重试 —— 重试不会恢复权限。");
+    Check(DescribeUiRegion(UiRegionState::Error).retryLabel !=
+              DescribeUiRegion(UiRegionState::Offline).retryLabel,
+          "错误与离线的重试动作名不同(重试 / 重新连接)。");
+    Check(DescribeUiRegion(UiRegionState::Empty).interactive &&
+              !DescribeUiRegion(UiRegionState::Error).interactive,
+          "只有空态保持可操作:错误态点它没有意义。");
+    Check(DescribeUiRegion(UiRegionState::Error, L"待办文件损坏").detail == L"待办文件损坏",
+          "错误原因原样透出,不被换成通用文案。");
+
+    // 契约快照 → 区域判定:可用时不接管(返回 false),不可用时按状态映射。
+    UiRegionPresentation region;
+    Check(!DescribeProviderRegion(available, static_cast<std::uint64_t>(input.observedAtUnixMs), &region),
+          "快照可用时不覆盖真实内容。");
+    Check(DescribeProviderRegion(offline, static_cast<std::uint64_t>(offlineInput.observedAtUnixMs), &region) &&
+              region.state == UiRegionState::Offline,
+          "离线快照映射到离线区域。");
+    Check(DescribeProviderRegion(failedSnapshot, static_cast<std::uint64_t>(failedInput.observedAtUnixMs), &region) &&
+              region.state == UiRegionState::Error,
+          "失败快照映射到错误区域。");
+    Check(DescribeProviderRegion(
+              available, static_cast<std::uint64_t>(input.observedAtUnixMs + kTodayTaskValidForMs + 1), &region) &&
+              region.state == UiRegionState::Error && region.offersRetry,
+          "过期内容按错误态处理,并给重试。");
+    Check(!UiRegionStateFromProvider(ProviderState::Available).has_value(),
+          "有内容不属于五态,映射返回空。");
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

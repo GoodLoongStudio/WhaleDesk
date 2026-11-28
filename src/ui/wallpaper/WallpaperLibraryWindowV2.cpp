@@ -15,6 +15,7 @@
 #include "whaledesk/TodayTaskPresentation.h"
 #include "whaledesk/TodayTaskStore.h"
 #include "whaledesk/NativeWeatherService.h"
+#include "whaledesk/UiRegionState.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/NativeUiScale.h"
 
@@ -473,6 +474,28 @@ struct WallpaperLibraryWindow::Impl {
         const auto result = widgetController.Find(selectedWidgetId, &widget);
         if (!result.success) return std::nullopt;
         return widget;
+    }
+
+    // UX-05:这个组件卡当前该显示哪种"没有内容"的状态。只有内置的数据型组件
+    // (待办/天气)有真实的 Provider 快照可判;其它组件返回 false,继续走健康遥测。
+    bool WidgetRegionFor(const DesktopWidget& widget, desktop::UiRegionPresentation* out) const {
+        if (!out) return false;
+        NativeWidgetPreset preset{};
+        if (!ParseNativePreset(widget.source.wstring(), &preset)) return false;
+        const auto now = static_cast<std::uint64_t>(desktop::NowUnixMsForPresentation());
+        if (preset == NativeWidgetPreset::TodayTasks) {
+            desktop::ProviderSnapshot snapshot;
+            desktop::TodayTaskContentProvider::CaptureProviderSnapshot(&snapshot, nullptr);
+            return desktop::DescribeProviderRegion(snapshot, now, out);
+        }
+        if (preset == NativeWidgetPreset::WeatherGlass) {
+            NativeWeatherSnapshot weather;
+            if (!NativeWeatherService::ReadCachedSnapshot(&weather)) weather = NativeWeatherSnapshot{};
+            const auto snapshot = desktop::BuildWeatherProviderSnapshot(
+                weather, static_cast<std::int64_t>(now));
+            return desktop::DescribeProviderRegion(snapshot, now, out);
+        }
+        return false;
     }
 
     const desktop::WidgetSurfaceHealth* HealthFor(std::wstring_view id) const {
@@ -1067,7 +1090,12 @@ struct WallpaperLibraryWindow::Impl {
         const bool healthy = health && health->renderingHealthy;
         SetTextColor(dc, healthy ? RGB(28, 145, 78) : (widget.enabled ? RGB(205, 115, 40) : RGB(120, 124, 134)));
         std::wstring meta;
+        desktop::UiRegionPresentation region;
+        const bool hasRegion = widget.enabled && WidgetRegionFor(widget, &region);
         if (!widget.enabled) meta = L"○ 已停用";
+        // UX-05:数据型组件的空/加载/错误/离线/撤销优先于健康遥测 ——
+        // 卡片上"运行正常"而内容其实是"读不到"是最误导人的一种组合。
+        else if (hasRegion) meta = L"● " + region.title;
         else if (healthy) meta = L"● 运行正常";
         else if (health && !health->detail.empty()) meta = L"● " + health->detail;
         else meta = L"● 等待桌面运行时";
@@ -1182,7 +1210,13 @@ struct WallpaperLibraryWindow::Impl {
                 text << widget->title << L" · " << (widget->enabled ? L"已启用" : L"已停用")
                      << L" · " << FriendlyMonitor(widget->monitorId);
                 if (widget->kind == DesktopWidgetKind::Content) text << L" · 双击可设置";
-                if (widget->enabled && health) {
+                desktop::UiRegionPresentation region;
+                if (widget->enabled && WidgetRegionFor(*widget, &region)) {
+                    text << L" · " << region.title;
+                    if (!region.detail.empty()) text << L"（" << region.detail << L"）";
+                    // 只有 Error/Offline 给重试入口:空态按了还是空,撤销态按了也不会恢复。
+                    if (region.offersRetry) text << L" · 点「刷新」" << region.retryLabel;
+                } else if (widget->enabled && health) {
                     if (health->renderingHealthy) text << L" · 运行正常";
                     else if (!health->detail.empty()) text << L" · " << health->detail;
                     if (!health->recommendedAction.empty()) text << L" · " << health->recommendedAction;

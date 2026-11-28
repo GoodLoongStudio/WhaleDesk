@@ -11,6 +11,7 @@
 #include "whaledesk/StartupManager.h"
 #include "whaledesk/ApiProfileNotifications.h"
 #include "whaledesk/StoreDemoExperience.h"
+#include "whaledesk/UiRegionState.h"
 #include <shellapi.h>
 #include <windowsx.h>
 #include <algorithm>
@@ -1594,10 +1595,22 @@ void SearchWindow::Draw() {
 
     float y = 70.0f;
     if (expanded_ && results_.empty()) {
-        const std::wstring title = currentQuery_.empty() ? L"开始搜索" : L"没有本地结果";
-        const std::wstring hint = currentQuery_.empty()
-            ? L"搜索应用、文件，或点击右侧星光进入鲸鱼 AI"
-            : L"按 Enter 交给鲸鱼 AI · Ctrl + Enter 强制进入鲸鱼 AI";
+        // UX-05:以前这里只有"开始搜索"和"没有本地结果"两句 —— 文件搜索还在飞的时候
+        // 也报"没有本地结果",用户以为搜索坏了。现在"还在搜"用同一份区域判定给出
+        // Loading 文案(Empty 与 Loading 不是一回事),空态才说没有结果。
+        std::wstring title;
+        std::wstring hint;
+        if (currentQuery_.empty()) {
+            title = L"开始搜索";
+            hint = L"搜索应用、文件，或点击右侧星光进入鲸鱼 AI";
+        } else if (fileSearchPending_) {
+            const auto region = desktop::DescribeUiRegion(desktop::UiRegionState::Loading);
+            title = region.title;
+            hint = L"本地文件搜索还在进行，稍等片刻";
+        } else {
+            title = L"没有本地结果";
+            hint = L"按 Enter 交给鲸鱼 AI · Ctrl + Enter 强制进入鲸鱼 AI";
+        }
 
         renderTarget_->DrawText(
             title.c_str(), static_cast<UINT32>(title.size()), titleFormat_.Get(),
