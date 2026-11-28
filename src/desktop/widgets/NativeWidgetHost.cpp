@@ -11,6 +11,7 @@
 #include "whaledesk/TodayTaskContentProvider.h"
 #include "whaledesk/TodayTaskPresentation.h"
 #include "whaledesk/TodayTaskStore.h"
+#include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/WidgetDataActionContract.h"
 #include "whaledesk/WidgetRefreshPolicy.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
@@ -287,6 +288,8 @@ struct NativeWidgetHostApp {
     // 而"能点什么"必须与"画了什么"是同一份数据 —— 分开读两次就会出现卡片上
     // 看到 4 行、点第 4 行却没反应(那一次读到了 3 条)。
     ::whaledesk::desktop::ProviderSnapshot taskSnapshot;
+    // CAP-05:天气卡片的六态快照(与待办同一套判定)。
+    ::whaledesk::desktop::ProviderSnapshot weatherSnapshot;
     // CAP-05:完成待办的唯一入口。注册表在这里,而不是各调用点自己调 store。
     ::whaledesk::desktop::WidgetActionRegistry taskActions;
     bool taskActionsRegistered{};
@@ -753,7 +756,19 @@ struct NativeWidgetHostApp {
             GetLocalTime(&context.localTime);
             context.hasTime = true;
         } else if (slot.preset == NativeWidgetPreset::WeatherGlass) {
+            // CAP-05:卡片先拿到六态快照再决定画什么。判据走契约 —— 缓存再旧也不会
+            // 被当成"现在 23°"画出来;不可用时卡片显示的是**这个状态自己的**说明
+            // (离线/数据坏/还没取到),不是一句笼统的"暂不可用"。
             weather = weatherService.Snapshot();
+            weatherSnapshot = ::whaledesk::desktop::BuildWeatherProviderSnapshot(weather, NowUnixMs());
+            const auto verdict = ::whaledesk::desktop::JudgeProviderSnapshot(weatherSnapshot, NowUnixMs());
+            if (!verdict.usable) {
+                weather.valid = false;
+                // 缺时间戳时 verdict 只说"过期",说不到根因;那种情况用快照自己的文案。
+                weather.status = weatherSnapshot.observedAtUnixMs == 0 && !weatherSnapshot.statusText.empty()
+                                     ? weatherSnapshot.statusText
+                                     : verdict.reason;
+            }
             context.weather = &weather;
         } else if (slot.preset == NativeWidgetPreset::TodayTasks) {
             // D-2/CAP-05:卡片读的是 ProviderSnapshot,不再是"读到了/没读到"一个布尔。

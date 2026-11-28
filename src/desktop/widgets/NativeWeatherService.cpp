@@ -286,9 +286,17 @@ bool ResolveApproximateLocation(double* latitude, double* longitude, std::wstrin
     return true;
 }
 
+std::int64_t NowUnixMs() {
+    return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::system_clock::now().time_since_epoch())
+                                         .count());
+}
+
 bool FetchOpenMeteo(double latitude, double longitude, std::wstring location,
-                    NativeWeatherSnapshot* snapshot, std::wstring* error) {
+                    NativeWeatherSnapshot* snapshot, std::wstring* error,
+                    WeatherFetchFailure* failure = nullptr) {
     if (!snapshot) return false;
+    if (failure) *failure = WeatherFetchFailure::Corrupt;
     std::wostringstream path;
     path.imbue(std::locale::classic());
     path << L"/v1/forecast?latitude=" << std::fixed << std::setprecision(5) << latitude
@@ -299,7 +307,10 @@ bool FetchOpenMeteo(double latitude, double longitude, std::wstring location,
          << L"&timezone=auto&forecast_days=2";
 
     std::string body;
-    if (!HttpGet(L"api.open-meteo.com", path.str(), &body, error)) return false;
+    if (!HttpGet(L"api.open-meteo.com", path.str(), &body, error)) {
+        if (failure) *failure = WeatherFetchFailure::Unreachable;
+        return false;
+    }
     const std::size_t currentPos = body.find("\"current\":");
     const std::size_t hourlyPos = body.find("\"hourly\":");
     const std::size_t dailyPos = body.find("\"daily\":");
@@ -332,6 +343,10 @@ bool FetchOpenMeteo(double latitude, double longitude, std::wstring location,
     next.lowC = static_cast<int>(std::lround(lows.front()));
     next.observedTime = Utf8ToWide(*currentTime);
     next.status = L"Open-Meteo · 真实天气";
+    // 取数成功的同一处记下"这份数据是什么时候拿到的"。没有它,缓存会以"现在"的身份
+    // 一直被画出来 —— 契约因此规定无时间戳即不可用。
+    next.observedAtUnixMs = NowUnixMs();
+    next.failure = WeatherFetchFailure::None;
 
     std::size_t firstHour = 0;
     if (currentTime->size() >= 13) {
@@ -373,6 +388,7 @@ void SaveCachedSnapshot(const NativeWeatherSnapshot& snapshot) {
     ok = WriteProfile(path, L"Code", std::to_wstring(snapshot.weatherCode)) && ok;
     ok = WriteProfile(path, L"Condition", snapshot.condition) && ok;
     ok = WriteProfile(path, L"ObservedTime", snapshot.observedTime) && ok;
+    ok = WriteProfile(path, L"ObservedAtUnixMs", std::to_wstring(snapshot.observedAtUnixMs)) && ok;
     ok = WriteProfile(path, L"Status", snapshot.status) && ok;
     for (std::size_t i = 0; i < snapshot.hours.size(); ++i) {
         const std::wstring suffix = std::to_wstring(i);
@@ -432,7 +448,8 @@ struct NativeWeatherService::Impl {
             if (haveLocation) {
                 NativeWeatherSnapshot fresh;
                 std::wstring fetchError;
-                if (FetchOpenMeteo(latitude, longitude, location, &fresh, &fetchError)) {
+                WeatherFetchFailure fetchFailure = WeatherFetchFailure::None;
+                if (FetchOpenMeteo(latitude, longitude, location, &fresh, &fetchError, &fetchFailure)) {
                     SaveCachedSnapshot(fresh);
                     Publish(std::move(fresh));
                     success = true;
@@ -440,6 +457,9 @@ struct NativeWeatherService::Impl {
                     NativeWeatherSnapshot fallback = Copy();
                     if (!fallback.valid) {
                         fallback.status = fetchError.empty() ? L"天气网络暂不可用" : fetchError;
+                        // 没连上和数据坏不是一件事:前者等网络,后者等修复。合并成
+                        // 一个"暂不可用"会让用户的下一步无从选择。
+                        fallback.failure = fetchFailure;
                         Publish(std::move(fallback));
                     }
                 }
@@ -447,6 +467,8 @@ struct NativeWeatherService::Impl {
                 NativeWeatherSnapshot unavailable = Copy();
                 if (!unavailable.valid) {
                     unavailable.status = geoError.empty() ? L"无法定位天气位置" : geoError;
+                    // 定位走的是同一个网络:拿不到位置就是没连上,不是数据坏了。
+                    unavailable.failure = WeatherFetchFailure::Unreachable;
                     Publish(std::move(unavailable));
                 }
             }
@@ -502,6 +524,10 @@ bool NativeWeatherService::ReadCachedSnapshot(NativeWeatherSnapshot* snapshot) {
     value.weatherCode = _wtoi(ReadProfile(path, L"Code", L"0").c_str());
     value.condition = ReadProfile(path, L"Condition", WeatherCondition(value.weatherCode).c_str());
     value.observedTime = ReadProfile(path, L"ObservedTime", L"");
+    // 旧版本写下的缓存没有这个键,读到 0 —— 那是"不知道",不是"很久以前",
+    // 由契约按不可用处理(不假装它还新,也不伪造一个时间)。
+    // 用 _wtoi64 而不是 std::stoll:缓存文件是用户可编辑的,坏值不该抛异常。
+    value.observedAtUnixMs = static_cast<std::int64_t>(_wtoi64(ReadProfile(path, L"ObservedAtUnixMs", L"0").c_str()));
     value.status = ReadProfile(path, L"Status", L"Open-Meteo · 缓存天气");
     for (std::size_t i = 0; i < value.hours.size(); ++i) {
         const std::wstring suffix = std::to_wstring(i);

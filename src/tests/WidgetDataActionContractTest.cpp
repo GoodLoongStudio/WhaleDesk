@@ -11,6 +11,7 @@
 // 全部在本机实跑:契约是纯逻辑,不需要 Windows。
 #include "whaledesk/WidgetDataActionContract.h"
 #include "whaledesk/TodayTaskPresentation.h"
+#include "whaledesk/WeatherProviderSnapshot.h"
 
 #include <cstdio>
 #include <string>
@@ -65,6 +66,19 @@ TodayTaskItem Task(std::wstring id, bool completed) {
     item.detail = L"今天";
     item.completed = completed;
     return item;
+}
+
+whaledesk::wallpaper::NativeWeatherSnapshot WeatherSnapshot(std::int64_t observedAtUnixMs) {
+    whaledesk::wallpaper::NativeWeatherSnapshot weather;
+    weather.valid = true;
+    weather.location = L"杭州";
+    weather.temperatureC = 23;
+    weather.highC = 26;
+    weather.lowC = 18;
+    weather.weatherCode = 1;
+    weather.condition = L"晴";
+    weather.observedAtUnixMs = observedAtUnixMs;
+    return weather;
 }
 
 TodayTaskProviderInput ProviderInput() {
@@ -260,6 +274,65 @@ int wmain() {
     const auto staleCard = BuildTodayTaskCardModel(
         available, 4, input.observedAtUnixMs + kTodayTaskValidForMs + 1);
     Check(!staleCard.valid && !staleCard.statusText.empty(), "过期快照的卡片无效且有说明。");
+
+    // ---- 3b. 天气 Provider:有效期 20 分钟、无时间戳不可用、离线与失败不合并 ----
+    const std::int64_t weatherNow = 1700000000000;
+    const auto weather = BuildWeatherProviderSnapshot(WeatherSnapshot(weatherNow), weatherNow);
+    Check(weather.state == ProviderState::Available, "有数据的天气快照是 Available。");
+    Check(weather.validForMs == 20ull * 60ull * 1000ull, "天气有效期是 20 分钟。");
+    Check(JudgeProviderSnapshot(weather, static_cast<std::uint64_t>(weatherNow)).usable,
+          "刚取到的天气可用。");
+    Check(JudgeProviderSnapshot(weather, static_cast<std::uint64_t>(weatherNow + 1199 * 1000)).usable,
+          "1199 秒时仍在有效期内。");
+    Check(!JudgeProviderSnapshot(weather, static_cast<std::uint64_t>(weatherNow + 1201 * 1000)).usable,
+          "1201 秒时已过期 —— 20 分钟是边界,不是近似值。");
+    Check(weather.values.count(L"weather.temperatureC") == 1 &&
+              std::holds_alternative<std::int64_t>(weather.values.at(L"weather.temperatureC")),
+          "温度进了可绑定的 values。");
+
+    // 没有观察时间:即使 valid 也不能算新鲜。旧缓存不能以"现在"的身份被画出来。
+    const auto timelessWeather = BuildWeatherProviderSnapshot(WeatherSnapshot(0), weatherNow);
+    Check(!JudgeProviderSnapshot(timelessWeather, static_cast<std::uint64_t>(weatherNow)).usable,
+          "无观察时间的天气不可用。");
+    Check(timelessWeather.statusText.find(L"观察时间") != std::wstring::npos,
+          "并且说明缺的是观察时间,不是笼统的『暂不可用』。");
+
+    // 时间戳在将来(时钟回拨/缓存被改):不能用来证明数据是新的。
+    const auto futureWeather =
+        BuildWeatherProviderSnapshot(WeatherSnapshot(weatherNow + 3600 * 1000), weatherNow);
+    Check(futureWeather.observedAtUnixMs == 0, "未来时间戳按『不知道』处理。");
+    Check(!JudgeProviderSnapshot(futureWeather, static_cast<std::uint64_t>(weatherNow)).usable,
+          "未来时间戳的天气不可用。");
+
+    auto unreachable = WeatherSnapshot(0);
+    unreachable.valid = false;
+    unreachable.failure = whaledesk::wallpaper::WeatherFetchFailure::Unreachable;
+    unreachable.status = L"天气网络暂不可用";
+    const auto offlineWeather = BuildWeatherProviderSnapshot(unreachable, weatherNow);
+
+    auto corrupt = WeatherSnapshot(0);
+    corrupt.valid = false;
+    corrupt.failure = whaledesk::wallpaper::WeatherFetchFailure::Corrupt;
+    corrupt.status = L"Open-Meteo 响应缺字段";
+    const auto failedWeather = BuildWeatherProviderSnapshot(corrupt, weatherNow);
+
+    auto notFetched = WeatherSnapshot(0);
+    notFetched.valid = false;
+    const auto loadingWeather = BuildWeatherProviderSnapshot(notFetched, weatherNow);
+
+    Check(offlineWeather.state == ProviderState::Offline, "网络不可达是 Offline。");
+    Check(failedWeather.state == ProviderState::Failed, "数据坏是 Failed。");
+    Check(loadingWeather.state == ProviderState::Loading, "还没取到第一份数据是 Loading。");
+    Check(offlineWeather.state != failedWeather.state &&
+              failedWeather.state != loadingWeather.state &&
+              offlineWeather.state != loadingWeather.state,
+          "离线/失败/加载三态不合并 —— 用户的下一步完全不同。");
+    Check(offlineWeather.statusText == L"天气网络暂不可用" &&
+              failedWeather.statusText == L"Open-Meteo 响应缺字段",
+          "失败原因原样带给用户。");
+    Check(!offlineWeather.values.count(L"weather.available") ||
+              !std::get<bool>(offlineWeather.values.at(L"weather.available")),
+          "不可用时内容侧读到的是 available=false。");
 
     // ---- 4. 动作走注册表唯一入口 ----
     WidgetActionRegistry taskRegistry;

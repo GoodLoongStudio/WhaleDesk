@@ -15,6 +15,7 @@
 #include "whaledesk/TodayTaskPresentation.h"
 #include "whaledesk/TodayTaskStore.h"
 #include "whaledesk/NativeWeatherService.h"
+#include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/NativeUiScale.h"
 
 #include <commctrl.h>
@@ -984,7 +985,26 @@ struct WallpaperLibraryWindow::Impl {
         context.width = designW;
         context.height = designH;
         context.clearBackground = false;
-        if (preset == NativeWidgetPreset::WeatherGlass && widgetWeather.valid) context.weather = &widgetWeather;
+        // 必须活到 PaintNativeWidgetPreset 调用之后:context.weather 是借用指针。
+        NativeWeatherSnapshot previewWeather;
+        if (preset == NativeWidgetPreset::WeatherGlass) {
+            // CAP-05:预览与桌面卡片同源 —— 同一份六态快照、同一条 Judge 判据。
+            // 预览若自己只看 valid,就会出现"预览显示 23°、桌面卡片显示已过期"。
+            const auto weatherProvider =
+                desktop::BuildWeatherProviderSnapshot(widgetWeather, static_cast<std::int64_t>(desktop::NowUnixMsForPresentation()));
+            context.weather = &widgetWeather;
+            const auto verdict = desktop::JudgeProviderSnapshot(
+                weatherProvider, desktop::NowUnixMsForPresentation());
+            if (!verdict.usable) {
+                previewWeather = widgetWeather;
+                previewWeather.valid = false;
+                previewWeather.status =
+                    weatherProvider.observedAtUnixMs == 0 && !weatherProvider.statusText.empty()
+                        ? weatherProvider.statusText
+                        : verdict.reason;
+                context.weather = &previewWeather;
+            }
+        }
         if (preset == NativeWidgetPreset::GlassClock) {
             GetLocalTime(&context.localTime);
             context.hasTime = true;
