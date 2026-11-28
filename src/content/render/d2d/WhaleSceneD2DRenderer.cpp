@@ -390,6 +390,24 @@ struct WhaleSceneD2DRenderer::Impl {
                 L"backend is the planned home for 3D. Declare spatial:2d, or use the D3D11 backend. "
                 L"(scene " + definition.scene.id + L")");
         }
+        // Same rule for post-processing: the D3D11 backend compiles and runs up to 8
+        // effect passes, this one has no pixel-shader stage at all. Before this check
+        // a package could declare blur/glow/bloom, load cleanly here and draw with
+        // every effect silently dropped — the author sees a package that "works" and
+        // a desktop that looks nothing like the preview. Naming the unsupported
+        // capability is the difference between a documented backend limit and a bug.
+        //
+        // Only *enabled* effects count: a disabled entry produces no pixels on either
+        // backend, so refusing it would reject packages the D3D11 path also ignores.
+        for (const auto& pass : definition.postProcesses) {
+            if (!pass.enabled) continue;
+            return Error(error,
+                L"This package declares an enabled postProcess (" + pass.id +
+                L", effect=" + std::to_wstring(static_cast<int>(pass.effect)) +
+                L"), which the D2D backend cannot render: it has no pixel-shader stage. "
+                L"The D3D11 backend implements it. Remove postProcesses, disable them, "
+                L"or use the D3D11 backend. (scene " + definition.scene.id + L")");
+        }
         if (!assets.Build(package.root, definition, &lastError)) return Error(error, lastError);
         if (!runtime.Initialize(definition, &lastError)) return Error(error, lastError);
         if (FAILED(target->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), brush.GetAddressOf())))
