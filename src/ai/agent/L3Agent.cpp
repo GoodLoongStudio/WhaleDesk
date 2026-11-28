@@ -3,7 +3,7 @@
 #include "whaledesk/AppSearch.h"
 #include "whaledesk/GozSearch.h"
 #include "whaledesk/WhaleAgentConfigAuthority.h"
-#include "whaledesk/SecretRedaction.h"
+#include "whaledesk/WhaleAiFailureClassifier.h"
 #include <shellapi.h>
 #include <wincred.h>
 #include <algorithm>
@@ -330,8 +330,17 @@ std::wstring ConfigValue(const std::string& json, std::string_view key) {
     return Utf8ToWide(ExtractJsonString(json, key));
 }
 
-std::wstring HttpError(DWORD error) {
-    return L"WinHTTP 错误 " + std::to_wstring(error);
+// 把 WinHTTP 错误码变成"下一步该做什么"的一句话。
+//
+// 这里曾经只回 "WinHTTP 错误 12029" —— 用户看到一串数字,不知道是网络断了、代理没配、
+// 还是证书不对。分类器(AI-06)把这几类分开,并把码留在行尾给支持侧。取消优先于错误码:
+// 用户按下停止之后,管道里紧跟着报的 12017/12019 不是故障。
+std::wstring DescribeTransportFailure(DWORD error, bool cancelled) {
+    whaledesk::ai::AiFailureInput input;
+    input.transportError = static_cast<int>(error);
+    input.cancelled = cancelled;
+    const auto failure = whaledesk::ai::ClassifyAiFailure(input);
+    return whaledesk::ai::ComposeAiFailureLine(failure, L"", L"");
 }
 
 std::wstring NormalizePrefix(std::wstring prefix) {
@@ -858,31 +867,28 @@ ModelProbeResult L3Agent::ProbeModels(const std::wstring& apiUrl,
             return result;
         }
 
-        if (response.status == 401 || response.status == 403) {
-            result.message = L"API Key 无效、缺失或没有读取模型列表的权限。";
-            return result;
-        }
-
+        // 401/403 不再单独判。设置页与聊天必须对同一份 Key 说同一句话,而"同一句话"
+        // 只有一个地方能保证 —— 分类器。此前这里说"没有读取模型列表的权限",聊天那边说
+        // "模型请求失败",同一份 Key 两个结论。
         if (response.status != 404 && response.status != 405) {
-            std::wstring detail = L"模型列表请求返回 HTTP " + std::to_wstring(response.status) + L"。";
-            if (!response.body.empty()) {
-                // Redacted before it goes anywhere. This text reaches the settings page's
-                // status line AND profile.lastMessage, which WriteIni persists into the
-                // plaintext profile file -- and the body is whatever a remote server chose
-                // to send back, including, from some gateways, the request headers it was
-                // given. See SecretRedaction.h for why that is not a theoretical risk.
-                const auto shortBody = Utf8ToWide(response.body.substr(0, 220));
-                const auto summarized = whaledesk::secrets::SummarizeRemoteBody(shortBody);
-                if (!summarized.empty()) detail += L" " + summarized;
-            }
-            result.message = std::move(detail);
+            const auto body = Utf8ToWide(response.body.substr(0, 8192));
+            whaledesk::ai::AiFailureInput input;
+            input.httpStatus = static_cast<int>(response.status);
+            input.remoteBody = body;
+            const auto failure = whaledesk::ai::ClassifyAiFailure(input);
+            // 这一行会进设置页状态栏,也会进 profile.lastMessage —— WriteIni 把它写进
+            // 明文 INI。脱敏在 ComposeAiFailureLine 里做,不指望调用方每次都记得。
+            result.message = whaledesk::ai::ComposeAiFailureLine(failure, L"", body, 220);
             return result;
         }
     }
 
     result.statusCode = lastStatus;
     if (lastError != ERROR_SUCCESS) {
-        result.message = L"无法连接 API：" + HttpError(lastError);
+        whaledesk::ai::AiFailureInput input;
+        input.transportError = static_cast<int>(lastError);
+        const auto failure = whaledesk::ai::ClassifyAiFailure(input);
+        result.message = L"连接测试失败：" + whaledesk::ai::ComposeAiFailureLine(failure, L"", L"");
     } else {
         result.message = L"已推断为 " + result.protocolLabel + L"，但没有找到模型列表接口。可手动填写模型名称后保存。";
     }
@@ -1190,14 +1196,14 @@ void L3Agent::RunRequest(std::wstring prompt, DeltaCallback onDelta, DoneCallbac
 
     HINTERNET session = WinHttpOpen(L"WhaleDesK.Native/2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) { onDone(HttpError(GetLastError())); return; }
+    if (!session) { onDone(DescribeTransportFailure(GetLastError(), false)); return; }
     WinHttpSetTimeouts(session, 5000, 5000, 15000, 60000);
 
     HINTERNET connection = WinHttpConnect(session, host.c_str(), parts.nPort, 0);
     if (!connection) {
         const auto error = GetLastError();
         WinHttpCloseHandle(session);
-        onDone(HttpError(error));
+        onDone(DescribeTransportFailure(error, false));
         return;
     }
 
@@ -1208,7 +1214,7 @@ void L3Agent::RunRequest(std::wstring prompt, DeltaCallback onDelta, DoneCallbac
         const auto error = GetLastError();
         WinHttpCloseHandle(connection);
         WinHttpCloseHandle(session);
-        onDone(HttpError(error));
+        onDone(DescribeTransportFailure(error, false));
         return;
     }
     activeRequest_.store(request);
@@ -1263,7 +1269,7 @@ void L3Agent::RunRequest(std::wstring prompt, DeltaCallback onDelta, DoneCallbac
         !WinHttpReceiveResponse(request, nullptr)) {
         const auto error = GetLastError();
         closeHandles();
-        onDone(stopToken.stop_requested() ? L"已停止" : HttpError(error));
+        onDone(DescribeTransportFailure(error, stopToken.stop_requested()));
         return;
     }
 
@@ -1327,7 +1333,8 @@ void L3Agent::RunRequest(std::wstring prompt, DeltaCallback onDelta, DoneCallbac
     closeHandles();
     if (stopToken.stop_requested()) { onDone(L"已停止"); return; }
     if (streamError != ERROR_SUCCESS) {
-        onDone(L"模型流式传输失败：" + HttpError(streamError) + L"。本次截断内容未写入 L3 会话，可直接重试。");
+        onDone(L"模型流式传输失败：" + DescribeTransportFailure(streamError, false) +
+               L"。本次截断内容未写入 L3 会话，可直接重试。");
         return;
     }
     if (status < 200 || status >= 300) {
@@ -1335,14 +1342,15 @@ void L3Agent::RunRequest(std::wstring prompt, DeltaCallback onDelta, DoneCallbac
         // party's, and it reaches l3-runtime.log as well as the transcript. `path` is
         // redacted too, because a user who pastes a credential-bearing URL into Base URL
         // has it echoed back here by name.
-        std::wstring detail = L"模型请求失败：HTTP " + std::to_wstring(status) +
-                              L" · Endpoint=" + whaledesk::secrets::RedactSecrets(path);
-        if (!fullBody.empty()) {
-            const auto wideBody = Utf8ToWide(fullBody.substr(0, 300));
-            const auto summarized = whaledesk::secrets::SummarizeRemoteBody(wideBody);
-            if (!summarized.empty()) detail += L" · " + summarized;
-        }
-        onDone(detail);
+        //
+        // 分类本身是纯逻辑(AI-06),这样"401 该改 Key、429 该等一会儿"这一层判断在本机
+        // 就能被测试覆盖,不必等一台 Windows 机器来点。
+        const auto wideBody = Utf8ToWide(fullBody.substr(0, 8192));
+        whaledesk::ai::AiFailureInput input;
+        input.httpStatus = static_cast<int>(status);
+        input.remoteBody = wideBody;
+        const auto failure = whaledesk::ai::ClassifyAiFailure(input);
+        onDone(whaledesk::ai::ComposeAiFailureLine(failure, path, wideBody, 300));
         return;
     }
     if (!done) {
