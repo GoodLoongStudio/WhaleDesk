@@ -110,6 +110,50 @@ void TestDeactivateIsolation() {
     }
 }
 
+void TestVisibilityRestore() {
+    // Win+D 触发的系统级隐藏 -> 恢复
+    {
+        VisibilityRestoreInput in;
+        in.systemShowDesktop = true;
+        in.minimized = true;
+        Check(ShouldRestoreVisibility(in), "Win+D 最小化 -> 恢复搜索栏");
+    }
+    // 被隐藏(WM_SHOWWINDOW FALSE)且系统显示桌面 -> 恢复
+    {
+        VisibilityRestoreInput in;
+        in.systemShowDesktop = true;
+        in.hidden = true;
+        Check(ShouldRestoreVisibility(in), "系统隐藏 -> 恢复搜索栏");
+    }
+    // 应用正在退出 -> 不恢复
+    {
+        VisibilityRestoreInput in;
+        in.systemShowDesktop = true;
+        in.minimized = true;
+        in.appExiting = true;
+        Check(!ShouldRestoreVisibility(in), "退出中 -> 不复活");
+    }
+    // 非系统触发 -> 不恢复
+    {
+        VisibilityRestoreInput in;
+        in.minimized = true;
+        Check(!ShouldRestoreVisibility(in), "非系统最小化 -> 不自动恢复");
+    }
+    // 既没最小化也没隐藏 -> 不动
+    {
+        VisibilityRestoreInput in;
+        in.systemShowDesktop = true;
+        Check(!ShouldRestoreVisibility(in), "无隐藏事件 -> 不动作");
+    }
+}
+
+void TestShowDesktopSignature() {
+    Check(IsShowDesktopSignature(true, false, false), "自身被最小化 -> show-desktop 特征");
+    Check(IsShowDesktopSignature(false, true, false), "桌面在前台 -> show-desktop 特征");
+    Check(!IsShowDesktopSignature(false, false, false), "普通状态 -> 不是 show-desktop");
+    Check(!IsShowDesktopSignature(true, true, true), "退出中 -> 不算 show-desktop");
+}
+
 // 反空洞自检:如果实现被替换成常量,下面这些必须失败。
 void TestAntiHollow() {
     // 若 DecideTrayRestore 恒返回全 false,TaskbarCreated 路径会失败。
@@ -133,6 +177,19 @@ void TestAntiHollow() {
     drag.expanded = true;
     drag.otherWindowHasCapture = true;
     Check(!ShouldCollapseOnDeactivate(drag), "反空洞:拖动不得折叠");
+
+    // 若 ShouldRestoreVisibility 恒 true,退出时会复活 -> 必须失败。
+    VisibilityRestoreInput exiting;
+    exiting.appExiting = true;
+    exiting.minimized = true;
+    exiting.systemShowDesktop = true;
+    Check(!ShouldRestoreVisibility(exiting), "反空洞:退出不得复活");
+
+    // 若恒 false,Win+D 后搜索栏找不回 -> 必须失败。
+    VisibilityRestoreInput showDesktop;
+    showDesktop.systemShowDesktop = true;
+    showDesktop.minimized = true;
+    Check(ShouldRestoreVisibility(showDesktop), "反空洞:Win+D 必须恢复");
 }
 
 } // namespace
@@ -144,6 +201,8 @@ int main() {
     TestTrayRestoreBounded();
     TestTrayRestoreSuccessStops();
     TestDeactivateIsolation();
+    TestVisibilityRestore();
+    TestShowDesktopSignature();
     TestAntiHollow();
 
     std::printf("SearchIsolationPolicyTest: %d checks, %d failures\n",

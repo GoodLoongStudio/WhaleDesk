@@ -55,6 +55,7 @@ private:
     bool AddTray();          // 返回 NIM_ADD 是否成功
     void RemoveTray();
     void RestoreTrayAfterTaskbarRebuild();  // 带退避重试的托盘恢复
+    void RestoreVisibilityAfterShowDesktop();  // Win+D/显示桌面后把搜索栏带回来
     void HandleTray(UINT mouseMessage);
     void ExitApplication();
     void UpdateFocusVisual();

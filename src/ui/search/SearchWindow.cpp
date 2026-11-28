@@ -30,6 +30,22 @@ constexpr int kCaretTimerId = 2;
 constexpr int kFirstRunTimerId = 3;
 // 任务栏重建后托盘图标的延迟重试。见 WhaleSearchIsolationPolicy。
 constexpr int kTrayRestoreTimerId = 4;
+
+// 本产品的其它顶层窗口类名。设置中心/壁纸库在另一个进程里,WM_ACTIVATE 时
+// 不能用 GetCurrentProcessId 认出它们 —— 但用户只是从搜索切到自己的设置页,
+// 不是"离开产品",不该折叠结果面板。见 ShouldCollapseOnDeactivate。
+constexpr wchar_t kSettingsWindowClass[] = L"WhaleDesK.Native.DesktopLibrary";
+bool IsProductWindowClass(HWND hwnd) noexcept {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    wchar_t className[128]{};
+    const int len = GetClassNameW(hwnd, className, static_cast<int>(std::size(className)));
+    if (len <= 0) return false;
+    const std::wstring name(className, static_cast<std::size_t>(len));
+    if (name == kSettingsWindowClass) return true;
+    // 搜索栏自己、AI 对话/创作窗都带 WhaleDesK 前缀。
+    return name.rfind(L"WhaleDesK.", 0) == 0;
+}
+
 constexpr int kWindowWidth = 720;
 constexpr int kCollapsedHeight = 56;
 constexpr int kExpandedHeight = 408;
@@ -549,6 +565,53 @@ bool SearchWindow::AddTray() {
     return trayAdded_;
 }
 
+// Win+D / 显示桌面之后把搜索栏带回来。
+//
+// 搜索栏是无 owner、无任务栏按钮的 WS_EX_TOOLWINDOW。Win+D(显示桌面)会把
+// 这类顶层窗口一起隐藏,而它既不在任务栏也不在 Alt+Tab —— 用户没有任何入口
+// 找回它。这里在收到 SIZE_MINIMIZED / WM_SHOWWINDOW(FALSE) 时,若判定为系统级
+// 显示桌面(而不是用户在退出/主动最小化),就用 SW_SHOWNORMAL 恢复显示并重新
+// 锚定层级。注意**不抢焦点**:Win+D 之后用户就是想看桌面,把栏放回去即可,
+// 若 SetForegroundWindow 抢焦点会打断用户,反而糟糕。
+void SearchWindow::RestoreVisibilityAfterShowDesktop() {
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
+
+    const HWND desktop = FindWindowW(L"Progman", nullptr);
+    bool desktopForeground = false;
+    if (desktop && IsWindow(desktop)) {
+        // 桌面层本身通常不是(GetForegroundWindow 返回的是桌面的子窗口或 NULL)。
+        // Win+D 后前台窗口属于 explorer.exe 的 Progman/WorkerW 进程。
+        HWND foreground = GetForegroundWindow();
+        if (foreground && IsWindow(foreground)) {
+            DWORD fgPid = 0;
+            GetWindowThreadProcessId(foreground, &fgPid);
+            DWORD desktopPid = 0;
+            GetWindowThreadProcessId(desktop, &desktopPid);
+            desktopForeground = (fgPid != 0 && fgPid == desktopPid);
+        }
+    }
+    const bool minimized = IsIconic(hwnd_) != FALSE;
+    const bool isVisible = IsWindowVisible(hwnd_) != FALSE;
+
+    const search_isolation::VisibilityRestoreInput decisionInput{
+        .systemShowDesktop = search_isolation::IsShowDesktopSignature(
+            minimized || !isVisible, desktopForeground, exiting_),
+        .appExiting = exiting_,
+        .minimized = minimized,
+        .hidden = !isVisible,
+    };
+
+    if (!search_isolation::ShouldRestoreVisibility(decisionInput)) return;
+
+    // SW_SHOWNORMAL 同时解除最小化;SWP_NOACTIVATE 保证不抢焦点。
+    ShowWindow(hwnd_, SW_SHOWNORMAL);
+    SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    whaledesk::log::Info(
+        L"SearchWindow",
+        L"检测到显示桌面导致搜索栏被隐藏,已自动恢复显示(不抢焦点)。");
+}
+
 // 任务栏重建后的托盘恢复。
 //
 // 根因:Explorer 重建桌面(组件同步 -> shell Refresh -> 0x052C 也会触发)会广播
@@ -820,10 +883,12 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             // 突然消失 —— 那看起来就像"搜索框丢了"。用户点桌面/别的程序仍折叠。
             const HWND activated = reinterpret_cast<HWND>(lParam);
             DWORD activatedPid = 0;
-            const bool internalHandoff =
+            const bool sameProcess =
                 activated && IsWindow(activated) &&
                 GetWindowThreadProcessId(activated, &activatedPid) != 0 &&
                 activatedPid == GetCurrentProcessId();
+            // 设置中心/壁纸库在另一进程,靠窗口类名认出"自己人"。
+            const bool internalHandoff = sameProcess || IsProductWindowClass(activated);
             const HWND captured = GetCapture();
             const bool otherCapture = captured && captured != hwnd_;
             const search_isolation::DeactivateInput di{
@@ -976,6 +1041,12 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         return 0;
 
     case WM_SIZE:
+        // Win+D(显示桌面)会把无 owner 的 TOOLWINDOW 一起最小化。收到
+        // SIZE_MINIMIZED 时判断是否为系统级显示桌面,是则自动恢复。
+        if (wParam == SIZE_MINIMIZED) {
+            RestoreVisibilityAfterShowDesktop();
+            return 0;
+        }
         ResizeRenderTarget(LOWORD(lParam), HIWORD(lParam));
         // Re-anchor through the shared geometry helper instead of forcing a 1x1.
         // The old MoveWindow(edit, kEditLeft, kInputProxyY, 1, 1, FALSE) is the
@@ -986,6 +1057,14 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         // anchored to a 1x1 rect at (52, 27). Calling the helper directly states
         // the intent, drops the churn, and keeps one source of truth for the rect.
         if (edit_) input_ime_detail::EnsureSearchImeGeometry(edit_);
+        return 0;
+
+    case WM_SHOWWINDOW:
+        // 系统把窗口隐藏(wParam=FALSE)时,若属于显示桌面,自动带回来。
+        // lParam != 0 表示这是被 owner 联动触发的 —— 本窗口无 owner,跳过。
+        if (wParam == FALSE && lParam == 0) {
+            RestoreVisibilityAfterShowDesktop();
+        }
         return 0;
 
     case WM_PAINT: {

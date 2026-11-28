@@ -105,4 +105,43 @@ inline bool ShouldCollapseOnDeactivate(const DeactivateInput& input) noexcept {
 // 又不至于让用户在任务栏迟迟不回来时等太久。
 inline constexpr unsigned kTrayRestoreIntervalMs = 250;
 
+// ---------------------------------------------------------------------------
+// 显示桌面 / 最小化后是否把搜索栏带回来
+//
+// 搜索栏是一个无 owner、无任务栏按钮的 WS_EX_TOOLWINDOW。Win+D(显示桌面)
+// 会把这类顶层窗口一起隐藏,而它既不在任务栏也不在 Alt+Tab,用户没有任何入口
+// 把它找回来。代码此前对 WM_SIZE(SIZE_MINIMIZED)/WM_SHOWWINDOW(FALSE) 完全没有
+// 恢复逻辑 —— 这就是为什么"按一下 Win+D 搜索框就没了"。
+//
+// 但不能用 WS_EX_TOPMOST 一把梭:那会让搜索栏永远压在别人的全屏/游戏之上。
+// 正确做法是只在"系统级的显示桌面/隐藏"时恢复,而用户自己主动退出时不恢复。
+// ---------------------------------------------------------------------------
+struct VisibilityRestoreInput {
+    // 触发来源:系统(Win+D / 任务栏显示桌面)还是应用自身。
+    bool systemShowDesktop{false};
+    // 应用是否正在主动退出(退出时不该把自己拉回来)。
+    bool appExiting{false};
+    // 收到的是 SIZE_MINIMIZED(wParam)。
+    bool minimized{false};
+    // 收到的是 WM_SHOWWINDOW 且 wParam=FALSE(被隐藏)。
+    bool hidden{false};
+};
+
+// 返回 true 表示应当自动恢复显示(SW_SHOWNORMAL + 重新锚定层级)。
+inline bool ShouldRestoreVisibility(const VisibilityRestoreInput& input) noexcept {
+    if (input.appExiting) return false;             // 退出是用户意图,不复活
+    if (!input.minimized && !input.hidden) return false;
+    // Win+D 这类系统级隐藏 -> 恢复。非系统触发的隐藏(如自己调试)不动。
+    return input.systemShowDesktop;
+}
+
+// 系统级"显示桌面"的判别:Win+D 会让桌面层(Progman/WorkerW)被带到前台,
+// 而搜索栏自身是被隐藏的那个。宿主据此把 show-desktop 与"用户关掉窗口"区分开。
+// 这里给的是裁决形式,真正的 IsIconic/GetForegroundWindow 由宿主填。
+inline bool IsShowDesktopSignature(bool windowMinimized, bool desktopIsForeground,
+                                   bool appExiting) noexcept {
+    if (appExiting) return false;
+    return windowMinimized || desktopIsForeground;
+}
+
 } // namespace whaledesk::search_isolation
