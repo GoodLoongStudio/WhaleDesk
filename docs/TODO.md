@@ -697,7 +697,7 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：稳定 ID/版本/类型/单位/范围/限制/后端/依赖/资源成本；受控能力查询和文档导出。
 - **验收**：真实、缺失、仅声明、后端不支持四类查询正确；未知能力被拒；Skill/工具/validator 与同一目录一致。
 - **验证环境**：纯逻辑/契约测试可本机；设备能力探测需 Windows。
-- **证据记录**（2026-10-03，本轮，负责人=自动推进会话）：目标 SHA=`d02812d6`；实现提交=本轮 `src/content/binding/WhaleCapabilityCatalog.cpp` 等；自动检查=`WhaleDesKCapabilityCatalogTest` 220 项通过（含四类查询、未知拒绝、目录与代码同名、deviceVerified 恒否、导出与目录同源）、`ExtractJsonStringArray` 37 项、加载器与 validator 两处"未知 capability 拒绝"断言通过、`scripts/verify-capability-catalog.sh` PASS、`scripts/run-pure-logic-tests.sh` 33 目标全通过、mingw 语法门 0 真实错误；新增 `creator_capabilities_get` 自述带能力分级。变更-检测：把 `asset.font` 标成可执行被 CapabilityCatalogTest 拒绝（该条目已改回仅声明），把 `scene.spriteRenderer` 改名被 `verify-capability-catalog.sh` 拒绝，数组取值器吞掉非字符串元素被 `JsonStringFieldTest` 拒绝。真机/作品证据=无。限制：目录描述代码事实，不描述真机效果；CAP-02（能力卡/配方）与设备探测未做。面板状态改为 🟡。
+- **证据记录**（2026-10-03 首记；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（2026-11-28 的 HEAD；首记写作 `d02812d6`，其后主干前进 94 个提交（其中 53 个改动产品代码），期间经历 `9fc9578c` 全量重命名）；实现提交=`34a6d55b`；复核门（在 `fddc39ea` 上重跑）：`scripts/verify-capability-catalog.sh` PASS（场景组件 kind 10/10 与目录一一对应、输入通道 16 个全登记、响应曲线 8 个一致）、`scripts/verify-skill-teaches-executable-capabilities.sh` PASS（45 条可创作能力，未教 0 条）、`scripts/run-pure-logic-tests.sh` **64/65 通过**（第 65 个 `SearchIsolationPolicyTest` 因门的 `wmain` shim 假设链接失败，逻辑本体单独编译 63 项 0 失败 —— 见看板头部该条与待修缺陷）；目录条数仍为 68（`kCatalog` 的 `static_assert` 钉住）。首记（`d02812d6`）当时的自动检查=`WhaleDesKCapabilityCatalogTest` 220 项通过（含四类查询、未知拒绝、目录与代码同名、deviceVerified 恒否、导出与目录同源）、`ExtractJsonStringArray` 37 项、加载器与 validator 两处"未知 capability 拒绝"断言通过、`scripts/verify-capability-catalog.sh` PASS、`scripts/run-pure-logic-tests.sh` 33 目标全通过、mingw 语法门 0 真实错误；新增 `creator_capabilities_get` 自述带能力分级。变更-检测：把 `asset.font` 标成可执行被 CapabilityCatalogTest 拒绝（该条目已改回仅声明），把 `scene.spriteRenderer` 改名被 `verify-capability-catalog.sh` 拒绝，数组取值器吞掉非字符串元素被 `JsonStringFieldTest` 拒绝。真机/作品证据=无。限制：目录描述代码事实，不描述真机效果；CAP-02（能力卡/配方）与设备探测未做。面板状态改为 🟡。
 
 ### CAP-02 — 能力卡、配方与参考知识库
 
@@ -706,7 +706,7 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：每项可创作能力至少最小例+组合例；首批壁纸/组件各 3 个真实渲染样例；版本/摘要和随包检查。
 - **验收**：AI 能解释并正确使用检索能力；更换安装版本不引用不可用字段；样例与保留集分离。
 - **验证环境**：结构/检索自动验证；样例渲染与视觉人工签收。
-- **证据记录**（2026-10-03，本轮，负责人=自动推进会话）：目标 SHA=`d02812d6`；自动检查=`scripts/verify-skill-teaches-executable-capabilities.sh` PASS（45 条可创作且可执行的能力全部被至少一份 Skill 提到；变异检测：往目录加一个没人教的能力即红）、既有四道 skill 门 PASS。补齐内容：`wallpaper-content` 增加 10 个组件 kind 的"画/不画×后端"表、图片资产写法与 25 MiB 上限、8 个后处理效果及其成对规则、时间通道；`widget-content` 改正"resize 为 true 可用"与"尺寸可改"两处说法（resize 是惰性字段，产品内无任何入口改变组件尺寸）。事实校正三处：scene.json 的 `videoRenderer` 无渲染器（视频走媒体文件+宿主的视频播放器另一条路）、`asset.font` 无消费方（textRenderer 用系统字体名）、`builtinName:"gradient"` 无实现。真机/作品证据=无。**未做**：每项能力的最小例+组合例、3+3 个真实渲染样例、AI 检索与解释能力评测 —— 后两项需要真实渲染与真实模型调用，本轮不声称。面板状态 🟡。
+- **证据记录**（2026-10-03 首记；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（2026-11-28 的 HEAD；首记写作 `d02812d6`）；实现提交=`34a6d55b`（能力卡补齐 + 漏教门）、`bd23cfe6`（两个示例包加载链覆盖）；复核门（在 `fddc39ea` 上重跑）：`scripts/verify-skill-teaches-executable-capabilities.sh` PASS（45 条可创作且可执行的能力全部被至少一份 Skill 提到，未教 0 条）。首记（`d02812d6`）当时的自动检查=`scripts/verify-skill-teaches-executable-capabilities.sh` PASS（45 条可创作且可执行的能力全部被至少一份 Skill 提到；变异检测：往目录加一个没人教的能力即红）、既有四道 skill 门 PASS。补齐内容：`wallpaper-content` 增加 10 个组件 kind 的"画/不画×后端"表、图片资产写法与 25 MiB 上限、8 个后处理效果及其成对规则、时间通道；`widget-content` 改正"resize 为 true 可用"与"尺寸可改"两处说法（resize 是惰性字段，产品内无任何入口改变组件尺寸）。事实校正三处：scene.json 的 `videoRenderer` 无渲染器（视频走媒体文件+宿主的视频播放器另一条路）、`asset.font` 无消费方（textRenderer 用系统字体名）、`builtinName:"gradient"` 无实现。真机/作品证据=无。**未做**：每项能力的最小例+组合例、3+3 个真实渲染样例、AI 检索与解释能力评测 —— 后两项需要真实渲染与真实模型调用，本轮不声称。面板状态 🟡。
 - **补充（同日）**：新增 `src/tests/ExamplePackagesLoad.cpp` —— 作者照抄的两个示例包此前**两头都不覆盖**
   （`BuiltinWallpaperPackages` 只含三个内置壁纸，`ShippedPackagesValidate` 只走包级校验）。现在示例包也走
   load → 反序列化 → 运行时校验 → 资产解析 → Initialize，并核对 `param://` 绑定都有定义、示例不含代码产物、
@@ -719,7 +719,7 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：版本矩阵、迁移/回滚、依赖快照、资产去重与预算规则；沿用现有包生命周期。
 - **验收**：旧官方/用户 fixture 可加载或给出明确诊断；迁移失败保留旧包；无缺引用、跨包误覆盖。
 - **验证环境**：逻辑/打包自动；正式安装升级 Windows 验证。
-- **证据记录**（2026-10-03，本轮，负责人=自动推进会话）：目标 SHA=`d02812d6`；实现=`src/tests/ShippedPackagesValidate.cpp`（发行包包级校验回归门）+ `ContentPackageValidator` entry 规则修正；自动检查=`ShippedPackagesValidate` 8/8 通过、`ContentPackageValidatorTest` 131 项通过（两种 entry 布局均通过、五种非法入口均被拒）；变异检测通过（把规则改回只认 `scene/`，门即红）。**发现的缺陷 D-6**：校验器的 entry 规则只认 `scene/scene.json`，而加载器接受根下 `scene.json`，8 个随产品发行的包因此全部过不了包级校验 —— 之所以没被发现，是因为既有 `BuiltinWallpaperPackages` 覆盖的是另一条链，不跑包级校验。真机/作品证据=无。**未做**：schema/capability 版本矩阵与迁移/回滚、资产去重与依赖快照。面板状态 🟡。
+- **证据记录**（2026-10-03 首记；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（2026-11-28 的 HEAD；首记写作 `d02812d6`）；实现提交=`34a6d55b`（`ShippedPackagesValidate` 回归门 + entry 规则修正）、`a85efd5c`（`ShippedPackageAssets` 资产引用门 + `WHALE_CONTENT_PACKAGE_V1.md` 附录 A 的 schema/capability 版本矩阵）；复核门（在 `fddc39ea` 上重跑）：`scripts/run-pure-logic-tests.sh` **64/65 通过**（唯一的失败是 `SearchIsolationPolicyTest` 的 `wmain` shim 链接问题，与本项无关），其中本项两道门 `ShippedPackagesValidate` 与 `ShippedPackageAssets` 均通过（8/8 个发行包、14 项资产检查）。首记（`d02812d6`）当时的自动检查=`ShippedPackagesValidate` 8/8 通过、`ContentPackageValidatorTest` 131 项通过（两种 entry 布局均通过、五种非法入口均被拒）；变异检测通过（把规则改回只认 `scene/`，门即红）。**发现的缺陷 D-6**：校验器的 entry 规则只认 `scene/scene.json`，而加载器接受根下 `scene.json`，8 个随产品发行的包因此全部过不了包级校验 —— 之所以没被发现，是因为既有 `BuiltinWallpaperPackages` 覆盖的是另一条链，不跑包级校验。真机/作品证据=无。**后续补齐（`a85efd5c`）**：资产引用门逐包核"每个声明的资产都有人引用 / 没有两份内容哈希相同的资产 / 合计字节数"（基线 16 条资产记录、2710 KB、无人引用 0、重复 0；两处变异全红）；版本矩阵把"旧包可加载、升级与降级路径"写成附录 A（schema 与 `kSchemaVersion` 不等即加载失败）。**未做**：跨包依赖快照与依赖解析、真实安装下的升级/降级验证（需 Windows）。面板状态 🟡。
 
 ### CAP-04 — 统一预览、桌面与渲染证据
 
@@ -737,7 +737,7 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：可供官方/用户/AI 共用的契约、模拟 Provider/Action、能力查询与错误码。
 - **验收**：越权/未知/撤销拒绝，错误可诊断；数据线程不阻塞 UI；不以任意脚本实现动作。
 - **验证环境**：纯逻辑/模拟服务可自动；宿主交互在 WPRO 验证。
-- **证据记录**（2026-10-03，本轮，负责人=自动推进会话）：目标 SHA=`d02812d6`；实现=`src/include/whaledesk/WidgetDataActionContract.h` + `src/desktop/widgets/WidgetDataActionContract.cpp`（纯逻辑）；自动检查=`WidgetDataActionContractTest` 41 项通过（六种 ProviderState 各自可辨、无时间戳按过期处理、未知动作/缺 operationId/权限撤销/未实现各自有代码、重复 operationId 回放且不二次执行、失败不记入已执行凭据、跨会话记住凭据）；变异检测通过（去掉回放分支即红 4 项）。真机/作品证据=无。**未接线**：三个官方 Provider 尚未改用这份契约（time/weather/tasks 仍是各自的结构），动作注册表尚无生产调用方；接入属 WPRO-03/04。面板状态 🟡。
+- **证据记录**（2026-10-03 首记；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（2026-11-28 的 HEAD；首记写作 `d02812d6`）；实现提交=`34a6d55b`（`WidgetDataActionContract` 契约与测试）；复核门（在 `fddc39ea` 上重跑）：`scripts/run-pure-logic-tests.sh` **64/65 通过**（唯一的失败是 `SearchIsolationPolicyTest` 的 `wmain` shim 链接问题，与本项无关），其中 `WidgetDataActionContractTest` 41 项通过。首记（`d02812d6`）当时的自动检查=`WidgetDataActionContractTest` 41 项通过（六种 ProviderState 各自可辨、无时间戳按过期处理、未知动作/缺 operationId/权限撤销/未实现各自有代码、重复 operationId 回放且不二次执行、失败不记入已执行凭据、跨会话记住凭据）；变异检测通过（去掉回放分支即红 4 项）。真机/作品证据=无。**未接线**：三个官方 Provider 尚未改用这份契约（time/weather/tasks 仍是各自的结构），动作注册表尚无生产调用方；接入属 WPRO-03/04。面板状态 🟡。
 
 ### WALL-01 — 专业构图与基础绘制原语
 
@@ -764,7 +764,7 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：行为契约、动画样例、触发/循环/时间测试与 AI 组合说明。
 - **验收**：多效果同步、昼夜切换、重复事件、时钟变化和暂停恢复正确；循环无跳变/无界运行。
 - **验证环境**：状态机自动+Windows 动画采样。
-- **证据记录**（2026-10-03，本轮，负责人=自动推进会话）：实现=`src/include/whaledesk/WhaleSceneTimelinePolicy.h` + `src/content/runtime/WhaleSceneTimelinePolicy.cpp`（纯逻辑，无 Windows 依赖）+ `src/tests/WhaleSceneTimelinePolicyTest.cpp`（165 项）+ `src/tests/ShippedAnimationContinuity.cpp`（43 项，走真实加载链）+ `WhaleSceneRuntimeModel::Validate` 新增并发写拒绝规则。
+- **证据记录**（2026-10-03，本轮；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（复核时的 HEAD；首记未记目标 SHA，面板也在 2026-11-28 之前一直停在 ⏳）；实现提交=`7e08e97b`；实现=`src/include/whaledesk/WhaleSceneTimelinePolicy.h` + `src/content/runtime/WhaleSceneTimelinePolicy.cpp`（纯逻辑，无 Windows 依赖）+ `src/tests/WhaleSceneTimelinePolicyTest.cpp`（165 项）+ `src/tests/ShippedAnimationContinuity.cpp`（43 项，走真实加载链）+ `WhaleSceneRuntimeModel::Validate` 新增并发写拒绝规则。
   **本轮从代码与实测里得到的事实**（先探针、后写实现；`WhaleSceneRuntime` 的求值部分本轮未发现缺陷，缺的全在宿主侧）：
   ① **暂停恢复此前不存在**。`AdvanceTimeline(timeSeconds)` 收的是宿主给的绝对时间，而真实宿主给 `GetTickCount64()/1000.0`（`ContentWidgetHost.cpp:717`）。于是被挡住/隐藏/锁屏的那段时间照算进动画 —— 昼夜壁纸恢复后天空直接跳到半夜。规划验收项"暂停恢复"指的是这个，不是"暂停后再点继续"。
   ② **平滑参数过渡此前不存在**。`SetParameter` 是瞬移的，规划的能力清单里列了"平滑参数过渡"，实现为零。
@@ -824,7 +824,7 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：布局原语与参数、至少两尺寸样例、几何迁移测试、AI 规则。
 - **验收**：多 DPI/比例下不重叠裁切；切尺寸/跨屏/重启保持数据和位置；非法尺寸被拒。
 - **验证环境**：布局逻辑自动+Windows 跨 DPI。
-- **证据记录**（2026-10-04，本轮，负责人=自动推进会话）：实现=`src/include/whaledesk/WhaleWidgetGeometry.h` + `src/desktop/widgets/WhaleWidgetGeometry.cpp`（纯算术，无 Windows 依赖）+ `src/tests/WidgetGeometryTest.cpp`（61 项）+ `src/tests/ShippedWidgetGeometry.cpp`（10 项，走真实加载链逐个审查发行组件）+ `JsonStringField` 新增 `ExtractJsonDouble`（14 条新断言）。
+- **证据记录**（2026-10-04，本轮；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（复核时的 HEAD；首记未记目标 SHA，面板也在 2026-11-28 之前一直停在 ⏳）；实现提交=`beb322e9`、`60bf938d`；实现=`src/include/whaledesk/WhaleWidgetGeometry.h` + `src/desktop/widgets/WhaleWidgetGeometry.cpp`（纯算术，无 Windows 依赖）+ `src/tests/WidgetGeometryTest.cpp`（61 项）+ `src/tests/ShippedWidgetGeometry.cpp`（10 项，走真实加载链逐个审查发行组件）+ `JsonStringField` 新增 `ExtractJsonDouble`（14 条新断言）。
   **本轮的结论**：geometry 全用归一化数写，于是"这个组件有多大、比例对不对"在写 manifest 时答不上来，而产品此前没有任何地方把它算出来过。算出来之后：三个发行组件全部声明 `aspectRatio: 1.0`，`ValidateInstance` 拿 `defaultWidth/defaultHeight` = 0.30/0.30 = 1.0 去比，一路绿灯；而宿主要的像素盒是"归一化宽 × 屏幕宽"与"归一化高 × 屏幕高" —— FHD 16:9 上 576×324（比例 1.778，失真 1.78×）、32:9 上 1536×432（比例 3.556，失真 3.56×）。**八个参考屏幕上没有一个声明成立**。
   所以 `aspectRatio` 与 `asset.font`、`videoRenderer` 同类：字段在、校验过、Skill 还教它有效，而没有任何渲染器或宿主读它。差别是这次**连校验都是虚的** —— 它比的是归一化比例，不是用户看见的像素比例。四处文档已改正（Skill、`WHALEDESK_CONTENT_FRAMEWORK.md` 的"允许 aspectRatio = 1.0"、本条、能力台账）。
   真实比例等于 `(归一化宽 / 归一化高) × (屏幕宽 / 屏幕高)`，已作为等式对 8 块屏幕逐个钉住；想要一个接近目标比例的方块，按这个式子反推 `defaultWidth / defaultHeight`。
@@ -870,7 +870,7 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：刷新策略/测量、后台资源回收与恢复回归。
 - **验收**：无变化不重绘；多个实例不重复轮询；锁屏/休眠后无请求风暴；长稳与预算达标。
 - **验证环境**：计数/调度自动+Windows 实机测量。
-- **证据记录**（2026-10-04，本轮，负责人=自动推进会话）：实现=`src/include/whaledesk/WidgetRefreshPolicy.h` + `src/desktop/widgets/WidgetRefreshPolicy.cpp`（纯逻辑）+ `src/tests/WidgetRefreshPolicyTest.cpp`（174 项）+ 宿主接线 `ContentWidgetHost.cpp`（`ScheduleNextRefresh` 走成功路径，五条失败路径调用新增的 `ScheduleNextRefreshAfterFailure`）。
+- **证据记录**（2026-10-04，本轮；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（复核时的 HEAD；首记未记目标 SHA）；实现提交=`511a663b`、`f9909d1a`；实现=`src/include/whaledesk/WidgetRefreshPolicy.h` + `src/desktop/widgets/WidgetRefreshPolicy.cpp`（纯逻辑）+ `src/tests/WidgetRefreshPolicyTest.cpp`（174 项）+ 宿主接线 `ContentWidgetHost.cpp`（`ScheduleNextRefresh` 走成功路径，五条失败路径调用新增的 `ScheduleNextRefreshAfterFailure`）。
   **修的是一个会一直烧 CPU 的问题**：`RepaintDue` 按 `nextRefreshAt == 0 || now >= nextRefreshAt` 决定要不要画，而 `nextRefreshAt` 只在**成功**的 `PaintSlot` 末尾赋值。`PaintSlot` 有五条提前返回的路径（渲染目标拿不到、渲染器加载失败、宿主数据应用失败、Draw 返回 false、Present 失败），一条都不赋值 —— 于是它保持 0，而 0 的含义是"随时都该画"。一个画不出来的组件因此每 16 ms 重试一次：一秒 60 次，一天 520 万次，每次都重跑渲染目标/渲染器/宿主数据整条链路。不是假设：`nextRefreshAt` 的赋值点一共四处，失败路径一处都没有。
   **策略**：失败 → 指数退避 1s/2s/4s/8s/16s，30s 封顶（冷启动第一分钟 6 次、稳态每分钟 2 次，今天是 3750 次）；成功 → 计数立刻归零回到内容要的间隔（恢复后若仍按 30s 爬回 16ms，一次内容变化会晚最多 30 秒才上屏，比多画几帧糟得多）；延迟永不为 0。
   自动检查=`WidgetRefreshPolicyTest` 174 项通过（含一条专门钉 off-by-one：第一版把 `ApplyRefreshOutcome` 写成"先 ++ 再算"，于是第一次失败退避到 2000ms 而不是起点 1000ms，是"退避起点必须是 1000"这条断言逮住的）；7 处变异全红；43 个纯逻辑目标全通过；21 道仓库门 + mingw 交叉语法门（0 真实错误）全通过。
