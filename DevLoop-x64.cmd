@@ -1,6 +1,7 @@
 @echo off
 setlocal
-title WhaleDesK x64 DevLoop (incremental)
+chcp 65001 >nul 2>nul
+title WhaleDesK x64 DevLoop
 cd /d "%~dp0"
 
 echo.

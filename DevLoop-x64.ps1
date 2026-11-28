@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$RepoRoot   = 'C:\dev\WhaleDesk',       # 仓库 clone 位置(只需 clone 一次)
   [string]$BuildRoot  = 'C:\b\WhaleDesK\x64-fast',  # 持久 build 目录:保留 CMake 缓存和 .obj 实现增量
   [string]$RunRoot    = 'C:\WhaleDesKDevX64',        # 持久运行目录:保留 Runtime/AI/Goz baseline
@@ -21,6 +21,11 @@ param(
 #   3) 装了 sccache 就自动用作编译器 launcher,跨仓库/跨机器复用编译缓存。
 #
 # 前置:Windows + VS 2022(C++ 桌面工作负载)+ CMake + Git。sccache 可选。
+# 中文输出保障:见 FastLoop-x64.ps1 的同名段落。
+try {
+  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+  $OutputEncoding = [System.Text.Encoding]::UTF8
+} catch {}
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 

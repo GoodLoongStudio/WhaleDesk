@@ -1,6 +1,7 @@
 @echo off
 setlocal
-title WhaleDesK x64 FastLoop (pull CI overlay)
+chcp 65001 >nul 2>nul
+title WhaleDesK x64 FastLoop
 cd /d "%~dp0"
 
 echo.

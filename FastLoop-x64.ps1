@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$RunRoot   = 'C:\WhaleDesKDevX64',   # 运行目录,首次从这里拿 baseline
   [string]$Repo      = 'GoodLoongStudio/WhaleDesk',
   [string]$Token     = '',                      # GitHub PAT;留空则读 $env:GH_TOKEN 或 gh auth token
@@ -22,6 +22,13 @@ param(
 #      PAT 只需 public_repo 读权限(仓库是公开的,甚至可不传 token 试匿名)。
 #
 # 之后每次:双击 FastLoop-x64.cmd 即可。
+# 中文输出保障:Windows PowerShell 5.1 控制台默认是 OEM/ANSI 代码页,
+# 即使 .cmd 已 chcp 65001,Write-Host 的中文仍可能乱码。这里显式把输出编码
+# 设为 UTF-8;PowerShell 7 本来就是 UTF-8,这行是空操作。
+try {
+  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+  $OutputEncoding = [System.Text.Encoding]::UTF8
+} catch {}
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
