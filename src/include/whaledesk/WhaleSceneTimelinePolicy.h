@@ -95,7 +95,45 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// 三、平滑参数过渡
+// 三、把 SceneClock 接到宿主的每一帧上
+// ---------------------------------------------------------------------------
+
+// 宿主"这一帧该走多久"的那一步:墙钟时间戳 → 增量 → Advance。每个壁纸 slot 一个。
+//
+// 为什么值得单独一个类型,而不是在宿主里写三行:那三行如果留在宿主里,本机一行都验不到,
+// 而它恰好是"暂停恢复"唯一会错的地方。错法很具体 —— 宿主每帧都要更新墙钟戳,包括暂停
+// 期间(窗口被掀开、设备恢复、WM_SIZE 都会触发重绘,暂停中照样有帧)。戳不更新,恢复后
+// 的第一帧就会把整段暂停当成一帧的增量补进去,昼夜壁纸直接跳到几小时之后 —— 这正是
+// 这一整套东西要避免的跳变。反过来,若暂停 30 分钟一次重绘都没有,恢复后第一帧同样会
+// 补。所以 Resume 必须清戳:恢复后第一帧的增量是 0,之后才按真实墙钟走。
+//
+// 边界:指针输入的时间增量仍用墙钟(它描述的是光标移动速率,与场景时间无关),
+// 调用方自己拿 wallNowSeconds 去算,不要拿这里的返回值去算。
+class SceneClockDriver {
+public:
+    void Start(double sceneTimeSeconds = 0.0) noexcept;
+    // 冻结场景时间。暂停期间的帧仍会更新墙钟戳,它们的增量被记进 SkippedWallSeconds。
+    void Pause() noexcept;
+    // 解冻。清掉墙钟戳,于是恢复后第一帧的增量为 0(不补暂停期)。
+    void Resume() noexcept;
+    // wallNowSeconds 是宿主这一帧读到的墙钟秒(GetTickCount64()/1000)。
+    // 返回这一帧应当使用的场景时间。第一帧/恢复后第一帧返回当前值而不推进。
+    double Step(double wallNowSeconds) noexcept;
+    // 只在运行态生效,与 SceneClock::Seek 同义(暂停期禁止改时间)。
+    void Seek(double sceneTimeSeconds) noexcept;
+
+    double Now() const noexcept { return clock_.Now(); }
+    bool Running() const noexcept { return clock_.Running(); }
+    double SkippedWallSeconds() const noexcept { return clock_.SkippedWallSeconds(); }
+
+private:
+    SceneClock clock_;
+    double lastWallSeconds_{};
+    bool stamped_{};
+};
+
+// ---------------------------------------------------------------------------
+// 四、平滑参数过渡
 // ---------------------------------------------------------------------------
 
 // 一条正在进行的参数过渡。from/to 是宿主给的旧值与新值,曲线与时间轴共用。
@@ -163,7 +201,7 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// 四、循环接缝与跳变:一条轨道"看得见地连续"吗
+// 五、循环接缝与跳变:一条轨道"看得见地连续"吗
 // ---------------------------------------------------------------------------
 
 enum AnimationContinuityIssue : std::uint32_t {

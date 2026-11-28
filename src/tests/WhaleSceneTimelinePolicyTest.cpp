@@ -185,6 +185,133 @@ void TestSceneClock() {
 }
 
 // ---------------------------------------------------------------------------
+// 二·补:宿主每帧怎么喂时钟(SceneClockDriver)
+//
+// SceneClock 只负责"暂停期间不推进"。真正会出错的是**宿主那一层**:它每帧拿墙钟减法
+// 得到增量,而暂停期间照样有帧(窗口被掀开、设备恢复、WM_SIZE)。这里用一串墙钟时间戳
+// 模拟宿主循环,而不是直接调 Advance —— 因为要钉住的正是"差值的来源"。
+// ---------------------------------------------------------------------------
+
+void TestSceneClockDriver() {
+    // 正常跑 60 帧 @60fps:场景时间应当等于墙钟走过的 1 秒。
+    {
+        SceneClockDriver driver;
+        driver.Start(0.0);
+        double now = 1000.0;  // 墙钟从任意值开始,不得影响场景时间
+        driver.Step(now);     // 第一帧只记戳,不推进
+        for (int i = 0; i < 60; ++i) {
+            now += 1.0 / 60.0;
+            driver.Step(now);
+        }
+        CheckNear(driver.Now(), 1.0, 1e-9, "60 帧 @60fps 推进 1 秒(按墙钟,不按帧数)");
+    }
+
+    // 暂停 30 秒,期间每 16ms 都在被重绘(这是真实情形,不是构造):
+    // 场景时间一秒都不许走,被丢掉的 30 秒要留下诊断。
+    {
+        SceneClockDriver driver;
+        driver.Start(0.0);
+        double now = 5.0;
+        driver.Step(now);
+        now += 0.5;
+        driver.Step(now);
+        const double beforePause = driver.Now();
+        driver.Pause();
+        for (int i = 0; i < 1875; ++i) {  // 30 秒 / 16ms
+            now += 0.016;
+            driver.Step(now);
+        }
+        CheckNear(driver.Now(), beforePause, 0.0, "暂停 30 秒(期间持续重绘),场景时间一动不动");
+        CheckNear(driver.SkippedWallSeconds(), 1875 * 0.016, 1e-9, "被挡住的墙钟被记进诊断");
+
+        // 恢复后第一帧:增量必须是 0。若宿主在恢复时没清墙钟戳,这一帧会把整段暂停
+        // 补进来 —— 昼夜壁纸直接跳到半小时之后,而用户只是切了一下窗口。
+        driver.Resume();
+        now += 0.016;
+        CheckNear(driver.Step(now), beforePause, 0.0, "恢复后第一帧不补暂停期(这是暂停的全部意义)");
+        now += 0.016;
+        CheckNear(driver.Step(now), beforePause + 0.016, 1e-9, "恢复后第二帧才按真实墙钟走");
+    }
+
+    // 暂停期间一次重绘都没有(窗口被完全挡住):恢复后同样不许补。
+    {
+        SceneClockDriver driver;
+        driver.Start(0.0);
+        double now = 100.0;
+        driver.Step(now);
+        now += 1.0;
+        driver.Step(now);
+        const double beforePause = driver.Now();
+        driver.Pause();
+        now += 600.0;  // 10 分钟内没有任何一帧
+        CheckNear(driver.Step(now), beforePause, 0.0, "暂停期无帧时 Step 也不推进");
+        driver.Resume();
+        now += 0.016;
+        CheckNear(driver.Step(now), beforePause, 0.0, "暂停期无帧,恢复后第一帧仍不补那 10 分钟");
+    }
+
+    // 同一个时间戳被喂两次(一帧内重复重绘):不得推进。真实来源是 WM_PAINT 与 Tick
+    // 撞在同一毫秒,以及设备恢复后的补画。
+    {
+        SceneClockDriver driver;
+        driver.Start(0.0);
+        driver.Step(10.0);
+        driver.Step(10.0);
+        driver.Step(10.0);
+        CheckNear(driver.Now(), 0.0, 0.0, "同一墙钟时间戳重复 Step 不推进(一帧多画不等于时间变长)");
+    }
+
+    // 墙钟回退:不许倒流,但也不许因此冻结 —— 戳跟着新时钟走,回拨的那一帧只丢
+    // 自己的增量。若戳留在旧值等墙钟"追上来",换成另一个纪元的时钟会让画面永久停住。
+    {
+        SceneClockDriver driver;
+        driver.Start(0.0);
+        driver.Step(50.0);
+        driver.Step(52.0);
+        const double progressed = driver.Now();
+        driver.Step(51.0);
+        CheckNear(driver.Now(), progressed, 0.0, "墙钟回拨不让场景时间倒流");
+        driver.Step(53.0);
+        CheckNear(driver.Now(), progressed + 2.0, 1e-9,
+                  "回拨后按新时钟继续走(2 秒就是 2 秒,既不冻结也不重复计)");
+    }
+
+    // 暂停期 Seek 被忽略(驱动层不得绕过暂停),运行期生效。
+    {
+        SceneClockDriver driver;
+        driver.Start(0.0);
+        driver.Step(0.0);
+        driver.Step(2.0);
+        driver.Pause();
+        driver.Seek(99.0);
+        CheckNear(driver.Now(), 2.0, 0.0, "暂停期 Seek 被忽略");
+        driver.Resume();
+        driver.Seek(7.0);
+        CheckNear(driver.Now(), 7.0, 0.0, "运行期 Seek 生效");
+        driver.Step(3.0);
+        CheckNear(driver.Now(), 7.0, 0.0, "Seek 之后时间戳已清,下一帧不补 Seek 前的差值");
+    }
+
+    // 两个 slot 各有一个驱动,互不影响:一个暂停另一个照走 —— 多显示器上这就是
+    // "一个屏被盖住"的模型。
+    {
+        SceneClockDriver left;
+        SceneClockDriver right;
+        left.Start(0.0);
+        right.Start(0.0);
+        left.Step(0.0);
+        right.Step(0.0);
+        left.Pause();
+        left.Step(1.0);
+        right.Step(1.0);
+        left.Step(2.0);
+        right.Step(2.0);
+        CheckNear(left.Now(), 0.0, 0.0, "被暂停的屏场景时间不动");
+        CheckNear(right.Now(), 2.0, 1e-9, "另一个屏照常推进(每 slot 一个时钟,不共享)");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 三、平滑参数过渡
 // ---------------------------------------------------------------------------
 
@@ -610,6 +737,7 @@ int wmain() {
     std::printf("\nWALL-03 宿主侧时间策略\n");
     TestEasing();
     TestSceneClock();
+    TestSceneClockDriver();
     TestParameterSlew();
     TestContinuity();
     if (g_failures != 0) {

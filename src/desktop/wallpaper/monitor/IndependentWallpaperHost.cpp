@@ -6,6 +6,7 @@
 #include "whaledesk/WhaleSceneD3D11Renderer.h"
 #include "whaledesk/WhaleSceneRuntimeModel.h"
 #include "whaledesk/WhaleSceneSerializer.h"
+#include "whaledesk/WhaleSceneTimelinePolicy.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/VideoWallpaperPlayer.h"
 
@@ -97,6 +98,11 @@ struct IndependentWallpaperHost::Impl {
         // Wall-clock of the previous pointer sample for this slot, for the real frame
         // delta that PointerNormalizer's smoothing wants.
         double pointerSeconds{};
+        // Scene time of this slot, advanced by real elapsed wall time — not by the tick
+        // count. Per slot, not per host: two monitors draw at different times, and the
+        // host-level accumulator this replaces made a 30fps session animate at half the
+        // speed of a 60fps one.
+        content::SceneClockDriver sceneClock;
         // Filled by SamplePointer; GetMonitorInfoW writes the whole struct.
         MONITORINFO monitorInfo{};
         // True only when the scene declares a press/click channel. Those are the two
@@ -116,7 +122,6 @@ struct IndependentWallpaperHost::Impl {
     float focalY{0.5f};
     IndependentVideoSettings videoSettings;
     bool paused{};
-    float time{};
     std::wstring lastError;
     ComPtr<ID2D1Factory> d2dFactory;
     ComPtr<IWICImagingFactory> wicFactory;
@@ -329,20 +334,20 @@ struct IndependentWallpaperHost::Impl {
             1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
     }
 
-    void DrawWhaleCloud(Slot& slot, const D2D1_SIZE_F& size) {
-        const wallpaper::scenes::ScenePaintContext context{slot.renderTarget.Get(), slot.brush.Get(), time};
+    void DrawWhaleCloud(Slot& slot, const D2D1_SIZE_F& size, float sceneSeconds) {
+        const wallpaper::scenes::ScenePaintContext context{slot.renderTarget.Get(), slot.brush.Get(), sceneSeconds};
         if (wallpaper::scenes::PaintPackagedScene(L"WhaleCloud.mdwall", context, size)) return;
         wallpaper::scenes::PaintWhaleCloud(context, size);
     }
 
-    void DrawNeonCity(Slot& slot, const D2D1_SIZE_F& size) {
-        const wallpaper::scenes::ScenePaintContext context{slot.renderTarget.Get(), slot.brush.Get(), time};
+    void DrawNeonCity(Slot& slot, const D2D1_SIZE_F& size, float sceneSeconds) {
+        const wallpaper::scenes::ScenePaintContext context{slot.renderTarget.Get(), slot.brush.Get(), sceneSeconds};
         if (wallpaper::scenes::PaintPackagedScene(L"NeonCity.mdwall", context, size)) return;
         wallpaper::scenes::PaintNeonCity(context, size);
     }
 
-    void DrawMysticMoon(Slot& slot, const D2D1_SIZE_F& size) {
-        const wallpaper::scenes::ScenePaintContext context{slot.renderTarget.Get(), slot.brush.Get(), time};
+    void DrawMysticMoon(Slot& slot, const D2D1_SIZE_F& size, float sceneSeconds) {
+        const wallpaper::scenes::ScenePaintContext context{slot.renderTarget.Get(), slot.brush.Get(), sceneSeconds};
         if (wallpaper::scenes::PaintPackagedScene(L"MysticMoon.mdwall", context, size)) return;
         wallpaper::scenes::PaintMysticMoon(context, size);
     }
@@ -426,11 +431,22 @@ struct IndependentWallpaperHost::Impl {
         // Input is published before the draw, not after: the bindings that read
         // input://* are evaluated during Draw, so a value written afterwards would
         // only ever affect the following frame and make every reaction one frame late.
-        const double timeSeconds = static_cast<double>(GetTickCount64()) / 1000.0;
-        PublishInputs(slot, timeSeconds);
+        const double wallSeconds = static_cast<double>(GetTickCount64()) / 1000.0;
+        // Scene time advances by real elapsed wall time, through this slot's own clock.
+        // Paused, Advance() returns the frozen value and books the wall delta into
+        // SkippedWallSeconds instead of the animation; resumed, the driver has already
+        // dropped its wall stamp, so this frame's delta is 0 and the paused span is not
+        // paid back in one jump. A scene painted twice in one tick advances once.
+        const double sceneSeconds = slot.sceneClock.Step(wallSeconds);
+        // Pointer input keeps using wall-clock delta: it describes how fast the cursor
+        // is moving, which is not a function of scene time (paused or not).
+        PublishInputs(slot, wallSeconds);
+        // The renderers take float; SceneClock keeps double so a run measured in days
+        // does not lose the sub-frame increments to repeated narrowing.
+        const float sceneTime = static_cast<float>(sceneSeconds);
         if (slot.gpuScene) {
             std::wstring error;
-            if (!slot.gpuScene->Draw(time, &error)) {
+            if (!slot.gpuScene->Draw(sceneTime, &error)) {
                 FallbackSlotToWhaleCloud(slot, error.empty() ? L"GPU Scene 绘制失败，已回退鲸鱼云境" : error);
             }
             return;
@@ -448,16 +464,16 @@ struct IndependentWallpaperHost::Impl {
             DrawImage(slot, size);
         } else if (slot.canonicalScene) {
             std::wstring error;
-            if (!slot.canonicalScene->Draw(time, size, &error)) {
+            if (!slot.canonicalScene->Draw(sceneTime, size, &error)) {
                 FallbackSlotToWhaleCloud(slot, error.empty() ? L"外部 Scene 绘制失败，已回退鲸鱼云境" : error);
-                DrawWhaleCloud(slot, size);
+                DrawWhaleCloud(slot, size, sceneTime);
             }
         } else if (slot.wallpaper.sceneKey == L"neon") {
-            DrawNeonCity(slot, size);
+            DrawNeonCity(slot, size, sceneTime);
         } else if (slot.wallpaper.sceneKey == L"grid") {
-            DrawMysticMoon(slot, size);
+            DrawMysticMoon(slot, size, sceneTime);
         } else {
-            DrawWhaleCloud(slot, size);
+            DrawWhaleCloud(slot, size, sceneTime);
         }
         const HRESULT hr = slot.renderTarget->EndDraw();
         if (hr == D2DERR_RECREATE_TARGET) {
@@ -529,6 +545,11 @@ struct IndependentWallpaperHost::Impl {
                 Stop();
                 return false;
             }
+            // Started here and only here: PrepareSlot also runs on Direct2D device-loss
+            // recovery, and resetting the scene clock there would restart every animation
+            // at t=0 — a jump the user would see as "the wallpaper blinked".
+            slot->sceneClock.Start(0.0);
+            if (paused) slot->sceneClock.Pause();
             PrepareSlot(*slot);
             ShowWindow(slot->window, SW_SHOWNOACTIVATE);
             SetWindowPos(slot->window, HWND_TOP, 0, 0, 0, 0,
@@ -550,7 +571,6 @@ struct IndependentWallpaperHost::Impl {
         audioTap.Stop();
         parent = nullptr;
         paused = false;
-        time = 0.0f;
     }
 };
 
@@ -571,8 +591,13 @@ void IndependentWallpaperHost::Stop() {
 }
 
 void IndependentWallpaperHost::Tick(int targetFps) {
+    // targetFps no longer drives scene time: each slot advances by the wall time that
+    // actually elapsed between its frames (see DrawSlot). Accumulating 1/fps here made
+    // the same wallpaper animate at 30fps speed in a 30fps session and 60fps speed in a
+    // 60fps one, and it also meant a repaint that did not come from Tick (WM_SIZE,
+    // device recovery, the window being uncovered) advanced nothing at all.
+    (void)targetFps;
     if (!impl_ || impl_->paused || impl_->slots.empty()) return;
-    impl_->time += 1.0f / static_cast<float>(std::max(1, targetFps));
     for (auto& slot : impl_->slots) {
         if (!slot) continue;
         if (slot->video) {
@@ -588,7 +613,14 @@ void IndependentWallpaperHost::Tick(int targetFps) {
 void IndependentWallpaperHost::SetPaused(bool paused) {
     if (!impl_) return;
     impl_->paused = paused;
-    for (auto& slot : impl_->slots) if (slot && slot->video) slot->video->SetPaused(paused);
+    for (auto& slot : impl_->slots) {
+        if (!slot) continue;
+        if (slot->video) slot->video->SetPaused(paused);
+        // The scene clock is the second half of this call. Without it, pausing a video
+        // wallpaper stops the video but the scene behind it keeps running on wall clock,
+        // so "pause" means two different things depending on what the user picked.
+        if (paused) slot->sceneClock.Pause(); else slot->sceneClock.Resume();
+    }
 }
 
 void IndependentWallpaperHost::SetVideoSettings(const IndependentVideoSettings& settings) {
@@ -671,6 +703,15 @@ std::wstring IndependentWallpaperHost::DiagnosticsText() const {
     // report that would otherwise take a support round trip.
     const std::wstring audioError = impl_->audioTap.LastErrorText();
     if (!audioError.empty()) text << L" · 音频采集未生效:" << audioError;
+    // "被挡住的那段时间没有算进动画" is the whole point of the scene clock, and when a
+    // user asks why the sky did not move while they were away, this number is the answer.
+    // Reported only past half a second so an ordinary paused tick does not look like an
+    // incident.
+    double skippedWall = 0.0;
+    for (const auto& slot : impl_->slots) if (slot) skippedWall += slot->sceneClock.SkippedWallSeconds();
+    if (skippedWall >= 0.5) {
+        text << L" · 场景时间跳过 " << static_cast<long long>(skippedWall + 0.5) << L" 秒(不计入动画)";
+    }
     const auto error = LastErrorText();
     if (!error.empty()) text << L" · " << error;
     return text.str();

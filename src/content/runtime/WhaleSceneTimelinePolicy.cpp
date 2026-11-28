@@ -72,6 +72,52 @@ void SceneClock::Reset() noexcept {
 
 // ---------------------------------------------------------------------------
 
+void SceneClockDriver::Start(double sceneTimeSeconds) noexcept {
+    clock_.Start(sceneTimeSeconds);
+    stamped_ = false;
+    lastWallSeconds_ = 0.0;
+}
+
+void SceneClockDriver::Pause() noexcept {
+    // 不清戳:暂停期间的重绘是正常的(窗口被掀开、设备恢复、WM_SIZE),它们的增量由
+    // Advance 丢掉并记进 SkippedWallSeconds —— 那是"这段墙钟没有进动画"的唯一证据。
+    clock_.Pause();
+}
+
+void SceneClockDriver::Resume() noexcept {
+    if (clock_.Running()) return;
+    clock_.Resume();
+    // 清戳是这一整段的关键:没有它,恢复后的第一帧的增量就是整段暂停的时长,
+    // 而那时时钟已经在跑,于是这段被丢掉的时间又一次性补回来。暂停是不是"不动",
+    // 全看这一行。
+    stamped_ = false;
+}
+
+double SceneClockDriver::Step(double wallNowSeconds) noexcept {
+    if (!std::isfinite(wallNowSeconds)) return clock_.Now();
+    if (!stamped_) {
+        stamped_ = true;
+        lastWallSeconds_ = wallNowSeconds;
+        return clock_.Now();
+    }
+    const double delta = wallNowSeconds - lastWallSeconds_;
+    lastWallSeconds_ = wallNowSeconds;
+    // 负增量交给 SceneClock::Advance 丢掉(它只接正增量),这里不再写一遍同样的守卫 ——
+    // 两道"挡不动任何东西"的守卫只会让人以为其中一道在起作用。
+    return clock_.Advance(delta);
+}
+
+void SceneClockDriver::Seek(double sceneTimeSeconds) noexcept {
+    const double before = clock_.Now();
+    clock_.Seek(sceneTimeSeconds);
+    // 时间是被外部对齐过去的,不是走过去的:戳必须清,否则下一帧会把 Seek 之前那段
+    // 墙钟当成增量再加一遍,对齐立刻被抵消。暂停期的 Seek 本来就无效,这时也不清戳
+    // (清了只会白白丢掉一帧的增量)。
+    if (clock_.Now() != before) stamped_ = false;
+}
+
+// ---------------------------------------------------------------------------
+
 ParameterSlewSample SampleParameterSlew(const ParameterSlewRequest& request, double elapsedSeconds) noexcept {
     ParameterSlewSample sample;
     if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) elapsedSeconds = 0.0;
