@@ -296,6 +296,22 @@ jobs:
             exit 1
           }
 
+      # 状态表是"唯一执行队列",但它自己曾经失真:头部 SHA 停在旧提交、同一份
+      # 文档两张表对同一任务写两个状态、TODO 证据 SHA 指向很久以前。人工肉眼
+      # 核对挡不住这种漂移 —— 上一轮就是这样过期了 19 个提交没人发现。这道门
+      # 把"表说的是不是真的"变成可执行判据:头部 SHA 必须是 HEAD 祖先且两者之间
+      # 没有改产品代码的提交、两张表不许各写一个状态、证据 SHA 必须可解析、
+      # 状态枚举只用约定的 7 种。反空洞:表少一张 / 行数塌 / 证据一条都没找到都判红。
+      - name: Verify the execution board states the truth about itself
+        shell: bash
+        run: |
+          out=$(bash scripts/verify-status-truth.sh 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
+
       # CCA-14:"修正仍称 AI 不能生成组件的旧表述"。BASE-03 修过**三处**同一句的
       # 副本,漏了第四处 —— 而它恰恰是最容易被当成契约读的
       # docs/L3-PI-RUNTIME-CONTRACT.md。那句错得很讲得通:它说的是"没有**工具**能改

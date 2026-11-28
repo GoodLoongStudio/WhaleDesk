@@ -194,7 +194,11 @@ void TestAntiHollow() {
 
 } // namespace
 
-int main() {
+// 入口必须是 wmain:run-pure-logic-tests.sh 给每个目标注入的是
+// "extern int wmain(); int main(){return wmain();}" 的转接 shim,
+// 写 int main() 会与之冲突 -> 链接期 wmain 未定义 -> 该目标 BUILD FAIL。
+// 这也让本测试与 Windows 控制台程序的真实入口一致。
+int wmain() {
     TestTrayRestoreIdempotent();
     TestTrayRestoreOnTaskbarCreated();
     TestTrayRestoreRetriesUntilSuccess();
