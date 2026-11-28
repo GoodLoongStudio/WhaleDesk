@@ -66,14 +66,14 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | 内容包尺寸 | 每个包**一个固定尺寸**（归一化分数），`resize:false` | `WhaleContentDefinitionLoader.cpp:510-581` | 尺寸族、切尺寸保留配置缺失（WPRO-01） |
 | 布局系统 | **缺失**，节点只带绝对 `position/scale` | `WhaleSceneModel.h` | 无行列/对齐/间距/溢出规则 |
 | 三个内容组件（时钟/天气/待办） | 真实数据 | `assets/widgets/*.mdwidget`、`ContentWidgetHost.cpp:604-648` | 待办仅暴露 4 个槽位（`kPublishedTaskSlots=4`） |
-| 时钟刷新 | 对齐分钟边界 | `NativeWidgetHost.cpp:698-710` | 秒针样式没有单独的刷新档 |
-| 天气 | 真实网络（Open-Meteo + IP 定位）、缓存 + 90s 重试 | `NativeWeatherService.cpp:217-355` | 无显式 loading 态 |
+| 时钟刷新 | 对齐分钟边界 | `NativeWidgetHost.cpp:700-712` | 秒针样式没有单独的刷新档 |
+| 天气 | 真实网络（Open-Meteo + IP 定位）、缓存 + 90s 重试；取数时刻持久化，六态快照 + 20 分钟有效期 | `NativeWeatherService.cpp:217-369`、`WeatherProviderSnapshot.h` | Scene 内容侧仍只读 `valid`（未与原生卡片同源） |
 | 原生 `native:today-tasks` 预设 | 真实数据（2026-10-03 修复）：读 `TodayTaskStore` 快照，行数上限 4，读不到时显示"任务数据暂不可用"而不是零项 | `NativeWidgetPainter.h` 的 `PaintTodayTasks`、`TodayTaskPresentation.cpp` | 修复前是硬编码三条待办（D-2）；旧快照与行数规则见 `TodayTaskPresentationTest` |
-| 交互 | 拖动；完成待办已可点击（CAP-05，仅原生待办卡片）；仍无计时/媒体控制/右键/键盘 | `NativeWidgetHost.cpp:793-869,871-961` | WPRO-03（Scene 内容无 hit-test） |
-| Provider 抽象 | **部分**：tasks 已统一到 `ProviderSnapshot`（六态 + `observedAtUnixMs` + 有效期）；time/weather 仍是各自快照结构 | `WidgetDataActionContract.h:48-67`、`TodayTaskPresentation.cpp` | WPRO-04（weather/time 未接线） |
+| 交互 | 拖动；完成待办已可点击（CAP-05，仅原生待办卡片）；仍无计时/媒体控制/右键/键盘 | `NativeWidgetHost.cpp:812-884,886-976` | WPRO-03（Scene 内容无 hit-test） |
+| Provider 抽象 | **部分**：tasks 与 weather 已统一到 `ProviderSnapshot`（六态 + `observedAtUnixMs` + 有效期）；time 仍是各自结构 | `WidgetDataActionContract.h:48-67`、`TodayTaskPresentation.cpp`、`WeatherProviderSnapshot.h` | WPRO-04（time 未接线） |
 | 能力 broker | 已实现，闭集 3 个（`time.*/weather.*/tasks.*`） | `WhaleContentDataBinding.cpp:96-117` | 无撤销/取消；无 media/agenda/timer/focus/photos |
 | Action 注册表 | **部分**：`tasks.complete` 是唯一实现，经 `WidgetActionRegistry::Dispatch` 落地（幂等 + 撤销拒绝）；其余动作无 | `WidgetDataActionContract.h:127`、`TodayTaskPresentation.cpp:221` | WPRO-03 |
-| 无障碍 | **缺失**（窗口 `WS_EX_NOACTIVATE`，无焦点/键盘/UIA） | `NativeWidgetHost.cpp:1070` | WPRO-06 |
+| 无障碍 | **缺失**（窗口 `WS_EX_NOACTIVATE`，无焦点/键盘/UIA） | `NativeWidgetHost.cpp:1085` | WPRO-06 |
 | 多实例 | 内容包支持；原生预设按显示器刻意单例 | `DesktopWidgetStore.cpp:134-141`、`WidgetService.cpp:134-135` | — |
 | 显示器分配 | 已实现 + 健康遥测 | `WidgetService.cpp:167-180,223-352` | 真机未验 |
 | 吸附对齐 | **缺失** | `NativeWidgetHost.cpp:784-800` | 仅新建时有粗粒度避让 |
