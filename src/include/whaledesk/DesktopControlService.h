@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,6 +28,13 @@ struct DesktopState {
     std::wstring imageOrWebSource;
     std::wstring videoSource;
     std::size_t widgetCount{};
+};
+
+// CREATE-08:应用之前那台显示器上的分配。读失败与"没有分配"是两件事 ——
+// 把读失败当成没有分配,还原时就会清掉用户原本的壁纸,而那是基于猜测的破坏。
+struct MonitorAssignmentSnapshot {
+    bool readable{};
+    std::optional<std::wstring> wallpaperId;
 };
 
 struct DesktopSnapshot {
@@ -67,6 +75,13 @@ public:
         std::wstring_view monitorId,
         std::wstring_view friendlyName = {}) const;
     DesktopControlResult ClearMonitorAssignment(std::wstring_view monitorId) const;
+
+    // CREATE-08:失败还原用的只读快照 + 写回。两者都不改变任何既有方法的语义:
+    // 读的是 AssignLibraryItemToMonitor 已经在写的同一份 assignments.ini。
+    MonitorAssignmentSnapshot ReadMonitorAssignment(std::wstring_view monitorId) const;
+    // wallpaperId 为空表示清除该显示器的分配。写回后会确认运行时,与 assign 的语义一致。
+    DesktopControlResult RestoreMonitorAssignment(std::wstring_view monitorId,
+                                                  std::wstring_view wallpaperId) const;
 
     DesktopControlResult CreateNativeWidget(
         const NativeWidgetCreateRequest& request,

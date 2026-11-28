@@ -5,6 +5,7 @@
 #include "whaledesk/WallpaperLibrary.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
 #include "whaledesk/WallpaperRuntimeControl.h"
+#include "whaledesk/WhaleApplyRestorePlan.h"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -235,15 +236,53 @@ void MaybeAssignWallpaperToPrimary(HWND owner,
     item.managedCopy = package.origin == content::ManagedContentPackageOrigin::UserManaged;
 
     desktop::DesktopControlService control;
-    const auto result = control.AssignLibraryItemToMonitor(
-        item, StableMonitorKey(*primary), primary->friendlyName);
-    if (!result.success) {
-        MessageBoxW(owner,
-                    result.message.empty() ? L"主题包已安装，但应用到主显示器失败。" : result.message.c_str(),
-                    L"WhaleDesK 壁纸主题", MB_OK | MB_ICONERROR);
+    const std::wstring monitorId = StableMonitorKey(*primary);
+
+    // CREATE-08:先记住这台显示器现在挂的是什么,失败后才有东西可还原。
+    // 这一步必须在 assign 之前 —— assign 会把前态覆盖掉。
+    const auto before = control.ReadMonitorAssignment(monitorId);
+
+    const auto result = control.AssignLibraryItemToMonitor(item, monitorId, primary->friendlyName);
+    if (result.success) {
+        NotifyWallpaperRuntimeReload();
         return;
     }
-    NotifyWallpaperRuntimeReload();
+
+    // 从 AssignLibraryItemToMonitor 的返回里分不出失败在"写盘"还是"引擎没起来",
+    // 而后者会让分配已经落盘、桌面却没变。两种情况都对前态做一次还原:写盘失败时
+    // 前态与现状相同,还原是一次幂等的写入,代价远小于把一个半状态留给用户。
+    desktop::ApplyRestoreInputs inputs;
+    inputs.applied = false;
+    inputs.previousReadable = before.readable;
+    inputs.hadPreviousAssignment = before.wallpaperId.has_value();
+
+    desktop::DesktopControlResult restore{false, {}};
+    if (before.readable) {
+        inputs.restoreAttempted = true;
+        restore = control.RestoreMonitorAssignment(monitorId, before.wallpaperId.value_or(L""));
+        inputs.restoreSucceeded = restore.success;
+        if (restore.success) NotifyWallpaperRuntimeReload();
+    }
+
+    const auto plan = desktop::PlanApplyRestore(inputs);
+    // 日志里留全:显示器、前态 id、失败原因、还原结果。用户报"应用失败后桌面乱了"时,
+    // 这几项是唯一能还原现场的东西。
+    whaledesk::log::Error(
+        L"ContentPackageUI",
+        L"应用到显示器失败: monitor=" + monitorId +
+            L", previous=" + (before.readable ? before.wallpaperId.value_or(L"(none)") : L"(unreadable)") +
+            L", assignError=" + result.message +
+            L", restore=" + std::wstring(desktop::ApplyRestoreActionName(plan.action)) +
+            L", restoreOk=" + (inputs.restoreAttempted ? (restore.success ? L"true" : L"false") : L"skipped") +
+            L", restoreError=" + restore.message);
+
+    // 用户看的那一句在前,技术原因在后:前者说"现在桌面是什么状态",后者是服务层
+    // 原样给出的失败原因(例如找不到壁纸引擎)。只说后者,用户不知道该做什么;
+    // 只说前者,支持侧问起来又得再要一次日志。
+    std::wstring text = plan.message.empty() ? result.message : plan.message;
+    if (!result.message.empty() && text != result.message) text += L"\n\n技术原因：" + result.message;
+    MessageBoxW(owner, text.c_str(), L"WhaleDesK 壁纸主题",
+                MB_OK | (plan.inconsistent ? MB_ICONWARNING : MB_ICONERROR));
 }
 
 void InstallPackage(HWND owner, const fs::path& path, content::ContentKind expectedKind) {

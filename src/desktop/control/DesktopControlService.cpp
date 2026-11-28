@@ -3,6 +3,7 @@
 #include "whaledesk/WallpaperRuntimeControl.h"
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/UnicodeProfileFile.h"
+#include "whaledesk/WallpaperMonitorAssignments.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
 #include "whaledesk/RuntimeLogger.h"
 
@@ -351,6 +352,35 @@ DesktopControlResult DesktopControlService::AssignLibraryItemToMonitor(
     const auto runtime = EnsureRuntime();
     if (!runtime.success) return runtime;
     return {true, result.message};
+}
+
+MonitorAssignmentSnapshot DesktopControlService::ReadMonitorAssignment(std::wstring_view monitorId) const {
+    MonitorAssignmentSnapshot snapshot;
+    if (monitorId.empty()) return snapshot;
+    wallpaper::WallpaperMonitorAssignments assignments;
+    // Load 失败与"这个显示器没有分配"必须分开:前者是不知道,后者是确实没有。
+    // 合成一个的话,读盘失败会被当成"没有分配",还原就变成了清空用户原来的壁纸。
+    if (!assignments.Load()) return snapshot;
+    snapshot.readable = true;
+    snapshot.wallpaperId = assignments.WallpaperIdFor(monitorId);
+    return snapshot;
+}
+
+DesktopControlResult DesktopControlService::RestoreMonitorAssignment(std::wstring_view monitorId,
+                                                                    std::wstring_view wallpaperId) const {
+    if (monitorId.empty()) return {false, L"显示器 id 不能为空。"};
+    wallpaper::WallpaperMonitorAssignments assignments;
+    std::wstring error;
+    if (!assignments.Load(&error))
+        return {false, error.empty() ? L"无法读取显示器壁纸分配。" : error};
+    const bool written = wallpaperId.empty()
+        ? assignments.Clear(monitorId, &error)
+        : assignments.AssignById(std::wstring(monitorId), std::wstring(wallpaperId), std::wstring{}, &error);
+    if (!written) return {false, error.empty() ? L"无法还原显示器壁纸分配。" : error};
+    // 与 assign 同一条收尾:盘上对了、引擎没起来,仍然是没还原成。
+    const auto runtime = EnsureRuntime();
+    if (!runtime.success) return runtime;
+    return {true, L"显示器壁纸分配已还原。"};
 }
 
 DesktopControlResult DesktopControlService::ClearMonitorAssignment(std::wstring_view monitorId) const {
