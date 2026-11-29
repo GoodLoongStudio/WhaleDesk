@@ -4,6 +4,7 @@
 #include "whaledesk/GozSearch.h"
 #include "whaledesk/WhaleAgentConfigAuthority.h"
 #include "whaledesk/WhaleAiFailureClassifier.h"
+#include "whaledesk/WhaleConversationCompaction.h"
 #include <shellapi.h>
 #include <wincred.h>
 #include <algorithm>
@@ -31,9 +32,18 @@ constexpr wchar_t kCredentialTarget[] = L"WhaleDesK/ModelApiKey";
 static_assert(std::wstring_view(kCredentialTarget) ==
                   std::wstring_view(agent_config::kLegacyCredentialTarget),
               "凭据槽名两处必须一致");
+// 真实对话轮次上限。折叠后 conversation_ 最多 = 6 真实轮次 + 1 个 [历史摘要]
+// 合成轮次(kMaxPersistedTurns 项);合成轮次不参与"最近 N 轮"的计数 ——
+// WhaleConversationCompaction::Compact 会先认出并摘掉首项的既有摘要。
 constexpr std::size_t kMaxConversationTurns = 6;
-constexpr std::uint32_t kSessionMagic = 0x334c4454; // TDL3
-constexpr std::uint32_t kSessionVersion = 1;
+constexpr std::uint32_t kSessionMagic = 0x334c4454; // TDL3 —— 新旧格式共用,不变
+// v1:旧格式,最多 6 轮、无摘要轮次(老用户的 .bin 都是这一版,必须继续能读)。
+// v2:新格式,最多 6 轮 + 1 个折叠产生的合成轮次。
+// 两种字节布局完全一致(合成轮次就是一轮普通的 user/assistant),分版本只为让
+// 读取端按各自的上限校验 count,并让新文件不会被旧代码误当成半截 v1 读走。
+constexpr std::uint32_t kSessionVersionLegacy = 1;
+constexpr std::uint32_t kSessionVersion = 2;
+constexpr std::size_t kMaxPersistedTurns = kMaxConversationTurns + 1;
 constexpr std::uint32_t kMaxSessionFieldBytes = 512 * 1024;
 
 std::wstring Trim(std::wstring value) {
@@ -265,9 +275,16 @@ std::vector<PersistedTurn> LoadPersistedConversation(const ModelConfig& config) 
     std::uint32_t version = 0;
     std::uint32_t count = 0;
     if (!ReadU32(stream, magic) || !ReadU32(stream, version) || !ReadU32(stream, count) ||
-        magic != kSessionMagic || version != kSessionVersion || count > kMaxConversationTurns) {
+        magic != kSessionMagic ||
+        (version != kSessionVersionLegacy && version != kSessionVersion)) {
         return {};
     }
+    // 双格式读取:v1(老用户)最多 6 轮、无摘要;v2 最多 6 轮 + 1 个合成轮次。
+    // 绝不能因为老文件是 v1 / count<=6 就判成损坏 —— 那正是要保住的旧数据。
+    const std::uint32_t maxCount =
+        version == kSessionVersionLegacy ? static_cast<std::uint32_t>(kMaxConversationTurns)
+                                         : static_cast<std::uint32_t>(kMaxPersistedTurns);
+    if (count > maxCount) return {};
 
     turns.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -289,8 +306,10 @@ bool SavePersistedConversation(const ModelConfig& config, const std::vector<Pers
     if (!stream) return false;
     WriteU32(stream, kSessionMagic);
     WriteU32(stream, kSessionVersion);
-    WriteU32(stream, static_cast<std::uint32_t>(std::min(turns.size(), kMaxConversationTurns)));
-    const auto start = turns.size() > kMaxConversationTurns ? turns.size() - kMaxConversationTurns : 0;
+    // 写 v2:折叠产物(合成轮次)也要落盘,否则重启后摘要又没了。上限用
+    // kMaxPersistedTurns(6 真实 + 1 摘要),与读取端的 v2 校验一致。
+    WriteU32(stream, static_cast<std::uint32_t>(std::min(turns.size(), kMaxPersistedTurns)));
+    const auto start = turns.size() > kMaxPersistedTurns ? turns.size() - kMaxPersistedTurns : 0;
     for (std::size_t i = start; i < turns.size(); ++i) {
         if (!WriteSessionField(stream, turns[i].first) || !WriteSessionField(stream, turns[i].second)) {
             stream.close();
@@ -1224,6 +1243,11 @@ void L3Agent::RunRequest(std::wstring prompt, DeltaCallback onDelta, DoneCallbac
         std::scoped_lock lock(conversationMutex_);
         history = conversation_;
     }
+    // AI-08「折叠摘要送进请求」就落在下面的 messages 拼装上:history 的首项可能是
+    // 折叠产生的 [历史摘要] 合成轮次(conversation_compaction::kSummaryMarker)。它作为
+    // 一轮普通的 user/assistant 参与下面两个分支的遍历 —— 这正是刻意选的更稳做法:
+    // 不另开注入点,且保持角色交替(拆成单条 user 消息会让 Anthropic 的 messages
+    // 出现连续两个 user 而被拒)。摘要因此随现有拼装路径进入最终 prompt。
 
     const bool anthropic = config_.providerId == L"anthropic";
     std::wstring headers = L"Content-Type: application/json\r\nAccept: text/event-stream\r\n";
@@ -1377,11 +1401,20 @@ void L3Agent::RunRequest(std::wstring prompt, DeltaCallback onDelta, DoneCallbac
         {
             std::scoped_lock lock(conversationMutex_);
             conversation_.push_back({std::move(prompt), std::move(assistantText)});
-            if (conversation_.size() > kMaxConversationTurns) {
-                conversation_.erase(conversation_.begin(), conversation_.begin() + (conversation_.size() - kMaxConversationTurns));
+            // AI-08:不再 erase 掉最早的轮次。整段历史交给纯逻辑折叠器,用返回的
+            // result.turns 整体替换 conversation_ —— 其中首项可能是带 [历史摘要]
+            // 的合成轮次,它会在下一次 RunRequest 里随 history 遍历进入 messages。
+            // 折叠产物因此真的进 prompt,而不是像旧版那样被静默丢弃。
+            conversation_compaction::Turns current;
+            current.reserve(conversation_.size());
+            for (const auto& turn : conversation_) current.emplace_back(turn.user, turn.assistant);
+            const auto compacted = conversation_compaction::Compact(current, kMaxConversationTurns);
+            conversation_.clear();
+            conversation_.reserve(compacted.turns.size());
+            for (const auto& turn : compacted.turns) {
+                conversation_.push_back({turn.first, turn.second});
+                snapshot.emplace_back(turn.first, turn.second);
             }
-            snapshot.reserve(conversation_.size());
-            for (const auto& turn : conversation_) snapshot.emplace_back(turn.user, turn.assistant);
         }
         SavePersistedConversation(config_, snapshot);
     }
