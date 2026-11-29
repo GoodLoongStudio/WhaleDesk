@@ -98,7 +98,13 @@ function Get-AuthToken([string]$explicit) {
   if ($gh) {
     try { $t = (& $gh.Source auth token 2>$null).Trim(); if ($t) { return $t } } catch {}
   }
-  return ''   # 匿名:公开仓库的 artifact 列表可能可见,下载多数要 token
+  # 持久 token 文件:和脚本同目录的 .fastdev-token.txt(只存 PAT,一行)。
+  # 设一次以后双击即可,不用每次配环境变量。
+  $tf = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) '.fastdev-token.txt'
+  if (Test-Path $tf -PathType Leaf) {
+    try { $t = (Get-Content $tf -Raw).Trim(); if ($t) { return $t } } catch {}
+  }
+  return ''   # 无 token:artifact 下载会 401,下面会给明确提示
 }
 
 Step "WhaleDesK x64 FastLoop  (run: $RunRoot)"
@@ -177,7 +183,17 @@ New-Item -ItemType Directory -Force -Path $temp | Out-Null
 try {
   Step '下载 overlay'
   $zipPath = Join-Path $temp 'overlay.zip'
-  Invoke-WebRequest -Headers $headers -Uri $art[0].archive_download_url -OutFile $zipPath -TimeoutSec 180 -UseBasicParsing
+  try {
+    Invoke-WebRequest -Headers $headers -Uri $art[0].archive_download_url -OutFile $zipPath -TimeoutSec 180 -UseBasicParsing
+  } catch {
+    $msg = $_.Exception.Message
+    if ($msg -match '401|Requires authentication|未授权') {
+      # artifact 下载(即使公开仓库)也必须 token;匿名只能列表不能下载。
+      $tf = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) '.fastdev-token.txt'
+      Fail ("下载 artifact 需要 GitHub token(HTTP 401)。二选一后重试:`n  1) 在脚本同目录新建 .fastdev-token.txt,把 PAT 一行贴进去(只需 public_repo 读权限);`n  2) 设环境变量 GH_TOKEN=<PAT> 或用 gh auth login。`n  文件位置: " + $tf + "`n  原始错误: " + $msg)
+    }
+    Fail 'overlay 下载失败: ' + $msg
+  }
   if (-not (Test-Path $zipPath -PathType Leaf)) { Fail 'overlay 下载失败。' }
 
   Step '解压并覆盖产品文件(不动 Runtime baseline)'
