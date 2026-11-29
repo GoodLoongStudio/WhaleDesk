@@ -22,7 +22,7 @@ function Clean-Dir([string]$d) {
   return $d.Trim().Trim([char]'"').TrimEnd([char]'\', [char]'/')
 }
 $RunRoot = Clean-Dir $RunRoot
-$scriptDir = Clean-Dir (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$scriptDir = Clean-Dir $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($scriptDir)) { $scriptDir = Clean-Dir (Get-Location).Path }
 
 $candidates = @()
@@ -100,7 +100,7 @@ function Get-AuthToken([string]$explicit) {
   }
   # 持久 token 文件:和脚本同目录的 .fastdev-token.txt(只存 PAT,一行)。
   # 设一次以后双击即可,不用每次配环境变量。
-  $tf = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) '.fastdev-token.txt'
+  $tf = Join-Path $PSScriptRoot '.fastdev-token.txt'
   if (Test-Path $tf -PathType Leaf) {
     try { $t = (Get-Content $tf -Raw).Trim(); if ($t) { return $t } } catch {}
   }
@@ -189,7 +189,7 @@ try {
     $msg = $_.Exception.Message
     if ($msg -match '401|Requires authentication|未授权') {
       # artifact 下载(即使公开仓库)也必须 token;匿名只能列表不能下载。
-      $tf = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) '.fastdev-token.txt'
+      $tf = Join-Path $PSScriptRoot '.fastdev-token.txt'
       Fail ("下载 artifact 需要 GitHub token(HTTP 401)。二选一后重试:`n  1) 在脚本同目录新建 .fastdev-token.txt,把 PAT 一行贴进去(只需 public_repo 读权限);`n  2) 设环境变量 GH_TOKEN=<PAT> 或用 gh auth login。`n  文件位置: " + $tf + "`n  原始错误: " + $msg)
     }
     Fail 'overlay 下载失败: ' + $msg
