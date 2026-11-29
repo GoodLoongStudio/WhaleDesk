@@ -61,10 +61,13 @@ Step "WhaleDesK x64 FastLoop  (run: $RunRoot)"
 if (-not (Test-Path $RunRoot -PathType Container)) {
   Fail "运行目录不存在: $RunRoot 。先装一次正式包作 baseline(见脚本头注释)。"
 }
-$runtimeReady = (Test-Path (Join-Path $RunRoot 'Runtime\Node\node.exe') -PathType Leaf) -and
-                (Test-Path (Join-Path $RunRoot 'Goz\goz.exe') -PathType Leaf)
+$nodeExe = Join-Path $RunRoot 'Runtime\Node\node.exe'
+$gozExe  = Join-Path $RunRoot 'Goz\goz.exe'
+$runtimeReady = (Test-Path $nodeExe -PathType Leaf) -and (Test-Path $gozExe -PathType Leaf)
 if (-not $runtimeReady) {
-  Fail "运行目录缺少 Runtime baseline(Runtime\Node\node.exe / Goz\goz.exe)。先装一次正式包作 baseline(见脚本头注释)。"
+  Write-Host ('  node.exe : ' + $nodeExe + '  -> ' + (Test-Path $nodeExe -PathType Leaf)) -ForegroundColor Yellow
+  Write-Host ('  goz.exe  : ' + $gozExe  + '  -> ' + (Test-Path $gozExe  -PathType Leaf)) -ForegroundColor Yellow
+  Fail ("运行目录缺少 Runtime baseline。FastLoop 只覆盖几 MB 的产品文件,不含 Runtime;必须先装一次完整包。请下载并安装 Release 安装包到该目录: https://github.com/GoodLoongStudio/WhaleDesk/releases/download/v0.1.3/WhaleDesK-x64-Setup.exe  (把安装目录选成 " + $RunRoot + "),然后再双击本脚本。")
 }
 Pass 'Runtime baseline 就绪'
 
