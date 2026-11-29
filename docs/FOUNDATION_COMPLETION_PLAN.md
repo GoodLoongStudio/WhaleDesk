@@ -52,7 +52,7 @@ S3 WALL-01～07（运行时扩展，守 S1 稳定门）；S4 WPRO 全套（除 C
 
 ### 3.1 CAP-05：契约 → 生产 Provider / Action 注册表
 
-**文件**：不动契约本身；适配 `TodayTaskContentProvider.cpp`、`NativeWeatherService.cpp`、`WhaleContentDataBinding.cpp`（`WhaleTimeDataProvider`）；生产注册/派发在 `DesktopWidgetController.cpp`、`ContentWidgetHost.cpp`；真实动作落到 `TodayTaskStore::SetCompleted`（`src/include/whaledesk/TodayTaskStore.h:31`，现状被 `DesktopControlService.h:139` 直连绕过）；预览同源 `ContentWidgetPreviewRenderer.cpp`；测试 `WidgetDataActionContractTest.cpp`。
+**文件**：不动契约本身；适配 `TodayTaskContentProvider.cpp`、`NativeWeatherService.cpp`、`WhaleContentDataBinding.cpp`（`WhaleTimeDataProvider`）；生产注册/派发在 `DesktopWidgetController.cpp`、`ContentWidgetHost.cpp`；真实动作落到 `TodayTaskStore::SetCompleted`（`src/include/whaledesk/TodayTaskStore.h:31`，现状被 `DesktopControlService.h:156` 直连绕过）；预览同源 `ContentWidgetPreviewRenderer.cpp`；测试 `WidgetDataActionContractTest.cpp`。
 
 **接口**：复用既有 `ProviderSnapshot`（六态 Loading/Available/Empty/Offline/Failed/Revoked + `observedAtUnixMs/validForMs`）、`JudgeProviderSnapshot`、`WidgetActionRegistry::Dispatch(req, handler, permissionRevoked)`。`UsableAt()` 无时间戳 ⇒ false；`operationId` 是唯一幂等凭据，跨会话用 `Remember/Restore`。
 

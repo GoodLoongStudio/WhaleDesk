@@ -19,6 +19,7 @@
 #include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/NativeUiScale.h"
 #include "whaledesk/WhaleApplyRestorePlan.h"
+#include "whaledesk/WallpaperRuntimeControl.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -1345,14 +1346,10 @@ struct WallpaperLibraryWindow::Impl {
                     inputs.restoreAttempted = true;
                     restore = desktopControl.RestoreMonitorAssignment(targetId, before.wallpaperId.value_or(L""));
                     inputs.restoreSucceeded = restore.success;
-                    // 还原成功后本应让壁纸运行时重载,但本文件没有等价的 reload 入口
-                    // (NotifyWallpaperRuntimeReload),按约定不凭空发明;仅记日志,缺口见报告。
-                    if (restore.success) {
-                        whaledesk::log::Warn(L"UI.Library",
-                            L"CREATE-08:显示器 " + targetId +
-                            L" 的壁纸分配已还原,但未通知壁纸运行时重载(本文件无 reload 入口),"
-                            L"桌面画面可能仍与还原后的分配不一致。");
-                    }
+                    // 还原写回的是 assignments.ini;壁纸运行时还握着上一次的分配,必须
+                    // 让它重载才能真正回到应用前那张壁纸。复用安装内容包那条路径用的
+                    // 同一个 canonical 入口,不新造广播(与 ContentPackageUiBridge 同构)。
+                    if (restore.success) NotifyWallpaperRuntimeReload();
                 }
 
                 const auto plan = desktop::PlanApplyRestore(inputs);
