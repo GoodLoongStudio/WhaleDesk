@@ -1,0 +1,201 @@
+{
+  "schema": 1,
+  "id": "scene://data-tasks",
+  "kind": "widget",
+  "profile": "widget",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": []
+    },
+    {
+      "id": "node://card",
+      "name": "Card",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://card/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://card/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 26.0},
+            {"name": "materialId", "type": "string", "default": "material://card"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://summary",
+      "name": "Summary Text",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://summary/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, -64.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://summary/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "{{tasks.pending}} \u9879\u5f85\u529e"},
+            {"name": "fontSize", "type": "float", "default": 26.0},
+            {"name": "color", "type": "color", "default": [0.95, 0.97, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "left"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI"},
+            {"name": "fontWeight", "type": "int", "default": 600}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://progress",
+      "name": "Progress Text",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://progress/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, -28.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://progress/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "{{tasks.progressText}}"},
+            {"name": "fontSize", "type": "float", "default": 12.0},
+            {"name": "color", "type": "color", "default": [0.66, 0.78, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "left"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI"},
+            {"name": "fontWeight", "type": "int", "default": 400}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://item0",
+      "name": "Task Item 0",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://item0/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 16.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://item0/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "{{tasks.item0.marker}}  {{tasks.item0.title}}"},
+            {"name": "fontSize", "type": "float", "default": 15.0},
+            {"name": "color", "type": "color", "default": [0.9, 0.94, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "left"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI"},
+            {"name": "fontWeight", "type": "int", "default": 400}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://item1",
+      "name": "Task Item 1",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://item1/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 48.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://item1/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "{{tasks.item1.marker}}  {{tasks.item1.title}}"},
+            {"name": "fontSize", "type": "float", "default": 15.0},
+            {"name": "color", "type": "color", "default": [0.9, 0.94, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "left"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI"},
+            {"name": "fontWeight", "type": "int", "default": 400}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://card",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.06, 0.1, 0.2, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0}
+  ],
+  "bindings": [
+    {
+      "id": "binding://card-opacity",
+      "sourceKind": "parameter",
+      "sourceId": "param://cardOpacity",
+      "target": {
+        "componentId": "component://card/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0
+    }
+  ]
+}

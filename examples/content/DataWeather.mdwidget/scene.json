@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "id": "scene://data-weather",
+  "kind": "widget",
+  "profile": "widget",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": []
+    },
+    {
+      "id": "node://card",
+      "name": "Card",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://card/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://card/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 26.0},
+            {"name": "materialId", "type": "string", "default": "material://card"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://condition",
+      "name": "Condition Text",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://condition/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, -48.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://condition/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "{{weather.condition}}"},
+            {"name": "fontSize", "type": "float", "default": 20.0},
+            {"name": "color", "type": "color", "default": [0.9, 0.95, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "center"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI"},
+            {"name": "fontWeight", "type": "int", "default": 600}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://temperature",
+      "name": "Temperature Text",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://temperature/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 6.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://temperature/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "{{weather.temperatureC}}\u00b0"},
+            {"name": "fontSize", "type": "float", "default": 54.0},
+            {"name": "color", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "center"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI"},
+            {"name": "fontWeight", "type": "int", "default": 300}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://hourly",
+      "name": "Hourly Text",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://hourly/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 64.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://hourly/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "{{weather.hour0.label}} {{weather.hour0.temperatureC}}\u00b0   {{weather.hour1.label}} {{weather.hour1.temperatureC}}\u00b0"},
+            {"name": "fontSize", "type": "float", "default": 13.0},
+            {"name": "color", "type": "color", "default": [0.7, 0.82, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "center"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI"},
+            {"name": "fontWeight", "type": "int", "default": 400}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://card",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.05, 0.14, 0.28, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0}
+  ],
+  "bindings": [
+    {
+      "id": "binding://card-opacity",
+      "sourceKind": "parameter",
+      "sourceId": "param://cardOpacity",
+      "target": {
+        "componentId": "component://card/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0
+    }
+  ]
+}

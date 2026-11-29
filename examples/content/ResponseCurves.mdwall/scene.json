@@ -1,0 +1,183 @@
+{
+  "schema": 1,
+  "id": "scene://response-curves",
+  "kind": "wallpaper",
+  "profile": "wallpaper",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://root/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://lab",
+      "name": "Curve Lab",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://lab/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://lab/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 16.0},
+            {"name": "materialId", "type": "string", "default": "material://lab"},
+            {"name": "linear", "type": "float", "default": 0.0},
+            {"name": "square", "type": "float", "default": 0.0},
+            {"name": "cube", "type": "float", "default": 0.0},
+            {"name": "sqrt", "type": "float", "default": 0.0},
+            {"name": "smoothstep", "type": "float", "default": 0.0},
+            {"name": "elastic", "type": "float", "default": 0.0},
+            {"name": "threshold", "type": "float", "default": 0.0},
+            {"name": "invert", "type": "float", "default": 0.0}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://lab",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.09, 0.14, 0.26, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0},
+    {"id": "input://audio/level", "type": "float", "default": 0.0},
+    {"id": "input://audio/bass", "type": "float", "default": 0.0},
+    {"id": "input://audio/lowmid", "type": "float", "default": 0.0},
+    {"id": "input://audio/mid", "type": "float", "default": 0.0},
+    {"id": "input://audio/highmid", "type": "float", "default": 0.0},
+    {"id": "input://audio/treble", "type": "float", "default": 0.0}
+  ],
+  "bindings": [
+    {
+      "id": "binding://gain",
+      "sourceKind": "parameter",
+      "sourceId": "param://gain",
+      "target": {
+        "componentId": "component://lab/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0
+    },
+    {
+      "id": "binding://curve-linear",
+      "sourceKind": "input",
+      "sourceId": "input://audio/level",
+      "target": {
+        "componentId": "component://lab/sprite",
+        "propertyName": "linear"
+      },
+      "response": "linear",
+      "scale": 1.0,
+      "offset": 0.0,
+      "deadzone": 0.05
+    },
+    {
+      "id": "binding://curve-square",
+      "sourceKind": "input",
+      "sourceId": "input://audio/bass",
+      "target": {
+        "componentId": "component://lab/sprite",
+        "propertyName": "square"
+      },
+      "response": "square"
+    },
+    {
+      "id": "binding://curve-cube",
+      "sourceKind": "input",
+      "sourceId": "input://audio/lowmid",
+      "target": {
+        "componentId": "component://lab/sprite",
+        "propertyName": "cube"
+      },
+      "response": "cube"
+    },
+    {
+      "id": "binding://curve-sqrt",
+      "sourceKind": "input",
+      "sourceId": "input://audio/mid",
+      "target": {
+        "componentId": "component://lab/sprite",
+        "propertyName": "sqrt"
+      },
+      "response": "sqrt"
+    },
+    {
+      "id": "binding://curve-smoothstep",
+      "sourceKind": "input",
+      "sourceId": "input://audio/highmid",
+      "target": {
+        "componentId": "component://lab/sprite",
+        "propertyName": "smoothstep"
+      },
+      "response": "smoothstep"
+    },
+    {
+      "id": "binding://curve-elastic",
+      "sourceKind": "input",
+      "sourceId": "input://audio/treble",
+      "target": {
+        "componentId": "component://lab/sprite",
+        "propertyName": "elastic"
+      },
+      "response": "elastic",
+      "scale": 0.5,
+      "offset": 0.5
+    },
+    {
+      "id": "binding://curve-threshold",
+      "sourceKind": "input",
+      "sourceId": "input://audio/level",
+      "target": {
+        "componentId": "component://lab/sprite",
+        "propertyName": "threshold"
+      },
+      "response": "threshold"
+    },
+    {
+      "id": "binding://curve-invert",
+      "sourceKind": "input",
+      "sourceId": "input://audio/level",
+      "target": {
+        "componentId": "component://lab/sprite",
+        "propertyName": "invert"
+      },
+      "response": "invert"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "com.goodloong.text-clock",
+  "name": "Text Clock",
+  "author": "GoodLoong",
+  "version": "1.0.0",
+  "kind": "widget",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "parameters": "parameters.json",
+  "capabilities": ["clock.read"],
+  "geometry": {
+    "defaultWidth": 0.30,
+    "defaultHeight": 0.15,
+    "resize": false,
+    "aspectRatio": 2.0
+  }
+}

@@ -1,0 +1,396 @@
+{
+  "schema": 1,
+  "id": "scene://audio-bass",
+  "kind": "wallpaper",
+  "profile": "wallpaper",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://root/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://backdrop",
+      "name": "Backdrop",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://backdrop/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://backdrop/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 0.0},
+            {"name": "materialId", "type": "string", "default": "material://backdrop"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://bar-level",
+      "name": "Level Bar",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://bar-level/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [-320.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://bar-level/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 8.0},
+            {"name": "materialId", "type": "string", "default": "material://bar"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://bar-bass",
+      "name": "Bass Bar",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://bar-bass/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [-192.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://bar-bass/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 8.0},
+            {"name": "materialId", "type": "string", "default": "material://bar"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://bar-lowmid",
+      "name": "Low Mid Bar",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://bar-lowmid/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [-64.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://bar-lowmid/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 8.0},
+            {"name": "materialId", "type": "string", "default": "material://bar"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://bar-mid",
+      "name": "Mid Bar",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://bar-mid/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [64.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://bar-mid/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 8.0},
+            {"name": "materialId", "type": "string", "default": "material://bar"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://bar-highmid",
+      "name": "High Mid Bar",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://bar-highmid/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [192.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://bar-highmid/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 8.0},
+            {"name": "materialId", "type": "string", "default": "material://bar"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://bar-treble",
+      "name": "Treble Bar",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://bar-treble/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [320.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://bar-treble/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 8.0},
+            {"name": "materialId", "type": "string", "default": "material://bar"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://sparks",
+      "name": "Beat Sparks",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://sparks/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 540.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://sparks/system",
+          "kind": "particleSystem",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "active", "type": "bool", "default": false}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://backdrop",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.04, 0.05, 0.09, 1.0]}
+      ],
+      "textures": []
+    },
+    {
+      "id": "material://bar",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.32, 0.78, 1.0, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0},
+    {"id": "input://audio/level", "type": "float", "default": 0.0},
+    {"id": "input://audio/bass", "type": "float", "default": 0.0},
+    {"id": "input://audio/lowmid", "type": "float", "default": 0.0},
+    {"id": "input://audio/mid", "type": "float", "default": 0.0},
+    {"id": "input://audio/highmid", "type": "float", "default": 0.0},
+    {"id": "input://audio/treble", "type": "float", "default": 0.0},
+    {"id": "input://audio/beat", "type": "bool", "default": false}
+  ],
+  "bindings": [
+    {
+      "id": "binding://root-energy",
+      "sourceKind": "parameter",
+      "sourceId": "param://energy",
+      "target": {
+        "componentId": "component://root/transform",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0
+    },
+    {
+      "id": "binding://bar-level",
+      "sourceKind": "input",
+      "sourceId": "input://audio/level",
+      "target": {
+        "componentId": "component://bar-level/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0,
+      "deadzone": 0.04
+    },
+    {
+      "id": "binding://bar-bass",
+      "sourceKind": "input",
+      "sourceId": "input://audio/bass",
+      "target": {
+        "componentId": "component://bar-bass/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0,
+      "deadzone": 0.04
+    },
+    {
+      "id": "binding://bar-lowmid",
+      "sourceKind": "input",
+      "sourceId": "input://audio/lowmid",
+      "target": {
+        "componentId": "component://bar-lowmid/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0,
+      "deadzone": 0.04
+    },
+    {
+      "id": "binding://bar-mid",
+      "sourceKind": "input",
+      "sourceId": "input://audio/mid",
+      "target": {
+        "componentId": "component://bar-mid/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0,
+      "deadzone": 0.04
+    },
+    {
+      "id": "binding://bar-highmid",
+      "sourceKind": "input",
+      "sourceId": "input://audio/highmid",
+      "target": {
+        "componentId": "component://bar-highmid/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0,
+      "deadzone": 0.04
+    },
+    {
+      "id": "binding://bar-treble",
+      "sourceKind": "input",
+      "sourceId": "input://audio/treble",
+      "target": {
+        "componentId": "component://bar-treble/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0,
+      "deadzone": 0.04
+    },
+    {
+      "id": "binding://sparks-active",
+      "sourceKind": "input",
+      "sourceId": "input://audio/beat",
+      "target": {
+        "componentId": "component://sparks/system",
+        "propertyName": "active"
+      }
+    }
+  ],
+  "particleEmitters": [
+    {
+      "id": "particle://audio-bass/sparks",
+      "enabled": true,
+      "maxParticles": 512,
+      "spawnRate": 32.0,
+      "lifetimeMin": 0.9,
+      "lifetimeMax": 2.2,
+      "position": [0.0, 0.0],
+      "positionSpread": [360.0, 40.0],
+      "velocity": [0.0, -60.0],
+      "velocitySpread": [30.0, 20.0],
+      "acceleration": [0.0, -8.0],
+      "sizeStart": 6.0,
+      "sizeEnd": 1.5,
+      "colorStart": [0.62, 0.88, 1.0, 0.8],
+      "colorEnd": [0.24, 0.5, 1.0, 0.0],
+      "materialId": "material://bar",
+      "seed": 4242
+    }
+  ]
+}

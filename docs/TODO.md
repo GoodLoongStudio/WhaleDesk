@@ -706,11 +706,31 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：每项可创作能力至少最小例+组合例；首批壁纸/组件各 3 个真实渲染样例；版本/摘要和随包检查。
 - **验收**：AI 能解释并正确使用检索能力；更换安装版本不引用不可用字段；样例与保留集分离。
 - **验证环境**：结构/检索自动验证；样例渲染与视觉人工签收。
-- **证据记录**（2026-10-03 首记；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（2026-11-28 的 HEAD；首记写作 `d02812d6`）；实现提交=`34a6d55b`（能力卡补齐 + 漏教门）、`bd23cfe6`（两个示例包加载链覆盖）；复核门（在 `fddc39ea` 上重跑）：`scripts/verify-skill-teaches-executable-capabilities.sh` PASS（45 条可创作且可执行的能力全部被至少一份 Skill 提到，未教 0 条）。首记（`d02812d6`）当时的自动检查=`scripts/verify-skill-teaches-executable-capabilities.sh` PASS（45 条可创作且可执行的能力全部被至少一份 Skill 提到；变异检测：往目录加一个没人教的能力即红）、既有四道 skill 门 PASS。补齐内容：`wallpaper-content` 增加 10 个组件 kind 的"画/不画×后端"表、图片资产写法与 25 MiB 上限、8 个后处理效果及其成对规则、时间通道；`widget-content` 改正"resize 为 true 可用"与"尺寸可改"两处说法（resize 是惰性字段，产品内无任何入口改变组件尺寸）。事实校正三处：scene.json 的 `videoRenderer` 无渲染器（视频走媒体文件+宿主的视频播放器另一条路）、`asset.font` 无消费方（textRenderer 用系统字体名）、`builtinName:"gradient"` 无实现。真机/作品证据=无。**未做**：每项能力的最小例+组合例、3+3 个真实渲染样例、AI 检索与解释能力评测 —— 后两项需要真实渲染与真实模型调用，本轮不声称。面板状态 🟡。
+- **证据记录**（2026-10-03 首记；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（2026-11-28 的 HEAD；首记写作 `d02812d6`）；实现提交=`34a6d55b`（能力卡补齐 + 漏教门）、`bd23cfe6`（两个示例包加载链覆盖）；复核门（在 `fddc39ea` 上重跑）：`scripts/verify-skill-teaches-executable-capabilities.sh` PASS（45 条可创作且可执行的能力全部被至少一份 Skill 提到，未教 0 条）。首记（`d02812d6`）当时的自动检查=`scripts/verify-skill-teaches-executable-capabilities.sh` PASS（45 条可创作且可执行的能力全部被至少一份 Skill 提到；变异检测：往目录加一个没人教的能力即红）、既有四道 skill 门 PASS。补齐内容：`wallpaper-content` 增加 10 个组件 kind 的"画/不画×后端"表、图片资产写法与 25 MiB 上限、8 个后处理效果及其成对规则、时间通道；`widget-content` 改正"resize 为 true 可用"与"尺寸可改"两处说法（resize 是惰性字段，产品内无任何入口改变组件尺寸）。事实校正三处：scene.json 的 `videoRenderer` 无渲染器（视频走媒体文件+宿主的视频播放器另一条路）、`asset.font` 无消费方（textRenderer 用系统字体名）、`builtinName:"gradient"` 无实现。真机/作品证据=无。**未做**（截至 2026-11-28）：3+3 个真实渲染样例、AI 检索与解释能力评测 —— 两项都需要真实渲染与真实模型调用，本轮不声称；"每项能力的最小例+组合例"已于 2026-11-29 补齐，见下一条补充。面板状态 🟡。
 - **补充（同日）**：新增 `src/tests/ExamplePackagesLoad.cpp` —— 作者照抄的两个示例包此前**两头都不覆盖**
   （`BuiltinWallpaperPackages` 只含三个内置壁纸，`ShippedPackagesValidate` 只走包级校验）。现在示例包也走
   load → 反序列化 → 运行时校验 → 资产解析 → Initialize，并核对 `param://` 绑定都有定义、示例不含代码产物、
   示例 HLSL 入口点符合契约。17 项通过；变异检测通过（绑定指向不存在的参数即红）。
+- **补充（2026-11-29：每项可创作能力的最小例+组合例）**：`examples/content/` 由 2 个包增至 10 个，新增
+  `TextClock.mdwidget`（`scene.textRenderer` + `data.time` + `clock.read`）、`DataWeather.mdwidget`（`weather.read` + `data.weather`）、
+  `DataTasks.mdwidget`（`tasks.read` + `data.tasks`）、`ImageLayer.mdwall`（`asset.image` 的 `texture` 路线，含真实 PNG）、
+  `AudioBass.mdwall`（`input://audio/{level,bass,lowmid,mid,highmid,treble,beat}` + `scene.particleSystem` 组件 kind + 一个粒子发射器）、
+  `PointerParallax.mdwall`（`input://pointer/{x,y,inside,down}` + `input://event/pointer/{click,enter,leave}`）、
+  `ResponseCurves.mdwall`（`binding.response.{linear,square,cube,sqrt,smoothstep,elastic,threshold,invert}` 各一条显式绑定）、
+  `PostFxExtras.mdwall`（`postprocess.{copy,colorMatrix}`）。`ExamplePackagesLoad` 因此新增"能力覆盖"一节：
+  从 `CapabilityCatalog()` **直接读出**判据（载体属于作者可写的 8 类、`aiAuthorable && executable`、`backends != 0`，
+  与 `scripts/verify-skill-teaches-executable-capabilities.sh` 同一口径，不在测试里抄第二份清单），再把能力 id 翻成
+  作者敲的名字（`input://audio/level`→通道 id 本身、`data.time`→模板前缀 `{{time.…}}`、其余取最后一段），逐包从
+  `manifest.capabilities[]` 与 `scene.json` 的 `kind`/`type`/`model`/`builtinName`/`effect`/`response`/`{{…}}` 字段求已覆盖集合。
+  结果：**覆盖 45/45**（改动前 13/45；未覆盖的 32 条现在每条都有可照抄的写法）。反空洞自检三条：① 名字只写在无关字段里
+  不算覆盖（decoy 用 `"note"`/`"label"` 承载名字，判定必须为否）；② 写在 `kind`/`effect` 里才算覆盖（否则"永远红"与
+  "永远绿"一样）；③ 从**真实**包集合里拿掉 `TextClock.mdwidget`，判定必须立刻点名 `data.time`。原有 17 项链检查一字未改。
+  新增包同时被既有三道门覆盖：`ShippedPackagesValidate`（包级校验）、`ShippedPackageAssets`（图片包只有一张被 `texture`
+  引用的 PNG，无无人引用/重复字节）、`ShippedAnimationContinuity`（新增包不含动画轨道，不添接缝）。本机无 C++ 编译器：
+  用一份按同一组判据写的静态校验脚本复核 10 个包（manifest 字段与 kind/扩展名一致、能力都在 68 条目录里、`param://` 都有定义、
+  `{{…}}` 的数据前缀都有对应清单能力、绑定源与目标类型一致且 response/deadzone 只用于 float 源、资产文件都在磁盘上、无代码产物）
+  全部通过，并用同一套判据复算覆盖 45/45。限制：像素与真机仍无证据；`asset.shader` 与 `material.programmable` 的例仍只有
+  `ShaderPulse` 一个。实现提交=CAP02_COMMIT_PLACEHOLDER（标题 `feat(cap-02): give every authorable capability a real example package`）。
 
 ### CAP-03 — 内容包演进与可复用资产
 

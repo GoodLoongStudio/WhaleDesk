@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "com.goodloong.data-weather",
+  "name": "Data Weather",
+  "author": "GoodLoong",
+  "version": "1.0.0",
+  "kind": "widget",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "parameters": "parameters.json",
+  "capabilities": ["weather.read"],
+  "geometry": {
+    "defaultWidth": 0.26,
+    "defaultHeight": 0.22,
+    "resize": false,
+    "aspectRatio": 1.1818
+  }
+}

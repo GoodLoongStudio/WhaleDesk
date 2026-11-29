@@ -1,0 +1,204 @@
+{
+  "schema": 1,
+  "id": "scene://pointer-parallax",
+  "kind": "wallpaper",
+  "profile": "wallpaper",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://root/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://layer",
+      "name": "Parallax Layer",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://layer/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "offsetX", "type": "float", "default": 0.0},
+            {"name": "offsetY", "type": "float", "default": 0.0}
+          ]
+        },
+        {
+          "id": "component://layer/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.92},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 0.0},
+            {"name": "materialId", "type": "string", "default": "material://layer"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://hud",
+      "name": "Pointer HUD",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://hud/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, -320.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://hud/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.7},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 12.0},
+            {"name": "materialId", "type": "string", "default": "material://hud"},
+            {"name": "hovered", "type": "bool", "default": false},
+            {"name": "pressed", "type": "bool", "default": false},
+            {"name": "clicked", "type": "bool", "default": false},
+            {"name": "entered", "type": "bool", "default": false},
+            {"name": "left", "type": "bool", "default": false}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://layer",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.07, 0.12, 0.24, 1.0]}
+      ],
+      "textures": []
+    },
+    {
+      "id": "material://hud",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.42, 0.85, 1.0, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0},
+    {"id": "input://pointer/x", "type": "float", "default": 0.5},
+    {"id": "input://pointer/y", "type": "float", "default": 0.5},
+    {"id": "input://pointer/inside", "type": "bool", "default": false},
+    {"id": "input://pointer/down", "type": "bool", "default": false},
+    {"id": "input://event/pointer/click", "type": "bool", "default": false},
+    {"id": "input://event/pointer/enter", "type": "bool", "default": false},
+    {"id": "input://event/pointer/leave", "type": "bool", "default": false}
+  ],
+  "bindings": [
+    {
+      "id": "binding://layer-depth",
+      "sourceKind": "parameter",
+      "sourceId": "param://depth",
+      "target": {
+        "componentId": "component://layer/transform",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0
+    },
+    {
+      "id": "binding://layer-offset-x",
+      "sourceKind": "input",
+      "sourceId": "input://pointer/x",
+      "target": {
+        "componentId": "component://layer/transform",
+        "propertyName": "offsetX"
+      },
+      "scale": 60.0,
+      "offset": -30.0,
+      "deadzone": 0.02
+    },
+    {
+      "id": "binding://layer-offset-y",
+      "sourceKind": "input",
+      "sourceId": "input://pointer/y",
+      "target": {
+        "componentId": "component://layer/transform",
+        "propertyName": "offsetY"
+      },
+      "scale": 60.0,
+      "offset": -30.0,
+      "deadzone": 0.02
+    },
+    {
+      "id": "binding://hud-hovered",
+      "sourceKind": "input",
+      "sourceId": "input://pointer/inside",
+      "target": {
+        "componentId": "component://hud/sprite",
+        "propertyName": "hovered"
+      }
+    },
+    {
+      "id": "binding://hud-pressed",
+      "sourceKind": "input",
+      "sourceId": "input://pointer/down",
+      "target": {
+        "componentId": "component://hud/sprite",
+        "propertyName": "pressed"
+      }
+    },
+    {
+      "id": "binding://hud-clicked",
+      "sourceKind": "input",
+      "sourceId": "input://event/pointer/click",
+      "target": {
+        "componentId": "component://hud/sprite",
+        "propertyName": "clicked"
+      }
+    },
+    {
+      "id": "binding://hud-entered",
+      "sourceKind": "input",
+      "sourceId": "input://event/pointer/enter",
+      "target": {
+        "componentId": "component://hud/sprite",
+        "propertyName": "entered"
+      }
+    },
+    {
+      "id": "binding://hud-left",
+      "sourceKind": "input",
+      "sourceId": "input://event/pointer/leave",
+      "target": {
+        "componentId": "component://hud/sprite",
+        "propertyName": "left"
+      }
+    }
+  ]
+}

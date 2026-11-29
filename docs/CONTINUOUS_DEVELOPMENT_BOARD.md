@@ -1610,7 +1610,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 | D-3 | ✅ 已关 | 未知 capability 现在被加载器与 validator 拒绝（目录外即失败） |
 | D-4/D-5 | 🟡 半关 | 目录能查出"仅声明／后端不支持"；渲染器的静默忽略待 WALL-01/04 |
 | CAP-01 | 见下表 | 68 条能力、四类查询、导出与自述已接；真机设备探测未做 |
-| CAP-02 | 见下表 | 能力卡已补齐（组件/资产/后处理/通道），漏教门已上线；3 个真实渲染样例与 AI 评测未做 |
+| CAP-02 | 见下表 | 能力卡已补齐（组件/资产/后处理/通道），漏教门已上线；每项可创作能力已有示例包（覆盖 45/45，2026-11-29）；3 个真实渲染样例与 AI 评测未做 |
 | CAP-05 | 见下表 | 待办 Provider 已产出六态快照并经动作注册表完成待办（卡片命中 → Dispatch → SetCompleted）；weather/time Provider 未接线（缺观察时间戳，且刷新间隔与有效期要求冲突），见下表 |
 | D-6/D-7 | ✅ 已关 | 校验器 entry 规则只认工作区布局、把 8 个发行包全拒；已改规则 + 新增发行包包级校验回归门 |
 | D-8/D-9 | ✅ 已关 | 待办组件沉默截断（计数说真话、只画 4 行、无提示）；已补溢出说明并让槽位数单一来源 |
@@ -1624,7 +1624,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 | PRO-02 | S0 | ⏳ | 对标作品与评测集冻结 | PRO-01 |
 | PRO-03 | S0 | ⏳ | 参考环境、预算与度量协议 | PRO-01、PRO-02 |
 | CAP-01 | S2 | 🟡 | 运行时能力目录与查询 | PRO-01 |
-| CAP-02 | S2 | 🟡 | 能力卡、配方与参考知识库。**已交付**：能力卡（组件/资产/后处理/通道）+ 漏教门 `verify-skill-teaches-executable-capabilities.sh`（45 条可创作且可执行的能力全部被至少一份 Skill 提到，往目录加一个没人教的能力即红）+ 两个示例包的加载链覆盖，提交 `34a6d55b`、`bd23cfe6`；**未做**：每项能力的最小例+组合例、3+3 个真实渲染样例、AI 检索与解释评测（后两项需真实渲染与真实模型调用）。详见 TODO §11 CAP-02 | CAP-01、PRO-02 |
+| CAP-02 | S2 | 🟡 | 能力卡、配方与参考知识库。**已交付**：能力卡（组件/资产/后处理/通道）+ 漏教门 `verify-skill-teaches-executable-capabilities.sh`（45 条可创作且可执行的能力全部被至少一份 Skill 提到，往目录加一个没人教的能力即红）+ 两个示例包的加载链覆盖，提交 `34a6d55b`、`bd23cfe6`；**2026-11-29 补齐"每项可创作能力的最小例+组合例"**：`examples/content/` 2→10 个包（新增 TextClock/DataWeather/DataTasks 三个 `.mdwidget` 与 ImageLayer/AudioBass/PointerParallax/ResponseCurves/PostFxExtras 五个 `.mdwall`），`ExamplePackagesLoad` 新增"能力覆盖"门（判据从 `CapabilityCatalog()` 读出、与漏教门同口径；作者名走 `kind`/`type`/`model`/`effect`/`response`/`{{…}}` 字段级提取而非子串搜索；三条反空洞自检），覆盖 13/45 → **45/45**；**未做**：3+3 个真实渲染样例、AI 检索与解释评测（两项需真实渲染与真实模型调用）。详见 TODO §11 CAP-02 | CAP-01、PRO-02 |
 | CAP-03 | S2 | 🟡 | 内容包演进与可复用资产 | CAP-01、P0-09 |
 | CAP-04 | S2 | ⏳ | 统一预览、桌面与渲染证据 | CAP-01、CAP-03、DESK-01 |
 | CAP-05 | S2 | 🟡 | 组件数据与动作公共契约。**已交付**：① 契约本体（`WidgetDataActionContract`：六态、无时间戳按过期、重复 operationId 回放、权限撤销拒绝），提交 `34a6d55b`；② **生产接线**（提交 `5916bc77`）：`TodayTaskProviderSnapshot` 把待办取数收成 `ProviderSnapshot`（六态不合并、`observedAtUnixMs` + 5 分钟有效期），桌面卡片 / 内容宿主 / 管理预览消费同一份快照；原生待办卡片点击行 → `WidgetActionRegistry::Dispatch` → `TodayTaskStore::SetCompleted`（`requiresWritePermission=true`、`idempotent=true`，组件被禁用/移除时以 `Revoked` 明确拒绝）；行命中与绘制共用同一组几何常量；`WidgetDataActionContractTest` 41→77 项。**未接线**：weather/time Provider 仍是各自结构 —— `NativeWeatherSnapshot` 没有观察时间戳（契约规定无时间戳即不可用，直接从缓存构造会让天气永久不可用），且产品天气刷新是 15 分钟，长于本项要求的 ≤10 分钟有效期，需先定策略；真机点击与视觉未取证 | CAP-01 |

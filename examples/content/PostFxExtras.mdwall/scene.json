@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "id": "scene://postfx-extras",
+  "kind": "wallpaper",
+  "profile": "wallpaper",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://root/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://plate",
+      "name": "Plate",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://plate/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://plate/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 0.0},
+            {"name": "materialId", "type": "string", "default": "material://plate"}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://plate",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.12, 0.2, 0.36, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0}
+  ],
+  "bindings": [
+    {
+      "id": "binding://plate-opacity",
+      "sourceKind": "parameter",
+      "sourceId": "param://plateOpacity",
+      "target": {
+        "componentId": "component://plate/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 1.0,
+      "offset": 0.0
+    }
+  ],
+  "postProcesses": [
+    {
+      "id": "postfx://postfx-extras/copy",
+      "effect": "copy",
+      "enabled": true,
+      "amount": 1.0,
+      "radius": 0.75,
+      "softness": 0.25
+    },
+    {
+      "id": "postfx://postfx-extras/color-matrix",
+      "effect": "colorMatrix",
+      "enabled": true,
+      "amount": 0.85,
+      "radius": 0.75,
+      "softness": 0.25
+    },
+    {
+      "id": "postfx://postfx-extras/vignette",
+      "effect": "vignette",
+      "enabled": true,
+      "amount": 0.42,
+      "radius": 0.68,
+      "softness": 0.38
+    }
+  ]
+}
