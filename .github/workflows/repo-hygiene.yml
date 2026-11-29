@@ -41,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          fetch-depth: 0
           lfs: true
 
       # The builtin wallpaper-art gate reads committed LFS images and re-encodes
