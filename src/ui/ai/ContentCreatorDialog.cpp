@@ -3,6 +3,7 @@
 #include "whaledesk/WhaleProfileSwitchGuard.h"
 #include "whaledesk/CreatorReplyInterpreter.h"
 #include "whaledesk/CreatorWorkspaceState.h"
+#include "whaledesk/CreationDraftStore.h"
 #include "whaledesk/ContentCreatorDialog.h"
 
 #include "whaledesk/ConversationPanel.h"
@@ -44,6 +45,12 @@ using Microsoft::WRL::ComPtr;
 namespace {
 
 constexpr wchar_t kCreatorWindowClass[] = L"WhaleDesK.Native.ContentCreatorDialog";
+
+// 草稿与生成状态落在这**一个作品的工作区**里,和 conversation.txt /
+// .whaledesk-session.state 同处。不新造顶层配置文件:作品换了就是目录换了,
+// "这份草稿属于谁"于是不需要额外约定 —— 目录本身就是归属。点前缀让它和
+// .whaledesk-session.state 一样不出现在用户的文件列表里(它是宿主记账,不是作品内容)。
+constexpr wchar_t kCreatorDraftFileName[] = L".whaledesk-draft.state";
 
 // Creator surfaces open in this thread, in creation order. DialogState is private to
 // this translation unit and its lifetime ends inside WM_DESTROY, so this list is the
@@ -623,6 +630,12 @@ struct DialogState {
     // 读不到就留 0:那会让 InterpretCreatorReply 把回执判成不过核验,
     // 于是按 ProseScan 走正文扫描 —— 一条都不认比认错好。
     std::uint64_t workspaceEpoch{};
+    // CCA-10:关掉再打开要接上的那一份。它是 CreationDraftStore 在生产里的
+    // 唯一落点:状态变化点更新它并落盘(PersistDraft),窗口打开/切换作品时用
+    // PlanDraftRestore 裁决怎么恢复(RestoreDraft)。**绝不在这里另写一套
+    // "该不该继续"的判定** —— 那套判定已有 254 行断言钉住,绕过它就是本单
+    // 要消灭的"第二个纯逻辑孤儿"。
+    creator::CreationDraft currentDraft_;
     fs::path generatedPackage;
     // True only when generatedPackage was resolved from the round that is
     // currently finishing. A failed round leaves the previous candidate loaded
@@ -1484,6 +1497,10 @@ struct DialogState {
         stopRequested = true;
         pi->Stop();
         SetBusy(false);
+        // 用户取消过:落盘 cancelRequested=true。重开时 PlanDraftRestore 会把它
+        // 裁成 RestoreAsDraft —— 只展示、不自动继续,取消不会被悄悄翻案。
+        currentDraft_.cancelRequested = true;
+        PersistDraft();
         SetWindowTextW(resultNote,
             L"已停止本轮生成。已经开始执行的操作可能已经完成，不会被撤销。");
         AppendTranscript(L"\r\n\r\n鲸鱼：本轮已停止。\r\n");
@@ -1559,6 +1576,10 @@ struct DialogState {
 
         generatedPackage = path;
         generatedPackageIsCurrentRound = true;
+        // 上一有效候选:把给用户看的摘要记进草稿(candidateDigest / revision 由
+        // PersistDraft 从 .whaledesk-session.state 补齐),重开时恢复"最近预览"的
+        // 说明,而不是拿一个看起来像的路径去假装能重新加载预览。
+        currentDraft_.candidateSummary = CreatorWideToUtf8(path.filename().wstring());
         StopLivePreview();
         previewState = PreviewSandboxState::Loading;
         UpdatePreviewChrome();
@@ -1639,6 +1660,201 @@ struct DialogState {
     // 判定在 WhaleCreatorPathScope(纯逻辑,本机有门);这里只把结论接到三个出口上。
     // 注意**三处都要判**:FindGeneratedPackagePath 与目录候选是两条独立的扫描路径,
     // 漏掉任一条都还能从那儿把别处的包拿进来。
+    // (上面这段说的是后面的 BelongsToCurrentWorkspace;草稿接线从这里另起一段。)
+
+    // ---- CCA-10:草稿与生成状态的持久化 / 恢复(与路径归属判定无关)----
+    // 会话身份与 .whaledesk-session.state、candidate-ledger.state、回执核验用的是
+    // 同一个来源:工作区目录的最后一段。草稿里的 sessionId 必须和 PlanDraftRestore
+    // 的比对锚严丝合缝,否则一份本作的草稿会被判成"属于别的作品"。
+    std::string CurrentDraftSessionId() const {
+        if (workspaceRoot.empty()) return {};
+        return creator::SanitizeCreatorSessionId(
+            CreatorWideToUtf8(fs::path(workspaceRoot).filename().wstring()));
+    }
+
+    fs::path CreatorDraftPath() const {
+        return workspaceRoot.empty()
+            ? fs::path{}
+            : fs::path(workspaceRoot) / kCreatorDraftFileName;
+    }
+
+    // 唯一的持久化出口。草稿/预览/生成状态每变一次就调一次:提交需求、停止、
+    // 一轮结束、切换作品前、窗口关闭。
+    //
+    // 刻意**没有**去实例化 CreationWorkflow 再假喂一串事件来触发
+    // SetDraftPersistHook:那个 reducer 在生产里从不驱动这个窗口(这里是
+    // PiRuntime::AskAsync 驱动的),为触发钩子造一个不落地的状态机,正是本单要
+    // 消灭的"第二个孤儿";而且钩子给的 CreationSession / CandidateRevision 里
+    // 没有 kind 与 goal —— 恰好是 Sufficient() 的两个判据,填不出一份完整草稿。
+    // 钩子定义的是"阶段变化时持久化"这个**时机契约**,这里照它接在窗口真实的
+    // 状态变化点上,判定与序列化则全部交给 CreationDraftStore。
+    //
+    // 复用 conversation.txt / .whaledesk-session.state 的原子写:先写 .tmp 再
+    // MoveFileExW,半截文件不会被下次打开读成"一份坏草稿"。任何失败只留日志、
+    // 不抛、不阻断窗口 —— 草稿坏掉绝不能让人打不开 Creator。
+    void PersistDraft() {
+        if (workspaceRoot.empty()) return;
+        try {
+            const std::string sessionId = CurrentDraftSessionId();
+            if (sessionId.empty()) return;
+            currentDraft_.sessionId = sessionId;
+            currentDraft_.kind = kind;
+            currentDraft_.epoch = workspaceEpoch;
+            currentDraft_.goal = CreatorWideToUtf8(lastUserPrompt);
+            currentDraft_.savedAtMs = static_cast<std::uint64_t>(GetTickCount64());
+
+            // "上一有效候选"的摘要以宿主台账为准(.whaledesk-session.state),
+            // 不是从 generatedPackage 反推一个看起来像的路径。台账读不到就
+            // 留空 —— 空的 candidateDigest 也是一份合法草稿。
+            const fs::path stateFile = fs::path(workspaceRoot) /
+                CreatorUtf8ToWide(creator::kCreatorWorkspaceStateFileName);
+            std::ifstream stateStream(stateFile, std::ios::binary);
+            if (stateStream) {
+                const std::string stateText((std::istreambuf_iterator<char>(stateStream)),
+                                            std::istreambuf_iterator<char>());
+                creator::CreatorWorkspaceState state;
+                if (creator::ParseCreatorWorkspaceState(stateText, &state)) {
+                    currentDraft_.candidateDigest = state.candidateDigest;
+                    currentDraft_.candidateRevision = state.revision;
+                }
+            }
+
+            // 没有可恢复的内容就别造文件。否则"打开又关掉、什么都没输入"会在
+            // 下次重开被判成 AskUserAgain(缺目标),而它本该是干净的 StartFresh。
+            if (currentDraft_.goal.empty() && currentDraft_.candidateDigest.empty() &&
+                currentDraft_.candidateSummary.empty() && !currentDraft_.cancelRequested) {
+                return;
+            }
+
+            const std::string text = creator::SerializeCreationDraft(currentDraft_);
+            const fs::path path = CreatorDraftPath();
+            whaledesk::paths::EnsureDirectory(path.parent_path());
+            fs::path temporary = path;
+            temporary += L".tmp";
+            {
+                std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+                if (!output) {
+                    whaledesk::log::Warn(L"CreatorWindow", L"草稿临时文件无法写入,已跳过本次保存。");
+                    return;
+                }
+                output.write(text.data(), static_cast<std::streamsize>(text.size()));
+                if (!output) {
+                    whaledesk::log::Warn(L"CreatorWindow", L"草稿写入中断,已跳过本次保存。");
+                    return;
+                }
+            }
+            if (!MoveFileExW(temporary.c_str(), path.c_str(),
+                             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                whaledesk::log::Warn(L"CreatorWindow",
+                    L"草稿落盘失败,已跳过本次保存。Win32=" + std::to_wstring(GetLastError()));
+            }
+        } catch (...) {
+            whaledesk::log::Warn(L"CreatorWindow", L"草稿持久化异常,已静默降级为不保存。");
+        }
+    }
+
+    // 唯一的恢复入口:窗口打开(InitializeAfterOpen)与切换作品(UseWorkspace)
+    // 都走这里。**判定完全交给 PlanDraftRestore** —— 五种动作、取消过、缺哪一项、
+    // 归属不符,全在纯逻辑里裁好了;这里只把结论落到界面,不另写一套 switch
+    // 去重新判断"该不该继续"。
+    //
+    // 读写失败(I/O 打不开)静默降级 StartFresh 并留日志;内容解析失败则按契约
+    // 走 RejectAmbiguous —— 它绝不能被当成 StartFresh,但同样不能挡住窗口打开。
+    // 两条路都保证:草稿再坏,Creator 也照常开。
+    void RestoreDraft() {
+        const std::string sessionId = CurrentDraftSessionId();
+
+        // 先重置成当前会话的干净态。StartFresh 与 RejectAmbiguous 都落在这里:
+        // 不重置的话,上一个作品的 goal / cancelRequested 会顺着 currentDraft_
+        // 带进这个会话 —— 那正是"StartFresh 把旧草稿带进新会话"。
+        currentDraft_ = creator::CreationDraft{};
+        currentDraft_.sessionId = sessionId;
+        currentDraft_.kind = kind;
+        currentDraft_.epoch = workspaceEpoch;
+        currentDraft_.briefRevision = 1;
+
+        std::string saved;
+        try {
+            const fs::path path = CreatorDraftPath();
+            if (!path.empty() && !sessionId.empty()) {
+                std::ifstream input(path, std::ios::binary);
+                if (input) {
+                    saved.assign(std::istreambuf_iterator<char>(input),
+                                 std::istreambuf_iterator<char>());
+                } else {
+                    whaledesk::log::Warn(L"CreatorWindow",
+                        L"草稿文件读不到,降级 StartFresh,窗口照常打开。");
+                }
+            }
+        } catch (...) {
+            saved.clear();
+            whaledesk::log::Warn(L"CreatorWindow",
+                L"草稿读取异常,降级 StartFresh,窗口照常打开。");
+        }
+
+        const auto plan = creator::PlanDraftRestore(saved, sessionId);
+        whaledesk::log::Info(L"CreatorWindow",
+            L"草稿恢复裁决:" + CreatorUtf8ToWide(creator::ToString(plan.action)) +
+            L" · " + CreatorUtf8ToWide(plan.reason));
+
+        // plan.reason 是纯逻辑写给**用户看**的那句话,直接用作状态行,不在界面
+        // 上另造一套措辞。上一有效候选的摘要一并带回来,补上"最近预览"。
+        auto noteForRestored = [&]() {
+            std::wstring note = CreatorUtf8ToWide(plan.reason);
+            if (!plan.draft.candidateSummary.empty()) {
+                note += L" · 上次预览:" + CreatorUtf8ToWide(plan.draft.candidateSummary);
+            }
+            return note;
+        };
+
+        switch (plan.action) {
+        case creator::DraftRestoreAction::StartFresh:
+            // 干净态已经就位,不带任何旧草稿进这个会话。状态行沿用
+            // InitializeConversation 的措辞,不改写。
+            break;
+        case creator::DraftRestoreAction::RestoreAndResume:
+            // 草稿完整、没取消过:需求算已确立,接着说或重新生成即可,不必再问。
+            // **不自动发起** AI 请求 —— "接着做"是把状态接上,不是窗口自己动起来。
+            currentDraft_ = plan.draft;
+            lastUserPrompt = CreatorUtf8ToWide(plan.draft.goal);
+            primed = true;
+            restoredContextPending = !restoredConversationContext.empty();
+            SetWindowTextW(resultNote, noteForRestored().c_str());
+            break;
+        case creator::DraftRestoreAction::RestoreAsDraft:
+            // 用户曾取消过:**只展示、不自动继续**。清掉 lastUserPrompt / primed /
+            // restoredContextPending,连 Regenerate 的一键继续都不给 —— 取消之后
+            // 窗口自己动起来,等于那次取消没生效。要继续必须用户明确再点一次生成。
+            currentDraft_ = plan.draft;
+            lastUserPrompt.clear();
+            primed = false;
+            restoredContextPending = false;
+            if (prompt) SetWindowTextW(prompt, CreatorUtf8ToWide(plan.draft.goal).c_str());
+            SetWindowTextW(resultNote, noteForRestored().c_str());
+            break;
+        case creator::DraftRestoreAction::AskUserAgain:
+            // 需求不足:别的字段一并带回来别白问,缺的那一项由 plan.reason 说清。
+            currentDraft_ = plan.draft;
+            primed = false;
+            restoredContextPending = false;
+            if (prompt && !plan.draft.goal.empty())
+                SetWindowTextW(prompt, CreatorUtf8ToWide(plan.draft.goal).c_str());
+            SetWindowTextW(resultNote, noteForRestored().c_str());
+            break;
+        case creator::DraftRestoreAction::RejectAmbiguous:
+            // 草稿接不上(解析失败或属于别的作品)。**绝不**当成 StartFresh:
+            // 那样用户会看到一个全新窗口,而他记得自己写过一整段需求。
+            // currentDraft_ 保持干净态(不采用 plan.draft),但把原因明确说给用户
+            // 并留 Error 日志;窗口照常打开。
+            whaledesk::log::Error(L"CreatorWindow",
+                L"草稿无法接上,未采用其内容:" + CreatorUtf8ToWide(plan.reason));
+            SetWindowTextW(resultNote,
+                (L"上次的草稿没能接上,已按新的一份开始 · " +
+                 CreatorUtf8ToWide(plan.reason)).c_str());
+            break;
+        }
+    }
+
     // 从工作区状态文件读本轮 epoch。读不到留 0,理由见字段声明。
     void ReloadWorkspaceEpoch() {
         workspaceEpoch = 0;
@@ -2079,6 +2295,12 @@ struct DialogState {
         SetBusy(true);
         generatedPackageIsCurrentRound = false;
         stopRequested = false;
+        // 草稿/生成状态:一轮新的需求成型。轮次与需求版本都 +1,取消标记清除 ——
+        // 用户明确重新开始之后,重开就不能再被"上次取消过"压成只展示。
+        ++currentDraft_.turnId;
+        ++currentDraft_.briefRevision;
+        currentDraft_.cancelRequested = false;
+        PersistDraft();
         agent->ReloadConfig();
         const HWND target = window;
         pi->AskAsync(
@@ -2133,6 +2355,9 @@ struct DialogState {
 
     bool UseWorkspace(std::wstring_view workspaceRoot) {
         if (workspaceRoot.empty() || !ActivateCreatorWorkspace(kind, workspaceRoot)) return false;
+        // 切走之前先把当前这份草稿落到**它自己的**工作区目录里(此刻
+        // this->workspaceRoot 还是旧值),否则这次切换会把上一份未结束的状态带走。
+        PersistDraft();
         // 记住当前做的是哪个作品。必须在**成功激活之后**才记:激活失败时这个
         // 对话框还在上一个作品上,提前记会把拿错的路径判成"在自己的 workspace 里"。
         this->workspaceRoot = std::wstring(workspaceRoot);
@@ -2147,6 +2372,9 @@ struct DialogState {
         }
         ResetWorkspaceUi();
         InitializeConversation();
+        // 进入哪个作品,就用哪个作品自己的草稿恢复。新作品是全新的目录,
+        // 读不到草稿自然就是 StartFresh —— 旧草稿绝不会被带进新会话。
+        RestoreDraft();
         return true;
     }
 
@@ -2372,6 +2600,15 @@ struct DialogState {
         ReloadWorkspaceEpoch();
         PopulateApiProfiles();
         InitializeConversation();
+        // CCA-10:窗口打开时的恢复时机,判定交给 PlanDraftRestore。整段再包一层
+        // 防御 —— RestoreDraft 内部已逐处兜住 I/O,这里保证即便有任何意外也绝不
+        // 阻断下面的 creatorInitialized:草稿坏掉不能让人打不开 Creator 窗口。
+        try {
+            RestoreDraft();
+        } catch (...) {
+            whaledesk::log::Error(L"CreatorWindow",
+                L"草稿恢复整体异常,已按新会话继续,窗口照常打开。");
+        }
         LoadSkill();
         creatorInitialized = true;
         EnableWindow(send, TRUE);
@@ -2573,12 +2810,15 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 L"没有发出请求：鲸鱼正在处理对话窗口里的任务。等那边结束，或先在对话里停止，再试一次。");
             state->AppendTranscript(L"\r\n鲸鱼：未发送，当前有任务在进行。\r\n");
             state->SaveTranscript();
+            state->PersistDraft();
             return 0;
         }
 
         if (done) state->InspectForGeneratedPackage(*done);
         state->AppendTranscript(L"\r\n");
         state->SaveTranscript();
+        // 一轮结束:候选(最近预览)与生成状态此时都已定下来,连同草稿一起落盘。
+        state->PersistDraft();
         if (state->stopRequested) {
             // The user cancelled. Do not overwrite that story with the generic
             // "本轮请求结束" wording, and do not imply the cancellation produced
@@ -2616,6 +2856,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
     }
     case WM_CLOSE:
         state->SaveTranscript();
+        // 退出兜底:生成中途直接关窗(还没走到 kRequestDone)也要把草稿与生成
+        // 状态落盘,下次重开才接得上那一份。
+        state->PersistDraft();
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:

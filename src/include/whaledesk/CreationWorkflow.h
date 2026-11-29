@@ -20,9 +20,9 @@
 #include <string>
 #include <vector>
 
-namespace whaledesk::creator {
+#include "whaledesk/ContentCreatorKind.h"
 
-enum class ContentCreatorKind { None, Wallpaper, Widget };
+namespace whaledesk::creator {
 
 enum class CreationStage {
     Draft,       // 需求已知但未提交

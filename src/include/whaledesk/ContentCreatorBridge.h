@@ -7,13 +7,16 @@
 #include <string_view>
 #include <vector>
 
+#include "whaledesk/ContentCreatorKind.h"
+
 namespace whaledesk::creator {
 
-enum class ContentCreatorKind : std::uint32_t {
-    None = 0,
-    Wallpaper = 1,
-    Widget = 2,
-};
+// ContentCreatorKind 由 ContentCreatorKind.h 唯一定义(None=0 / Wallpaper=1 / Widget=2,
+// 底层 std::uint32_t)。此前这里与 CreationWorkflow.h 各写过一份同名枚举,一旦某个 TU
+// 同时 include 两个头(把 CreationDraftStore 接进 Creator 窗口时正是如此)就是重复定义。
+// Bridge 只认这个极小的共享头:它不能 include CreationWorkflow.h —— 后者还定义了
+// CreatorToolContext,而 CreatorToolRegistry.h 也有一份,那会在 app/main.cpp 里再撞一次。
+// 跨进程一律经 static_cast<std::uint32_t>(kind) 传值,与枚举底层类型无关。
 
 // Cross-process creator request from WhaleDesKWallpaper.exe to the single
 // WhaleDesK.exe owner.
