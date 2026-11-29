@@ -1,11 +1,16 @@
 ﻿param(
-  [string]$RunRoot   = 'C:\WhaleDesKDevX64',   # 运行目录,首次从这里拿 baseline
+  [string]$RunRoot   = '',   # 留空=脚本所在目录(E:\Games\WhaleDesk 这类实际安装处),不再写死 C:盘的虚构路径
   [string]$Repo      = 'GoodLoongStudio/WhaleDesk',
   [string]$Token     = '',                      # GitHub PAT;留空则读 $env:GH_TOKEN 或 gh auth token
   [int]$Lookback     = 10,                      # 查最近多少个 fast run
   [switch]$NoLaunch,
   [switch]$Force                                # 即使 SHA 相同也重新下载覆盖
 )
+
+# RunRoot 留空时自动取脚本所在目录 —— 双击 .cmd 的场景,脚本就放在安装目录里,
+# 这比写死 C:\WhaleDesKDevX64 更贴合真实用法(用户装在 E:\Games\WhaleDesk 之类)。
+if ([string]::IsNullOrWhiteSpace($RunRoot)) { $RunRoot = Split-Path -Parent $MyInvocation.MyCommand.Path }
+if ([string]::IsNullOrWhiteSpace($RunRoot)) { $RunRoot = (Get-Location).Path }
 
 # WhaleDesK x64 增量拉取(Windows 机器无需 VS/CMake)。
 #
