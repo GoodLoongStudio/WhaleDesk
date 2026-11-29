@@ -30,7 +30,9 @@ if errorlevel 1 (
 )
 
 echo.
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0FastLoop-x64.ps1" %*
+REM Pass -RunRoot explicitly so the install folder is used even if the ps1
+REM fetched above is an older revision that still hardcodes a C: drive path.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0FastLoop-x64.ps1" -RunRoot "%~dp0" %*
 set "RC=%ERRORLEVEL%"
 
 echo.
