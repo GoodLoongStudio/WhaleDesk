@@ -190,8 +190,10 @@ console.log("content creator mode contract: PASS");
 
 assert.match(creator, /CreatorConversationPath\(ContentCreatorKind kind\)[\s\S]*conversation\.txt/,
   "creator history must be persisted inside the active creator workspace");
-assert.match(creator, /PopulateApiProfiles\(\);\s*InitializeConversation\(\);\s*LoadSkill\(\);/,
-  "opening the creator must restore history instead of resetting the session");
+assert.match(creator, /PopulateApiProfiles\(\);\s*InitializeConversation\(\);[\s\S]*?RestoreDraft\(\);[\s\S]*?LoadSkill\(\);/,
+  "opening the creator must restore history and draft instead of resetting the session");
+assert.match(creator, /try\s*\{\s*RestoreDraft\(\);\s*\}\s*catch/,
+  "draft restore must be guarded so a bad draft cannot block opening the creator");
 assert.match(creator, /void ResetSession\(\)[\s\S]*StartNewCreatorWorkspace\(kind\)[\s\S]*UseWorkspace\(workspace\)/,
   "New Conversation must create a new durable creator workspace instead of deleting the old transcript");
 assert.match(creator, /history = button\(L"历史", kHistoryId\)/,
