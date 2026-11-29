@@ -18,6 +18,7 @@
 #include "whaledesk/UiRegionState.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/NativeUiScale.h"
+#include "whaledesk/WhaleApplyRestorePlan.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -1292,6 +1293,9 @@ struct WallpaperLibraryWindow::Impl {
         }
         const std::wstring targetId = SelectedTargetId();
         whaledesk::log::Info(L"UI.Library", L"用户点击应用壁纸: \"" + selected->title + L"\" (ID=" + selected->id + L", 类型=" + KindLabel(selected->kind) + L"), 目标屏幕=" + (targetId.empty() ? L"全局 (所有显示器)" : (L"指定单屏 ID: " + targetId)));
+        // CREATE-08:只有"指定单屏"且非 callback 的一支需要在失败后还原 assignments.ini
+        // 的前态;applyCallback 与全局 ApplyLibraryItem 的作用面不同,不在此列。
+        std::optional<desktop::MonitorAssignmentSnapshot> monitorBefore;
         bool applied = true;
         std::wstring failure;
         if (applyCallback) {
@@ -1304,6 +1308,9 @@ struct WallpaperLibraryWindow::Impl {
             failure = applyCallback(*selected, targetId);
             applied = failure.empty();
         } else {
+            // CREATE-08:assign 先写盘、后 EnsureRuntime,后者失败时分配已经落盘。
+            // 前态必须在 assign 之前读,否则就被覆盖了。
+            if (!targetId.empty()) monitorBefore = desktopControl.ReadMonitorAssignment(targetId);
             const auto result = targetId.empty()
                 ? desktopControl.ApplyLibraryItem(*selected)
                 : desktopControl.AssignLibraryItemToMonitor(*selected, targetId, FriendlyMonitor(targetId));
@@ -1322,7 +1329,53 @@ struct WallpaperLibraryWindow::Impl {
             // the product's core action told the user "已应用到桌面" and left nothing
             // in the status line to retry against.
             whaledesk::log::Error(L"UI.Library", L"应用壁纸失败: " + failure);
-            SetStatus(failure.empty() ? L"应用壁纸失败。" : failure);
+            std::wstring statusText = failure.empty() ? L"应用壁纸失败。" : failure;
+            if (monitorBefore) {
+                const auto& before = *monitorBefore;
+                // 从 AssignLibraryItemToMonitor 的返回里分不出失败在"写盘"还是"引擎没起来",
+                // 而后者会让分配已落盘、桌面却没变。两种情况都还原:写盘失败时前态与现状
+                // 相同,还原是一次幂等写入,代价远小于把一个半状态留给用户。
+                desktop::ApplyRestoreInputs inputs;
+                inputs.applied = false;
+                inputs.previousReadable = before.readable;
+                inputs.hadPreviousAssignment = before.wallpaperId.has_value();
+
+                desktop::DesktopControlResult restore{false, {}};
+                if (before.readable) {
+                    inputs.restoreAttempted = true;
+                    restore = desktopControl.RestoreMonitorAssignment(targetId, before.wallpaperId.value_or(L""));
+                    inputs.restoreSucceeded = restore.success;
+                    // 还原成功后本应让壁纸运行时重载,但本文件没有等价的 reload 入口
+                    // (NotifyWallpaperRuntimeReload),按约定不凭空发明;仅记日志,缺口见报告。
+                    if (restore.success) {
+                        whaledesk::log::Warn(L"UI.Library",
+                            L"CREATE-08:显示器 " + targetId +
+                            L" 的壁纸分配已还原,但未通知壁纸运行时重载(本文件无 reload 入口),"
+                            L"桌面画面可能仍与还原后的分配不一致。");
+                    }
+                }
+
+                const auto plan = desktop::PlanApplyRestore(inputs);
+                // 日志里留全:显示器、前态 id、失败原因、还原结果。用户报"应用失败后
+                // 桌面乱了"时,这几项是唯一能还原现场的东西。
+                whaledesk::log::Error(
+                    L"UI.Library",
+                    L"应用到显示器失败: monitor=" + targetId +
+                        L", previous=" + (before.readable ? before.wallpaperId.value_or(L"(none)") : L"(unreadable)") +
+                        L", assignError=" + failure +
+                        L", restore=" + std::wstring(desktop::ApplyRestoreActionName(plan.action)) +
+                        L", restoreOk=" + (inputs.restoreAttempted ? (restore.success ? L"true" : L"false") : L"skipped") +
+                        L", restoreError=" + restore.message);
+
+                // 用户看的那一句(桌面现在的状态)在前,服务层失败原因在后;
+                // inconsistent 为真时不能假装已恢复,要把"可能不一致"如实说出来。
+                statusText = plan.message.empty() ? statusText : plan.message;
+                if (!failure.empty() && statusText.find(failure) == std::wstring::npos)
+                    statusText += L"（技术原因：" + failure + L"）";
+                if (plan.inconsistent && statusText.find(L"不一致") == std::wstring::npos)
+                    statusText += L"当前分配可能不一致，请在壁纸库里重新选择。";
+            }
+            SetStatus(statusText);
             MessageBeep(MB_ICONERROR);
             return;
         }
