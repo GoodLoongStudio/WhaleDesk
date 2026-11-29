@@ -197,6 +197,17 @@ try {
   if (-not (Test-Path $zipPath -PathType Leaf)) { Fail 'overlay 下载失败。' }
 
   Step '解压并覆盖产品文件(不动 Runtime baseline)'
+  # 覆盖前必须先停掉常驻进程,否则 Wallpaper.exe 正在运行时文件被占用,
+  # ExtractToFile 会抛 IOException 让整个 FastLoop 失败。
+  # 最后第 5 步会统一重启;即使 -NoLaunch 也保持停止状态,避免半新半旧。
+  foreach ($name in @('WhaleDesK','WhaleDesKWallpaper','WhaleDesKHarness')) {
+    $procs = @(Get-Process $name -ErrorAction SilentlyContinue)
+    if ($procs.Count -gt 0) {
+      $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Milliseconds 300
+      Pass "已停止 $name ($($procs.Count) 个进程) 以便覆盖文件"
+    }
+  }
   # 只覆盖产品文件,绝不删 Runtime/AI/Goz —— 那是 baseline。
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)

@@ -114,3 +114,8 @@ tests/extracted-image-openai-shim.mjs
 
 # Local working notes / agent memory, not part of the product.
 /.workbuddy/
+
+# Local dev credentials. FastLoop-x64.ps1 reads a PAT from this file; it must
+# never be committed (a plain `git add .` would otherwise leak the token).
+/.fastdev-token.txt
+/*.fastdev-token.txt
