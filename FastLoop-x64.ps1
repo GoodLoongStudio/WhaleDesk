@@ -7,15 +7,61 @@
   [switch]$Force                                # 即使 SHA 相同也重新下载覆盖
 )
 
-# RunRoot 清洗:旧版 .cmd 用 "-RunRoot "%~dp0"" 传参时,%~dp0 末尾带反斜杠,
-# Windows 会把结尾的 \" 解释成转义引号,PowerShell 实际收到的是
-# 'E:\Games\WhaleDesk"' —— 带一个字面引号,于是 Test-Path 报"路径含非法字符"。
-# 所以先把尾随引号和多余斜杠都剥掉,再判断是否要用脚本所在目录兜底。
-if (-not [string]::IsNullOrWhiteSpace($RunRoot)) {
-  $RunRoot = $RunRoot.Trim().Trim([char]'"').TrimEnd([char]'\', [char]'/')
+# RunRoot 解析:脚本所在目录 ≠ 安装目录(脚本常放 E:\...,程序装在 C:\Program Files)。
+# 旧版 .cmd 传 "-RunRoot "%~dp0"" 时结尾 \" 还会被当成转义引号,路径带字面引号。
+# 所以先剥尾随引号/斜杠,再按优先级探测"真正含 baseline 的安装目录":
+#   显式参数 > 脚本所在目录 > 注册表卸载项(InstallLocation) > 常见 Program Files 目录
+# 第一个同时含 node.exe 和 goz.exe 的候选胜出。
+function Test-RuntimeBaseline([string]$dir) {
+  if ([string]::IsNullOrWhiteSpace($dir)) { return $false }
+  return ((Test-Path (Join-Path $dir 'Runtime\Node\node.exe') -PathType Leaf) -and
+          (Test-Path (Join-Path $dir 'Goz\goz.exe') -PathType Leaf))
 }
-if ([string]::IsNullOrWhiteSpace($RunRoot)) { $RunRoot = Split-Path -Parent $MyInvocation.MyCommand.Path }
-if ([string]::IsNullOrWhiteSpace($RunRoot)) { $RunRoot = (Get-Location).Path }
+function Clean-Dir([string]$d) {
+  if ([string]::IsNullOrWhiteSpace($d)) { return '' }
+  return $d.Trim().Trim([char]'"').TrimEnd([char]'\', [char]'/')
+}
+$RunRoot = Clean-Dir $RunRoot
+$scriptDir = Clean-Dir (Split-Path -Parent $MyInvocation.MyCommand.Path)
+if ([string]::IsNullOrWhiteSpace($scriptDir)) { $scriptDir = Clean-Dir (Get-Location).Path }
+
+$candidates = @()
+foreach ($c in @($RunRoot, $scriptDir)) { if ($c) { $candidates += $c } }
+# NSIS 安装会写卸载注册表项,InstallLocation 是最准的安装目录来源。
+foreach ($hive in @(
+  'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+  'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+  'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')) {
+  try {
+    Get-ChildItem $hive -ErrorAction SilentlyContinue | ForEach-Object {
+      $props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+      if ($props -and (($_.PSChildName -like '*WhaleDesK*') -or ($props.DisplayName -like '*WhaleDesK*'))) {
+        if ($props.InstallLocation) { $candidates += (Clean-Dir $props.InstallLocation) }
+      }
+    }
+  } catch {}
+}
+foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:SystemDrive\Program Files", "$env:LOCALAPPDATA\Programs")) {
+  if ($pf) { $candidates += (Clean-Dir (Join-Path $pf 'WhaleDesK')) }
+}
+
+$chosen = ''
+$probed = @()
+foreach ($c in $candidates) {
+  if (-not $c -or ($probed -contains $c)) { continue }
+  $probed += $c
+  if (Test-RuntimeBaseline $c) { $chosen = $c; break }
+}
+if ($chosen) {
+  if ($chosen -ne $RunRoot) { Write-Host ("[OK] 找到已安装 baseline: " + $chosen) -ForegroundColor Green }
+  $RunRoot = $chosen
+} elseif (-not $RunRoot) {
+  $RunRoot = $scriptDir
+}
+# Program Files 下覆盖产品文件通常需要管理员权限,提前提示。
+if ($RunRoot -like '*Program Files*') {
+  Write-Host '[INFO] 安装目录在 Program Files,若写入失败请右键 .cmd 选"以管理员身份运行"。' -ForegroundColor Yellow
+}
 
 # WhaleDesK x64 增量拉取(Windows 机器无需 VS/CMake)。
 #
@@ -67,7 +113,8 @@ $runtimeReady = (Test-Path $nodeExe -PathType Leaf) -and (Test-Path $gozExe -Pat
 if (-not $runtimeReady) {
   Write-Host ('  node.exe : ' + $nodeExe + '  -> ' + (Test-Path $nodeExe -PathType Leaf)) -ForegroundColor Yellow
   Write-Host ('  goz.exe  : ' + $gozExe  + '  -> ' + (Test-Path $gozExe  -PathType Leaf)) -ForegroundColor Yellow
-  Fail ("运行目录缺少 Runtime baseline。FastLoop 只覆盖几 MB 的产品文件,不含 Runtime;必须先装一次完整包。请下载并安装 Release 安装包到该目录: https://github.com/GoodLoongStudio/WhaleDesk/releases/download/v0.1.3/WhaleDesK-x64-Setup.exe  (把安装目录选成 " + $RunRoot + "),然后再双击本脚本。")
+  Write-Host ('  已探测的安装目录: ' + ($probed -join ' | ')) -ForegroundColor Yellow
+  Fail ("以上目录都没有 Runtime baseline。FastLoop 只覆盖几 MB 的产品文件,不含 Runtime;必须先装一次完整包。下载并安装: https://github.com/GoodLoongStudio/WhaleDesk/releases/download/v0.1.3/WhaleDesK-x64-Setup.exe  然后再双击本脚本(它会自动找到装好的目录)。")
 }
 Pass 'Runtime baseline 就绪'
 
