@@ -1,6 +1,12 @@
+#include "whaledesk/WhaleAttachmentPolicy.h"
+
 #include <commdlg.h>
 #include <imm.h>
 #pragma comment(lib, "imm32.lib")
+
+#include <cstdint>
+#include <filesystem>
+#include <system_error>
 
 namespace whaledesk {
 namespace {
@@ -192,6 +198,29 @@ void EnsureConversationInputSubclass(ConversationState& state) {
 
 void AppendAttachmentToInput(HWND input, const std::wstring& path) {
     if (!gConversationState) return;
+
+    // AI-07：加入前先过边界策略。文件系统事实在这里取成标量，纯逻辑层不碰盘。
+    std::error_code ec;
+    const std::filesystem::file_status status = std::filesystem::status(path, ec);
+    AttachmentFacts facts;
+    facts.exists = !ec && std::filesystem::exists(status);
+    facts.isDirectory = !ec && std::filesystem::is_directory(status);
+    if (facts.exists && !facts.isDirectory) {
+        const auto bytes = std::filesystem::file_size(path, ec);
+        if (!ec) facts.fileSizeBytes = static_cast<std::uint64_t>(bytes);
+    }
+
+    const AttachmentVerdict verdict =
+        EvaluateAttachment(path, facts, gConversationState->pendingAttachments);
+    if (!verdict.accepted) {
+        // 拒绝必须让用户看见，不能静默丢弃：沿用本 TU（ConversationPanelImpl.inc
+        // 的 OpenChatArtifact）里已有的 MessageBoxW 提示方式。
+        HWND owner = gConversationState->window ? gConversationState->window : input;
+        MessageBoxW(owner, verdict.userMessage.c_str(), L"鲸鱼 AI",
+                    MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
     gConversationState->pendingAttachments.push_back(path);
     InvalidateConversation(*gConversationState, false);
     if (gConversationState->window) RenderConversationLayerSurface(*gConversationState);

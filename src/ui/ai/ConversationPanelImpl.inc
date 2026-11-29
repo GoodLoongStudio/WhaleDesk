@@ -7,6 +7,7 @@
 #include "whaledesk/RuntimeLogPaths.h"
 #include "whaledesk/StoreDemoExperience.h"
 #include "whaledesk/ToolDisplayNames.h"
+#include "whaledesk/WhaleAttachmentPolicy.h"
 
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -1100,6 +1101,8 @@ void SendPrompt(ConversationState& state) {
     if (!attachments.empty()) {
         actualPrompt += L"\n\n[用户附件]\n";
         for (const auto& path : attachments) actualPrompt += L"- " + path + L"\n";
+        // AI-07：把隐私边界跟着路径一起说清楚 —— 仅路径、不含文件内容、将发送给远端模型。
+        actualPrompt += ComposeAttachmentNotice(attachments.size()) + L"\n";
     }
     bool retry = false;
     if (lower == L"/retry") {
