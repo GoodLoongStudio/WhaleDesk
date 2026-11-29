@@ -7,8 +7,13 @@
   [switch]$Force                                # 即使 SHA 相同也重新下载覆盖
 )
 
-# RunRoot 留空时自动取脚本所在目录 —— 双击 .cmd 的场景,脚本就放在安装目录里,
-# 这比写死 C:\WhaleDesKDevX64 更贴合真实用法(用户装在 E:\Games\WhaleDesk 之类)。
+# RunRoot 清洗:旧版 .cmd 用 "-RunRoot "%~dp0"" 传参时,%~dp0 末尾带反斜杠,
+# Windows 会把结尾的 \" 解释成转义引号,PowerShell 实际收到的是
+# 'E:\Games\WhaleDesk"' —— 带一个字面引号,于是 Test-Path 报"路径含非法字符"。
+# 所以先把尾随引号和多余斜杠都剥掉,再判断是否要用脚本所在目录兜底。
+if (-not [string]::IsNullOrWhiteSpace($RunRoot)) {
+  $RunRoot = $RunRoot.Trim().Trim([char]'"').TrimEnd([char]'\', [char]'/')
+}
 if ([string]::IsNullOrWhiteSpace($RunRoot)) { $RunRoot = Split-Path -Parent $MyInvocation.MyCommand.Path }
 if ([string]::IsNullOrWhiteSpace($RunRoot)) { $RunRoot = (Get-Location).Path }
 
