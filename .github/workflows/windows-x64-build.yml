@@ -58,7 +58,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 60
     env:
       WHALEDESK_BUILD_ROOT: C:\b\WhaleDesK\quick-x64
       WHALEDESK_STAGE_ROOT: C:\b\WhaleDesK\quick-stage-x64
@@ -97,7 +97,7 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          $log = & cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness WhaleDesKContentWebReplacementTest WhaleDesKContentSkillLoadingTest WhaleDesKMediaPackageTest WhaleDesKInputBusCoreTest WhaleDesKInputBusPublisherTest WhaleDesKAudioIngressTest WhaleDesKBindingResponseTest WhaleDesKSceneRuntimeTest WhaleDesKSceneSpatial3DTest WhaleDesKPointerAttributionTest WhaleDesKSpriteTextureContractTest WhaleDesKSceneD2DRendererTest WhaleDesKSceneTextureFixtureTest WhaleDesKBuiltinWallpaperPackagesTest WhaleDesKSpriteMaterialPolicyTest WhaleDesKSceneSerializerSelfTest WhaleDesKContentSelfTests WhaleDesKWebAudioEnvelopeTest WhaleDesKSceneD3D11Test WhaleDesKSceneD3D11TexturedSpriteTest WhaleDesKWallpaperAudioTapTest WhaleDesKCreationWorkflowStateTest WhaleDesKContentCandidateDigestTest WhaleDesKCreatorWorkspacePolicyTest WhaleDesKContentCandidateLedgerTest WhaleDesKCreatorPackageTransactionTest WhaleDesKCreatorToolRegistryTest --parallel 2>&1
+          $log = & cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness WhaleDesKContentWebReplacementTest WhaleDesKContentSkillLoadingTest WhaleDesKMediaPackageTest WhaleDesKInputBusCoreTest WhaleDesKInputBusPublisherTest WhaleDesKAudioIngressTest WhaleDesKBindingResponseTest WhaleDesKSceneRuntimeTest WhaleDesKSceneSpatial3DTest WhaleDesKPointerAttributionTest WhaleDesKSpriteTextureContractTest WhaleDesKSceneD2DRendererTest WhaleDesKSceneTextureFixtureTest WhaleDesKBuiltinWallpaperPackagesTest WhaleDesKSpriteMaterialPolicyTest WhaleDesKSceneSerializerSelfTest WhaleDesKContentSelfTests WhaleDesKWebAudioEnvelopeTest WhaleDesKSceneD3D11Test WhaleDesKSceneD3D11TexturedSpriteTest WhaleDesKWallpaperAudioTapTest WhaleDesKCreationWorkflowStateTest WhaleDesKContentCandidateDigestTest WhaleDesKCreatorWorkspacePolicyTest WhaleDesKContentCandidateLedgerTest WhaleDesKCreatorPackageTransactionTest WhaleDesKCreatorToolRegistryTest WhaleDesKExamplePackagesLoad WhaleDesKShippedPackageAssets WhaleDesKShippedAnimationContinuity WhaleDesKShippedWidgetGeometry WhaleDesKContentPackageValidatorTest WhaleDesKWhaleSceneTimelinePolicyTest WhaleDesKSceneBackendGapTest WhaleDesKWidgetGeometryTest WhaleDesKWidgetRefreshPolicyTest WhaleDesKWidgetDataActionContractTest WhaleDesKTodayTaskPresentationTest WhaleDesKRenderEvidenceTest WhaleDesKRenderEvidenceSampleBindingTest WhaleDesKCapabilityCatalogTest WhaleDesKJsonStringFieldTest WhaleDesKContentCandidateReceiptTest WhaleDesKCreationRepairPlannerTest WhaleDesKSearchRankingBaselineTest WhaleDesKSearchDedupPolicyTest WhaleDesKSearchGenerationTest WhaleDesKFileSearchNoticeTest WhaleDesKGozRecoveryTest WhaleDesKSearchHandoffTest WhaleDesKTurnReplyScopeTest WhaleDesKDesktopBandOrderTest WhaleDesKLibraryRestoreMergeTest WhaleDesKWidgetRowAdmissionTest WhaleDesKIniReadLimitTest WhaleDesKCreatorPathScopeTest WhaleDesKProfileSwitchGuardTest WhaleDesKAgentConfigAuthorityTest WhaleDesKAiFailureClassifierTest WhaleDesKTurnLifecycleTest WhaleDesKSessionMigrationTest WhaleDesKLockOwnershipTest WhaleDesKWallpaperCyclePolicyTest WhaleDesKApplyRestorePlanTest WhaleDesKConversationCompactionTest WhaleDesKAttachmentPolicyTest WhaleDesKLockRecordTest WhaleDesKLibraryRowFilterTest WhaleDesKCreatorReplyInterpreterTest WhaleDesKContentApplyRecoveryTest WhaleDesKCreationDraftStoreTest WhaleDesKVisualReviewGateTest WhaleDesKContentReleaseGateTest WhaleDesKSearchIsolationPolicyTest WhaleDesKCreatorToolWorkerTest WhaleDesKCreatorRuntimeSchedulerTest --parallel 2>&1
           $log | ForEach-Object { "$_" } | Write-Host
           if ($LASTEXITCODE -ne 0) {
             $log | ForEach-Object { "$_" } | Where-Object { $_ -match '(error C\d+|error LNK\d+|fatal error|error MSB\d+|CMake Error)' } |
@@ -734,6 +734,98 @@ jobs:
               }
               Write-Host "::error::exit code $gateExit"
               throw 'Creator tool registry gate failed.'
+          }
+
+      # 这批纯逻辑测试此前只由 scripts/run-pure-logic-tests.sh 在 macOS 上用替身
+      # 编译运行,CI 里既没编也没跑。现在让 MSVC 真编出来的 EXE 真跑一次:逐个
+      # 检查 $LASTEXITCODE,任何一个非零(或 EXE 缺失)就 throw,避免"编译通过"
+      # 再次被当成"测试通过"。
+      - name: Run pure logic tests (MSVC)
+        shell: pwsh
+        run: |
+          $targets = @(
+            'WhaleDesKExamplePackagesLoad',
+            'WhaleDesKShippedPackageAssets',
+            'WhaleDesKShippedAnimationContinuity',
+            'WhaleDesKShippedWidgetGeometry',
+            'WhaleDesKContentPackageValidatorTest',
+            'WhaleDesKWhaleSceneTimelinePolicyTest',
+            'WhaleDesKSceneBackendGapTest',
+            'WhaleDesKWidgetGeometryTest',
+            'WhaleDesKWidgetRefreshPolicyTest',
+            'WhaleDesKWidgetDataActionContractTest',
+            'WhaleDesKTodayTaskPresentationTest',
+            'WhaleDesKRenderEvidenceTest',
+            'WhaleDesKRenderEvidenceSampleBindingTest',
+            'WhaleDesKCapabilityCatalogTest',
+            'WhaleDesKJsonStringFieldTest',
+            'WhaleDesKContentCandidateReceiptTest',
+            'WhaleDesKCreationRepairPlannerTest',
+            'WhaleDesKSearchRankingBaselineTest',
+            'WhaleDesKSearchDedupPolicyTest',
+            'WhaleDesKSearchGenerationTest',
+            'WhaleDesKFileSearchNoticeTest',
+            'WhaleDesKGozRecoveryTest',
+            'WhaleDesKSearchHandoffTest',
+            'WhaleDesKTurnReplyScopeTest',
+            'WhaleDesKDesktopBandOrderTest',
+            'WhaleDesKLibraryRestoreMergeTest',
+            'WhaleDesKWidgetRowAdmissionTest',
+            'WhaleDesKIniReadLimitTest',
+            'WhaleDesKCreatorPathScopeTest',
+            'WhaleDesKProfileSwitchGuardTest',
+            'WhaleDesKAgentConfigAuthorityTest',
+            'WhaleDesKAiFailureClassifierTest',
+            'WhaleDesKTurnLifecycleTest',
+            'WhaleDesKSessionMigrationTest',
+            'WhaleDesKLockOwnershipTest',
+            'WhaleDesKWallpaperCyclePolicyTest',
+            'WhaleDesKApplyRestorePlanTest',
+            'WhaleDesKConversationCompactionTest',
+            'WhaleDesKAttachmentPolicyTest',
+            'WhaleDesKLockRecordTest',
+            'WhaleDesKLibraryRowFilterTest',
+            'WhaleDesKCreatorReplyInterpreterTest',
+            'WhaleDesKContentApplyRecoveryTest',
+            'WhaleDesKCreationDraftStoreTest',
+            'WhaleDesKVisualReviewGateTest',
+            'WhaleDesKContentReleaseGateTest',
+            'WhaleDesKSearchIsolationPolicyTest',
+            'WhaleDesKCreatorToolWorkerTest',
+            'WhaleDesKCreatorRuntimeSchedulerTest'
+          )
+          # 一次递归扫描建索引,避免为每个目标各扫一遍构建目录。
+          $exeMap = @{}
+          Get-ChildItem -Path $env:WHALEDESK_BUILD_ROOT -Filter '*.exe' -File -Recurse |
+            ForEach-Object {
+              if (-not $exeMap.ContainsKey($_.BaseName)) { $exeMap[$_.BaseName] = $_.FullName }
+            }
+          $failed = @()
+          foreach ($name in $targets) {
+            if (-not $exeMap.ContainsKey($name)) {
+              Write-Host "FAIL $name (executable not found)"
+              $failed += "$name (executable not found)"
+              continue
+            }
+            $exe = $exeMap[$name]
+            $out = @(& $exe 2>&1)
+            $rc = $LASTEXITCODE
+            if ($rc -eq 0) {
+              Write-Host "PASS $name"
+            } else {
+              Write-Host "FAIL $name (exit=$rc)"
+              $out | ForEach-Object { "$_" } | Select-Object -Last 20 | ForEach-Object {
+                $line = $_.Trim()
+                if ($line.Length -gt 400) { $line = $line.Substring(0, 400) }
+                Write-Host "::error::$line"
+              }
+              $failed += "$name (exit=$rc)"
+            }
+          }
+          $passed = $targets.Count - $failed.Count
+          Write-Host "Pure logic tests: $passed/$($targets.Count) passed."
+          if ($failed.Count -gt 0) {
+            throw "Pure logic tests failed: $($failed -join ', ')"
           }
 
       - name: Verify 3D scene spatial mode, lights and fog

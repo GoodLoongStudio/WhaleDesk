@@ -18,12 +18,15 @@ import assert from "node:assert/strict";
 //
 // 这里只钉三个可读的事实:
 //   1. PaintTodayTasks 的每一行、每一个数字都来自 ctx.tasks,没有自己造的数据;
-//   2. 宿主在 TodayTasks preset 下真的调 TodayTaskStore::Load,并把模型交给 painter;
-//   3. painter 里不再有"自己声明一个任务数组"的写法 —— 那是下一次写死的入口。
+//   2. 宿主在 TodayTasks preset 下真的读存储,并把模型交给 painter;
+//   3. 这条读取链真的到达 TodayTaskStore::Load —— 中间隔着 CAP-05 的 Provider
+//      Snapshot 层,所以既要钉宿主调 Provider,也要钉 Provider 调真实存储;
+//   4. painter 里不再有"自己声明一个任务数组"的写法 —— 那是下一次写死的入口。
 
 const read = (path) => fs.readFileSync(path, "utf8");
 const painter = read(process.env.NATIVE_WIDGET_PAINTER_H ?? "src/include/whaledesk/NativeWidgetPainter.h");
 const host = read(process.env.NATIVE_WIDGET_HOST_CPP ?? "src/desktop/widgets/NativeWidgetHost.cpp");
+const provider = read(process.env.TODAY_TASK_PROVIDER_CPP ?? "src/desktop/widgets/TodayTaskContentProvider.cpp");
 
 function bodyOf(source, signature) {
   const start = source.indexOf(signature);
@@ -78,14 +81,23 @@ for (const literal of ["完成产品设计方案", "与团队同步项目进度"
 }
 
 // 3. 宿主真的去读存储,并把模型交给 painter。
+//    CAP-05 之后宿主不再直接调 TodayTaskStore::Load,而是走 Provider Snapshot:
+//    CaptureProviderSnapshot → BuildTodayTaskCardModel → context.tasks。
+//    只放宽宿主这一端会漏掉"Provider 被换成假数据源"的回归,所以下面再单独
+//    钉住 Provider 内部确实到达真实存储 —— 两端都在,整条链才可信。
 const slot = bodyOf(host, "void PaintSlot(NativeSlot& slot)");
 assert.ok(
-  /TodayTaskStore::Load\(/.test(slot),
-  "宿主必须真的读 TodayTaskStore —— 只有 painter 改了不够,数据得有人送来。",
+  /TodayTaskContentProvider::CaptureProviderSnapshot\(/.test(slot),
+  "宿主必须调 Provider Snapshot 读待办 —— 只有 painter 改了不够,数据得有人送来。",
 );
 assert.ok(
   /BuildTodayTaskCardModel\(/.test(slot),
   "宿主用共享的行模型构造器生成卡片数据。",
+);
+const capture = bodyOf(provider, "bool TodayTaskContentProvider::CaptureProviderSnapshot(");
+assert.ok(
+  /TodayTaskStore::Load\(/.test(capture),
+  "Provider 必须真的读 TodayTaskStore —— 否则卡片显示的是假数据。",
 );
 assert.ok(
   /context\.tasks\s*=\s*&/.test(slot),
