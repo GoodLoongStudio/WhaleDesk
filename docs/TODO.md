@@ -730,7 +730,7 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
   用一份按同一组判据写的静态校验脚本复核 10 个包（manifest 字段与 kind/扩展名一致、能力都在 68 条目录里、`param://` 都有定义、
   `{{…}}` 的数据前缀都有对应清单能力、绑定源与目标类型一致且 response/deadzone 只用于 float 源、资产文件都在磁盘上、无代码产物）
   全部通过，并用同一套判据复算覆盖 45/45。限制：像素与真机仍无证据；`asset.shader` 与 `material.programmable` 的例仍只有
-  `ShaderPulse` 一个。实现提交=CAP02_COMMIT_PLACEHOLDER（标题 `feat(cap-02): give every authorable capability a real example package`）。
+  `ShaderPulse` 一个。实现提交=5c3b4e85（标题 `feat(cap-02): give every authorable capability a real example package`）。
 
 ### CAP-03 — 内容包演进与可复用资产
 
