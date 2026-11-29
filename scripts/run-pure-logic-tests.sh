@@ -69,6 +69,7 @@ for f in desktop/control/CreationWorkflow.cpp \
          desktop/widgets/TodayTaskPresentation.cpp \
          desktop/widgets/WidgetDataActionContract.cpp \
          desktop/widgets/WeatherProviderSnapshot.cpp \
+         desktop/widgets/UiRegionState.cpp \
          desktop/widgets/WhaleWidgetGeometry.cpp \
          desktop/widgets/WidgetRefreshPolicy.cpp \
          desktop/widgets/WidgetIdentityRules.cpp \
