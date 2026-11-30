@@ -92,7 +92,7 @@ whaledesk::desktop::ClockSnapshot Clock(std::int64_t observedAtUnixMs,
     clock.year = 2026;
     clock.month = 11;
     clock.day = 29;
-    clock.dayOfWeek = 6;  // Sunday
+    clock.dayOfWeek = 0;  // Sunday (DayOfWeekName: 0 = Sunday)
     clock.hour = hour;
     clock.minute = minute;
     clock.second = second;
