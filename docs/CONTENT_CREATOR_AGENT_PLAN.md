@@ -2,6 +2,7 @@
 
 - 建立：2026-09-27。
 - 状态：**既有实施分解与历史证据**；部分已实现，必须按当前代码重核。2026-10-03 专业扩展见本文第 13 节，执行状态统一在持续开发面板。
+- **路线调整（2026-11-30，优先于本文原有推进顺序）**：产品内"让 AI 自动制作桌面/组件"主线（`CREATE` 自动成功率、`AIP-01～07`）**整体延后**；改为优先把 `skills/` 做成完备、可被外部更强 AI 直接消费的标准，让更强模型读懂软件结构后按契约产出合规内容包。本文以下 CREATE/CCA/AIP 分解保留为**历史实施记录与延后储备**，不再作为当前推进队列；以 [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) 的"创作路线调整（2026-11-30）"为准。已有创作入口、预览、候选保留、入库与显式应用继续维护，但不以自动创作成功率为主线指标。
 - 核对基点：`ca69e7ad031cad8365ee63d6ad74c92d2d3bac76`。执行前必须重新核实 HEAD 与工作区，保护本计划之后的改动。
 - 方案：一个 Content Creator Agent，共用制作流程，按 Wallpaper / Widget 加载不同 Skills；复用现有 Pi 实现、随包 Node、Provider 配置、内容框架和 Native UI。
 - 上游：[产品愿景](PRODUCT_VISION.md)、[设计基线](DESIGN_BASELINE.md)、[开发路线](DEVELOPMENT_ROADMAP.md)。主产品任务状态在 [持续开发面板](CONTINUOUS_DEVELOPMENT_BOARD.md)，规格/证据在 [TODO.md](TODO.md)；本文保留旧 CREATE/AI 的实施分解，旧编号需结合日期解读。
