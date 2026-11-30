@@ -69,12 +69,14 @@
 
 ## 6. Node 契约测试（59 个）
 
-| 状态 | 数量 |
-| --- | --- |
-| PASS | 37 |
-| FAIL | 22 |
+| 状态 | 初次 | 修复后 |
+| --- | --- | --- |
+| PASS | 37 | **53** |
+| FAIL | 22 | **6** |
 
-22 个失败逐条归因后，**无真实产品缺陷**：
+22 个失败逐条归因后，**无真实产品缺陷**。修复前后推送的 commit：`f14e5563`（Windows 路径）、`89df44f3`（换行符与断言假设）。剩余 6 个全是环境缺失，不通过改测试解决。
+
+初次的 22 个失败分类：
 
 - 9 个 Windows 路径 bug：`import.meta.url.pathname` 在 Windows 返回 `/E:/...`，拼出 `E:\E:\...`。已改用 `fileURLToPath` + `os.tmpdir()` 并推送（`f14e5563`）。
 - 9 个 CRLF 假设：测试按 LF 切片函数体，本机 checkout 是 CRLF。
@@ -82,7 +84,13 @@
 - 1 个路径分隔符假设：`path.relative` 在 Windows 返回 `\`。
 - 4~5 个环境缺失：缺 clang++/C++20、缺 `@earendil-works/pi-ai`、Node 类型剥离门槛。
 
-后三类已在 `software-engineer` 的修复任务中处理；环境缺失项不通过改测试解决。
+后三类已修复；环境缺失项不通过改测试解决。剩余 6 个：WebAudioEnvelopeParity、api-url-secret-policy、probe-error-body-is-redacted、library-filter-chip-layout（均缺 clang++/C++20）、creator-extension-source（Node 类型剥离门槛）、image-provider-installed（缺 `@earendil-works/pi-ai` 包）。
+
+## 8. 完整构建暴露的编译缺陷（已修）
+
+`Windows x64 Fast Dev` 不编译 `WhaleDesKWidgetGeometryTest`，因此没覆盖到 `WidgetTextOverflowPolicy.h`。完整 `Windows x64 Build` 报 `C3861: 'MeasureChar': identifier not found`（127/149/151 行）：`MeasureChar` 定义在 `text_overflow_detail` 嵌套 namespace，`WrapText` 在父 namespace `whaledesk::desktop`，三处调用缺少限定名。已加 `text_overflow_detail::` 前缀并推送（`b6e7cd82`）。这是"快测绿、完整构建红"的典型漏网，说明只跑 Fast Dev 不足以证明 MSVC 全量编译通过。
+
+随后完整构建又暴露一处：`WidgetDataActionContractTest.cpp` 的时钟 fixture 把 `dayOfWeek = 6` 注释成 Sunday，但 `DayOfWeekName` 定义 0=Sunday、6=Saturday，断言期望 `L"周日"` 实际得到 `L"周六"`（132 项中失败 1 项）。已改为 0 并推送（`3fc68e13`）。最终在 HEAD `1240da77` 上手动触发 `Windows x64 Build`，**编译 + 132 项测试全过**，CI 六条 workflow（RC Same-SHA Gate / Repo Hygiene / x64 Build / x64 Fast Dev / ARM64 Fast Dev / Path Layout Contract）全部 success。
 
 ## 7. 仓库门
 
