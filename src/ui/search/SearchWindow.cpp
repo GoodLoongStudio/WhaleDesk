@@ -407,8 +407,12 @@ void SearchWindow::ReanchorZOrder(bool userInvoked, bool desktopIsForeground) {
         foregroundFullscreen = wallpaper::ForegroundCoversMonitor(foreground);
         foregroundMaximized = !foregroundFullscreen && IsZoomed(foreground) != FALSE;
     }
-    // 异步轮询的迟滞锁存未否定期间保守视为全屏:宁可晚升级,绝不压住全屏/游戏。
-    foregroundFullscreen = foregroundFullscreen || fullscreenLatched_;
+    // userInvoked 是用户明确唤出:用实时前台判定,不被异步轮询的保守锁存压掉。
+    // 锁存只用于 timer 轮询等无用户意图的降级路径;真独占全屏仍由上面的实时
+    // ForegroundCoversMonitor(GetForegroundWindow()) 检出并让位,不变量不变。
+    if (!userInvoked) {
+        foregroundFullscreen = foregroundFullscreen || fullscreenLatched_;
+    }
 
     const search_isolation::SearchZAnchorInput input{
         .appExiting = exiting_,
@@ -482,8 +486,11 @@ void SearchWindow::ShowAndFocus() {
     // coordinates / monitor changes cannot leave it stuck off-centre.
     PositionWindow();
     ShowWindow(hwnd_, SW_SHOWNORMAL);
-    ReanchorZOrder(/*userInvoked=*/true, /*desktopIsForeground=*/false);
+    // 先把自己置为前台再裁决层级：此刻 GetForegroundWindow() 是自己,
+    // IsIgnoredForeground 会排除它,全屏/最大化判定都为 false,
+    // userInvoked 规则才能真正升到 HWND_TOPMOST(此前前台还是 chrome,误判压住)。
     SetForegroundWindow(hwnd_);
+    ReanchorZOrder(/*userInvoked=*/true, /*desktopIsForeground=*/false);
     SetFocus(edit_);
     SendMessageW(edit_, EM_SETSEL, 0, -1);
     caretVisible_ = true;
