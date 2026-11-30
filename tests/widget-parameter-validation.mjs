@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const read = (p) => fs.readFileSync(p, "utf8");
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "..");
 
 const dialog = read(path.join(root, "src/ui/wallpaper/ContentWidgetSettingsDialog.cpp"));

@@ -1,9 +1,11 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
-const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const header = path.join(root, "src/include/whaledesk/LibraryFilterChipLayout.h");
 const library = fs.readFileSync(path.join(root, "src/ui/wallpaper/WallpaperLibraryWindowV2.cpp"), "utf8");
 
@@ -77,7 +79,7 @@ int main() {
 }
 `;
 
-const work = fs.mkdtempSync("/tmp/whaledesk-chips-");
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'whaledesk-chips-'));
 const src = path.join(work, "chips.cpp");
 fs.writeFileSync(src, program);
 const bin = path.join(work, "chips");

@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
-const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // The API configuration page is a left-sidebar nav tab labelled "API 配置", reached
 // from the tray's 设置. Several user-facing strings point somewhere else instead:

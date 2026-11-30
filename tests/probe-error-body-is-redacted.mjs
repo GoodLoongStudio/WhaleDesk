@@ -1,9 +1,11 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
-const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 
 // A remote server's response body is untrusted text, and it used to be shown as-is.
@@ -23,7 +25,7 @@ const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 // the wiring at the one place a body reaches a message.
 
 // --- the redaction itself, executed ---------------------------------------
-const work = fs.mkdtempSync("/tmp/whaledesk-secrets-");
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'whaledesk-secrets-'));
 try {
   const src = path.join(root, "tests/secret-redaction-harness.cpp");
   const bin = path.join(work, "redaction");

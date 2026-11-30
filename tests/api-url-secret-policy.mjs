@@ -1,9 +1,11 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
-const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 
 // The URL secret guard is logic, so it gets executed rather than described.
@@ -19,7 +21,7 @@ const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 // 断言，它证明不了解析正确." So it was logic with no net, and it moved again here.
 
 // --- run the real function -----------------------------------------------
-const work = fs.mkdtempSync("/tmp/whaledesk-url-policy-");
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'whaledesk-url-policy-'));
 try {
   const bin = path.join(work, "policy");
   execFileSync("clang++",
