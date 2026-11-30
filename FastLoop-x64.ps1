@@ -88,6 +88,20 @@ try {
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# 写入 Program Files 需要管理员权限。非管理员时先自动提权重启,被 UAC 拒绝
+# 则给出明确提示 —— 提前拦下比走到 ExtractToFile 才报 Access denied 可操作。
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+  Write-Host '[INFO] 需要管理员权限写入 Program Files，正在请求提权...' -ForegroundColor Yellow
+  try {
+    Start-Process powershell -Verb RunAs -ArgumentList "-ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Wait
+    exit 0
+  } catch {
+    Write-Host '[FAIL] 需要管理员权限才能写入 Program Files。请右键 .cmd 选“以管理员身份运行”。' -ForegroundColor Red
+    exit 1
+  }
+}
+
 function Step([string]$m) { Write-Host ''; Write-Host "==> $m" -ForegroundColor Cyan }
 function Pass([string]$m) { Write-Host "[PASS] $m" -ForegroundColor Green }
 function Fail([string]$m) { throw $m }
