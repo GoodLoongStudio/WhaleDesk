@@ -1638,7 +1638,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 | WPRO-01 | S4 | 🟡 | 组件尺寸族与自适应布局。**已交付**：把"归一化几何→像素盒、宽高比裁决"算出来（`WhaleWidgetGeometry` + `WidgetGeometryTest`/`ShippedWidgetGeometry`，8 块屏幕逐块钉住比例等式），并让裁决进宿主诊断行（`ContentWidgetHost` 的 `aspectDeclared/aspectActual/aspectDistortion/aspectHonored`），提交 `beb322e9`、`60bf938d`；**2026-11-29 补齐两样纯逻辑**：① 长文本/溢出策略 `WidgetTextOverflowPolicy.h`（header-only，调用方注入字符宽度的贪心逐字断行 + U+2026 省略号截断 + 退化预算/空回调/NaN 宽度处理，不测量不渲染不裁剪），② 切尺寸迁移 `MigrateWidgetLayout`（保像素形状、中心不动、等比缩小、幂等，非法 aspect 原样返回归一化入参），56 项新断言加进已有 `WhaleDesKWidgetGeometryTest`（不新增 CMake target），提交 `872dfd45`。**仍未做**：尺寸族 small/medium/large（产品决策）、`FitAspectInside` 接进宿主、两样的生产调用方；真机跨 DPI 未取证 | CAP-03、CAP-05、P0-04；遵守 S1 稳定门 |
 | WPRO-02 | S4 | ⏳ | Native 组件视觉与控件原语 | WPRO-01 |
 | WPRO-03 | S4 | ⏳ | 动作、命中与拖动交互 | WPRO-01、CAP-05 |
-| WPRO-04 | S4 | ⏳ | 真实 Provider 与数据状态 | CAP-05 |
+| WPRO-04 | S4 | 🟡 | 真实 Provider 与数据状态。**已交付**：三个官方 Provider（time/weather/tasks）已接入 `WidgetDataActionContract`——待办（`TodayTaskProviderSnapshot`）、天气（`BuildWeatherProviderSnapshot`）、时钟（`BuildTimeProviderSnapshot`）均产出 `ProviderSnapshot`（六态/时间戳/有效期/新鲜度判定）。**未做**：日历、计时、媒体、照片、系统状态等可支持来源的接入；模拟故障与真实连接探针 | CAP-05 |
 | WPRO-05 | S4 | 🟡 | 组件更新调度与能耗 | WPRO-04、PRO-03。**失败退避已接到第二个宿主**：`WidgetRefreshPolicy` 原先只被 `ContentWidgetHost` 用，`NativeWidgetHost` 有自己的 `ScheduleNextRefresh` 且**失败路径一次都不排下一次** —— 一个每分钟才画一次的时钟，画不出来之后每个 1s tick 照样重画，频率高 60 倍。已接上共享退避（改在 `ReportFailure` 这一个收束点上，覆盖全部十几条失败路径）。**顺带修了起点常量**：1000ms 对 16ms tick 的 Content 是 60 倍降频，对 1000ms tick 的 Native 却**第一步完全无效**，已抬到 2000ms（5 处变异全红）。真机风扇/能耗未取证 |
 | WPRO-06 | S4 | ⏳ | 组件键盘、读屏与系统适配 | WPRO-02、WPRO-03 |
 | WPRO-07 | S4 | ⏳ | 8 类官方组件与 macOS 对照 | WPRO-01～06、CAP-02 |
