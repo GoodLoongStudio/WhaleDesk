@@ -13,6 +13,7 @@
 #include "whaledesk/TodayTaskPresentation.h"
 #include "whaledesk/UiRegionState.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
+#include "whaledesk/TimeProviderSnapshot.h"
 
 #include <cstdio>
 #include <string>
@@ -80,6 +81,22 @@ whaledesk::wallpaper::NativeWeatherSnapshot WeatherSnapshot(std::int64_t observe
     weather.condition = L"晴";
     weather.observedAtUnixMs = observedAtUnixMs;
     return weather;
+}
+
+whaledesk::desktop::ClockSnapshot Clock(std::int64_t observedAtUnixMs,
+                                       std::uint16_t hour = 14,
+                                       std::uint16_t minute = 30,
+                                       std::uint16_t second = 15) {
+    whaledesk::desktop::ClockSnapshot clock;
+    clock.observedAtUnixMs = observedAtUnixMs;
+    clock.year = 2026;
+    clock.month = 11;
+    clock.day = 29;
+    clock.dayOfWeek = 6;  // Sunday
+    clock.hour = hour;
+    clock.minute = minute;
+    clock.second = second;
+    return clock;
 }
 
 TodayTaskProviderInput ProviderInput() {
@@ -334,6 +351,42 @@ int wmain() {
     Check(!offlineWeather.values.count(L"weather.available") ||
               !std::get<bool>(offlineWeather.values.at(L"weather.available")),
           "不可用时内容侧读到的是 available=false。");
+
+    // ---- 3c. 时钟 Provider:永远 Available,但必须带时间戳,有效期 1 秒 ----
+    const std::int64_t clockNow = 1700000000000;
+    const auto clock = BuildTimeProviderSnapshot(Clock(clockNow));
+    Check(clock.state == ProviderState::Available, "时钟永远是 Available —— 没有网络/缓存/取不到这回事。");
+    Check(clock.validForMs == 1000ull, "时钟有效期 1 秒:超过 1 秒没更新就该报过期。");
+    Check(clock.providerId == L"time", "providerId 是 time。");
+    Check(JudgeProviderSnapshot(clock, static_cast<std::uint64_t>(clockNow)).usable,
+          "刚读到的时钟可用。");
+    Check(JudgeProviderSnapshot(clock, static_cast<std::uint64_t>(clockNow + 999)).usable,
+          "999 毫秒时仍在有效期内。");
+    Check(!JudgeProviderSnapshot(clock, static_cast<std::uint64_t>(clockNow + 1001)).usable,
+          "1001 毫秒时已过期 —— 1 秒是边界,不是近似值。");
+    Check(clock.statusText == L"14:30:15", "statusText 是 HH:MM:SS 格式。");
+    Check(std::holds_alternative<std::int64_t>(clock.values.at(L"time.hour")) &&
+              std::get<std::int64_t>(clock.values.at(L"time.hour")) == 14,
+          "hour 进了可绑定的 values。");
+    Check(std::holds_alternative<std::int64_t>(clock.values.at(L"time.minute")) &&
+              std::get<std::int64_t>(clock.values.at(L"time.minute")) == 30,
+          "minute 进了可绑定的 values。");
+    Check(clock.values.count(L"time.date") &&
+              std::get<std::wstring>(clock.values.at(L"time.date")) == L"2026-11-29",
+          "date 进了可绑定的 values。");
+    Check(clock.values.count(L"time.dayOfWeek") &&
+              std::get<std::wstring>(clock.values.at(L"time.dayOfWeek")) == L"周日",
+          "dayOfWeek 进了可绑定的 values(中文简称)。");
+
+    // 没有观察时间:时钟也不会变成 Offline/Failed —— 它仍然是 Available,
+    // 但 statusText 会点明"缺少观察时间",Judge 会判不可用。
+    const auto timelessClock = BuildTimeProviderSnapshot(Clock(0));
+    Check(timelessClock.state == ProviderState::Available,
+          "时钟没有时间戳时仍然是 Available(时钟不存在'取不到'这回事)。");
+    Check(timelessClock.statusText.find(L"观察时间") != std::wstring::npos,
+          "并且 statusText 点明缺的是观察时间。");
+    Check(!JudgeProviderSnapshot(timelessClock, static_cast<std::uint64_t>(clockNow)).usable,
+          "无观察时间的时钟不可用。");
 
     // ---- 4. 动作走注册表唯一入口 ----
     WidgetActionRegistry taskRegistry;

@@ -197,6 +197,10 @@ set(WHALEDESK_CORE_SOURCES
     # CAP-05:天气 Provider 的六态快照。纯逻辑(不 import Windows 头),于是
     # "无时间戳不算新鲜""离线与数据坏不合并"能在本机真验。
     desktop/widgets/WeatherProviderSnapshot.cpp
+    # CAP-05:时钟 Provider 的快照 builder。纯逻辑(不 import Windows 头),
+    # 与天气 Provider 同一口径:永远 Available,但必须带 observedAtUnixMs,
+    # 于是"没有时间戳就不能判断新鲜"这条契约对时钟同样适用。
+    desktop/widgets/TimeProviderSnapshot.cpp
     # UX-05:空/加载/错误/离线/撤销的统一判定(文案、可操作性、要不要给重试)。
     # 纯逻辑,于是"空不给重试"与"五态互不相等"能在本机真验。
     desktop/widgets/UiRegionState.cpp
