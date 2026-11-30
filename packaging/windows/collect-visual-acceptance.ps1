@@ -211,8 +211,8 @@ function Get-WhaleDesKSurfaceSnapshot {
             continue
         }
 
-        [uint32]$pid = 0
-        [void][WhaleDesKAcceptanceNative]::GetWindowThreadProcessId($hwnd, [ref]$pid)
+        [uint32]$windowPid = 0
+        [void][WhaleDesKAcceptanceNative]::GetWindowThreadProcessId($hwnd, [ref]$windowPid)
         $parent = [WhaleDesKAcceptanceNative]::GetParent($hwnd)
         $parentClass = if ($parent -ne [IntPtr]::Zero) { Get-WindowClass $parent } else { '' }
         $role = Get-WindowPropertyInt $hwnd 'WhaleDesK.WebSurface.Role'
@@ -221,7 +221,7 @@ function Get-WhaleDesKSurfaceSnapshot {
             hwnd = ('0x{0:X}' -f $hwnd.ToInt64())
             class = $class
             title = Get-WindowTextSafe $hwnd
-            processId = $pid
+            processId = $windowPid
             visible = [WhaleDesKAcceptanceNative]::IsWindowVisible($hwnd)
             dpi = [WhaleDesKAcceptanceNative]::GetDpiForWindow($hwnd)
             rect = Get-WindowRectObject $hwnd
