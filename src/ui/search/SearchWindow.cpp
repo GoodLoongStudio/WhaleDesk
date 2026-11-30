@@ -6,6 +6,7 @@
 #include "whaledesk/WhaleFileSearchNotice.h"
 #include "whaledesk/WhaleGozRecovery.h"
 #include "whaledesk/WhaleSearchIsolationPolicy.h"
+#include "whaledesk/WallpaperPerformancePolicy.h"
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/SettingsCenterWindow.h"
 #include "whaledesk/StartupManager.h"
@@ -31,6 +32,8 @@ constexpr int kCaretTimerId = 2;
 constexpr int kFirstRunTimerId = 3;
 // 任务栏重建后托盘图标的延迟重试。见 WhaleSearchIsolationPolicy。
 constexpr int kTrayRestoreTimerId = 4;
+// 前台全屏迟滞:连续 3 个 530ms tick 同向才翻转锁存态,避免边界抖动。
+constexpr int kFullscreenConfirmTicks = 3;
 
 // 本产品的其它顶层窗口类名。设置中心/壁纸库在另一个进程里,WM_ACTIVATE 时
 // 不能用 GetCurrentProcessId 认出它们 —— 但用户只是从搜索切到自己的设置页,
@@ -390,6 +393,88 @@ bool SearchWindow::SelfTest() {
            ShellIconSelfTest() && inputProxyWorks && pixelAlphaWindow;
 }
 
+// 搜索框 z-order 动态重锚。所有调用点都是一次"锚定事件",所以
+// hasAnchorEvent=true;退出中由 DecideSearchZAnchor 统一裁决为 Untouched。
+void SearchWindow::ReanchorZOrder(bool userInvoked, bool desktopIsForeground) {
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
+
+    const HWND foreground = GetForegroundWindow();
+    bool foregroundFullscreen = false;
+    bool foregroundMaximized = false;
+    if (foreground && IsWindow(foreground) &&
+        !wallpaper::IsIgnoredForeground(foreground, hwnd_, nullptr)) {
+        // 与 WallpaperPerformancePolicy::Evaluate 完全相同的全屏口径。
+        foregroundFullscreen = wallpaper::ForegroundCoversMonitor(foreground);
+        foregroundMaximized = !foregroundFullscreen && IsZoomed(foreground) != FALSE;
+    }
+    // 异步轮询的迟滞锁存未否定期间保守视为全屏:宁可晚升级,绝不压住全屏/游戏。
+    foregroundFullscreen = foregroundFullscreen || fullscreenLatched_;
+
+    const search_isolation::SearchZAnchorInput input{
+        .appExiting = exiting_,
+        .hasAnchorEvent = true,
+        .foregroundFullscreen = foregroundFullscreen,
+        .foregroundMaximized = foregroundMaximized,
+        .userInvoked = userInvoked,
+        .desktopIsForeground = desktopIsForeground,
+    };
+    const search_isolation::SearchZTarget target =
+        search_isolation::DecideSearchZAnchor(input);
+
+    // verify-first:目标没变就不发 SetWindowPos —— 530ms 轮询不得造成闪烁。
+    if (target == currentZTarget_) return;
+    currentZTarget_ = target;
+
+    HWND insertAfter = nullptr;
+    switch (target) {
+    case search_isolation::SearchZTarget::DesktopTopmost:
+        insertAfter = HWND_TOPMOST;
+        break;
+    case search_isolation::SearchZTarget::NormalTop:
+        insertAfter = HWND_TOP;
+        break;
+    case search_isolation::SearchZTarget::Yield:
+        // 绝不用 HWND_BOTTOM:那会掉到桌面带子下面,等于"搜索框又消失了"。
+        insertAfter = HWND_NOTOPMOST;
+        break;
+    case search_isolation::SearchZTarget::Untouched:
+    default:
+        return;
+    }
+    SetWindowPos(hwnd_, insertAfter, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+// 复用壁纸目标的全屏口径并加迟滞:连续 N tick 同向才翻转锁存态。
+// 返回值是翻转后的锁存态,供 WM_TIMER 判断是否需要重新裁决层级。
+bool SearchWindow::PollForegroundFullscreen() {
+    const HWND foreground = GetForegroundWindow();
+    bool detected = false;
+    if (foreground && IsWindow(foreground) &&
+        !wallpaper::IsIgnoredForeground(foreground, hwnd_, nullptr)) {
+        detected = wallpaper::ForegroundCoversMonitor(foreground);
+    }
+
+    if (detected) {
+        fullscreenConfirmTicks_ = fullscreenConfirmTicks_ < 0
+                                      ? 1
+                                      : std::min(fullscreenConfirmTicks_ + 1,
+                                                 kFullscreenConfirmTicks);
+        if (fullscreenConfirmTicks_ >= kFullscreenConfirmTicks) {
+            fullscreenLatched_ = true;
+        }
+    } else {
+        fullscreenConfirmTicks_ = fullscreenConfirmTicks_ > 0
+                                      ? -1
+                                      : std::max(fullscreenConfirmTicks_ - 1,
+                                                 -kFullscreenConfirmTicks);
+        if (fullscreenConfirmTicks_ <= -kFullscreenConfirmTicks) {
+            fullscreenLatched_ = false;
+        }
+    }
+    return fullscreenLatched_;
+}
+
 void SearchWindow::ShowAndFocus() {
     if (!currentQuery_.empty() || !results_.empty()) SetExpanded(true);
     // Search is a transient launcher, not a document window. Re-anchor it to the
@@ -397,8 +482,7 @@ void SearchWindow::ShowAndFocus() {
     // coordinates / monitor changes cannot leave it stuck off-centre.
     PositionWindow();
     ShowWindow(hwnd_, SW_SHOWNORMAL);
-    SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ReanchorZOrder(/*userInvoked=*/true, /*desktopIsForeground=*/false);
     SetForegroundWindow(hwnd_);
     SetFocus(edit_);
     SendMessageW(edit_, EM_SETSEL, 0, -1);
@@ -604,10 +688,9 @@ void SearchWindow::RestoreVisibilityAfterShowDesktop() {
 
     if (!search_isolation::ShouldRestoreVisibility(decisionInput)) return;
 
-    // SW_SHOWNORMAL 同时解除最小化;SWP_NOACTIVATE 保证不抢焦点。
+    // SW_SHOWNORMAL 同时解除最小化;重锚走统一裁决,全程不抢焦点。
     ShowWindow(hwnd_, SW_SHOWNORMAL);
-    SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ReanchorZOrder(/*userInvoked=*/false, /*desktopIsForeground=*/true);
     whaledesk::log::Info(
         L"SearchWindow",
         L"检测到显示桌面导致搜索栏被隐藏,已自动恢复显示(不抢焦点)。");
@@ -850,6 +933,8 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         trayRestoreFailures_ = 0;
         taskbarRebuildPending_ = true;
         RestoreTrayAfterTaskbarRebuild();
+        // Explorer 重建会重排顶层窗口;托盘恢复后顺带重锚搜索框层级。
+        ReanchorZOrder(false, false);
         return 0;
     }
 
@@ -967,10 +1052,17 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             RestoreTrayAfterTaskbarRebuild();
             return 0;
         }
-        if (wParam == kCaretTimerId && editFocused_) {
-            caretVisible_ = !caretVisible_;
-            Draw();
-            return 0;
+        if (wParam == kCaretTimerId) {
+            // 复用 530ms caret timer 轮询前台全屏;只有锁存翻转才重锚,
+            // ReanchorZOrder 的 verify-first 会挡掉无变化的 SetWindowPos。
+            const bool wasLatched = fullscreenLatched_;
+            const bool nowLatched = PollForegroundFullscreen();
+            if (nowLatched != wasLatched) ReanchorZOrder(false, false);
+            if (editFocused_) {
+                caretVisible_ = !caretVisible_;
+                Draw();
+                return 0;
+            }
         }
         break;
 
@@ -1039,6 +1131,8 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
     case WM_DISPLAYCHANGE:
         PositionWindow();
         Draw();
+        // 显示器拓扑变化后按当前前台重新裁决层级。
+        ReanchorZOrder(false, false);
         return 0;
 
     case WM_SIZE:
