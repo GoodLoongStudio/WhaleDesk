@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
 
-const searchWindow = fs.readFileSync("src/ui/search/SearchWindow.cpp", "utf8");
-const goz = fs.readFileSync("src/search/GozSearch.cpp", "utf8");
+const searchWindow = fs.readFileSync("src/ui/search/SearchWindow.cpp", "utf8").replace(/\r\n/g, "\n");
+const goz = fs.readFileSync("src/search/GozSearch.cpp", "utf8").replace(/\r\n/g, "\n");
 
 assert.ok(
   searchWindow.includes("GetCursorPos(&cursor)") &&

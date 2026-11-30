@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
 
-const read = (p) => fs.readFileSync(p, "utf8");
+const read = (p) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 
 // Two more surfaces where a click was dropped in silence, found by surveying rather than
 // by reading the code I had just written.

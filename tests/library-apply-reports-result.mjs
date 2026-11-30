@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
 
-const read = (p) => fs.readFileSync(p, "utf8");
+const read = (p) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const lib = read("src/ui/wallpaper/WallpaperLibraryWindowV2.cpp");
 
 // Applying a wallpaper is the product's core action, and ApplySelected logged the
@@ -21,8 +21,13 @@ const apply = lib.slice(
 
 assert.match(apply, /applied = result\.success;/,
   "ApplySelected must record whether the apply actually succeeded");
-assert.match(apply, /if \(!applied\) \{[\s\S]*?SetStatus\(failure\.empty\(\) \? L"应用壁纸失败。" : failure\);/,
-  "a failed apply must report the real failure, not a fixed success string");
+// The failure text is staged into `statusText` because the monitor-apply path
+// may refine it with a restore plan; the invariant is that the real failure is
+// the fallback and that this staged text is what reaches the status line.
+assert.match(apply, /std::wstring statusText = failure\.empty\(\) \? L"应用壁纸失败。" : failure;/,
+  "a failed apply must seed the status text with the real failure, not a fixed success string");
+assert.match(apply, /SetStatus\(statusText\);/,
+  "the staged failure text must be what the status line shows");
 assert.match(apply, /if \(!applied\) \{[\s\S]*?MessageBeep\(MB_ICONERROR\)/,
   "a failed apply must be audible, not silent");
 assert.match(apply, /if \(applied && library\) library->MarkUsed/,
@@ -53,7 +58,9 @@ assert.match(apply, /applied = failure\.empty\(\);/,
 // Both paths must land on the same reporting, or one of them is the silent one again.
 // The initialiser is excluded: `bool applied = true;` on the declaration line is not an
 // assignment to a result, and counting it would make this test pass for the wrong reason.
-const assignments = [...apply.matchAll(/(?<!bool )applied = ([^;]+);/g)].map((m) => m[1].trim());
+// So is `inputs.applied = false;` -- that field belongs to ApplyRestoreInputs (the
+// monitor-apply rollback), a different object from the wallpaper result tracked here.
+const assignments = [...apply.matchAll(/(?<!bool )(?<!\.)applied = ([^;]+);/g)].map((m) => m[1].trim());
 assert.equal(assignments.length, 2,
   `both the callback and the DesktopControl path must set \`applied\` from a result;`
   + ` found ${assignments.length}: ${assignments.join(", ")}`);

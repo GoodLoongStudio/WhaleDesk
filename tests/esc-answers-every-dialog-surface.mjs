@@ -70,7 +70,7 @@ const walk = (dir) => {
     if (entry.name === ".git" || entry.name === "node_modules") continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) walk(full);
-    else if (/\.(cpp|inc|h)$/.test(entry.name)) allSources.push(path.relative(root, full));
+    else if (/\.(cpp|inc|h)$/.test(entry.name)) allSources.push(path.relative(root, full).split(path.sep).join('/'));
   }
 };
 walk(path.join(root, "src"));

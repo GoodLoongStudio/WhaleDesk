@@ -35,11 +35,19 @@ assert.match(
   "window creation must restore history before falling back to a new greeting",
 );
 
-assert.match(
-  creator,
-  /PopulateApiProfiles\(\);\s*InitializeConversation\(\);\s*LoadSkill\(\);/,
-  "CreateControls must not call ResetSession, because opening a window is not a new conversation",
+// CreateControls legitimately slots RestoreDraft() (wrapped in try/catch so a
+// corrupt draft cannot block opening the window) between the profile/conversation
+// setup and LoadSkill(). The invariant is their order plus the absence of a
+// ResetSession on this window-open path -- not that the three calls are adjacent.
+const openSequence = creator.slice(
+  creator.indexOf("PopulateApiProfiles();"),
+  creator.indexOf("LoadSkill();", creator.indexOf("PopulateApiProfiles();")),
 );
+assert.match(openSequence, /^PopulateApiProfiles\(\);/);
+assert.match(openSequence, /InitializeConversation\(\);/);
+assert.match(openSequence, /RestoreDraft\(\);/);
+assert.doesNotMatch(openSequence, /ResetSession\(\);/,
+  "CreateControls must not call ResetSession, because opening a window is not a new conversation");
 
 assert.match(
   creator,

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
 
-const read = (p) => fs.readFileSync(p, "utf8");
+const read = (p) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const api = read("src/ui/settings/DesktopAiSettingsPage.cpp");
 
 // Tab order is Z-order for sibling child windows, and Z-order is creation order unless

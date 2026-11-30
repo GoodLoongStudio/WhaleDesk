@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
 
-const read = (p) => fs.readFileSync(p, "utf8");
+const read = (p) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const engine = read("src/desktop/wallpaper/legacy/WallpaperEngine.cpp");
 const automation = read("src/ui/automation/WallpaperAutomationWindow.cpp");
 const rules = read("src/ui/automation/WallpaperApplicationRulesWindow.cpp");

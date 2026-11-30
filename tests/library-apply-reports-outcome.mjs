@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
 
-const read = (p) => fs.readFileSync(p, "utf8");
+const read = (p) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const header = read("src/include/whaledesk/WallpaperLibraryWindow.h");
 const library = read("src/ui/wallpaper/WallpaperLibraryWindowV2.cpp");
 const engine = read("src/desktop/wallpaper/legacy/WallpaperEngine.cpp");
@@ -75,8 +75,13 @@ assert.match(apply, /if \(applied && library\) library->MarkUsed\(selected->id, 
   "MarkUsed must stay guarded by `applied` -- a failed apply must not enter the recency view");
 
 // And the failure path that now becomes reachable must still exist.
-assert.match(apply, /if \(!applied\) \{[\s\S]*?SetStatus\(failure\.empty\(\) \? L"应用壁纸失败。" : failure\);[\s\S]*?MessageBeep\(MB_ICONERROR\)/,
-  "the engine-path failure must land on the status line and beep like every other one");
+// The failure text is staged into `statusText` (the monitor path may append a
+// restore plan before showing it). The invariant is unchanged: the real failure
+// seeds that text, it reaches the status line, and the failure is audible.
+assert.match(apply, /std::wstring statusText = failure\.empty\(\) \? L"应用壁纸失败。" : failure;/,
+  "the engine-path failure must seed the status text with the real reason");
+assert.match(apply, /if \(!applied\) \{[\s\S]*?SetStatus\(statusText\);[\s\S]*?MessageBeep\(MB_ICONERROR\)/,
+  "the staged failure must land on the status line and beep like every other one");
 
 // --- the engine must return something usable on every path --------------
 const engineApply = bodyOf(engine, "std::wstring ApplyLibraryItem(const whaledesk::wallpaper::WallpaperLibraryItem& item, const std::wstring& targetMonitorId) {");

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
 
-const read = (path) => fs.readFileSync(path, "utf8");
+const read = (path) => fs.readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 
 const profiles = read("src/include/whaledesk/ApiRuntimeProfile.h");
 const agentHeader = read("src/include/whaledesk/L3Agent.h");
