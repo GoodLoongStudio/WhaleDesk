@@ -124,7 +124,7 @@ inline WrapResult WrapText(const WrapInput& in, const CharWidthFn& charWidth) {
 
     for (std::size_t index = 0; index < in.text.size();) {
         const wchar_t ch = in.text[index];
-        const float chWidth = MeasureChar(charWidth, ch);
+        const float chWidth = text_overflow_detail::MeasureChar(charWidth, ch);
         if (line.empty() || lineWidth + chWidth <= maxWidth) {
             // ç¬¬ 3 æ¡ä¸ç¬¬ 4 æ¡é½è½å¨è¿ä¸ªåæ¯é:æ¾å¾ä¸å°±æ¾,æèè¿ä¸è¡è¿æ¯ç©ºç
             // ââ ç©ºè¡ä¸çåä¸ªå­å½¢æ è·¯å¯éã
@@ -146,9 +146,9 @@ inline WrapResult WrapText(const WrapInput& in, const CharWidthFn& charWidth) {
 
     if (result.truncated) {
         // ç¬¬ 5 æ¡:çç¥å·èªå·±ä¹è¦å å®½åº¦ãè£åªåªåä¸å¢,æä»¥å¾ªç¯å¿ç¶ç»æ­¢ã
-        const float ellipsisWidth = MeasureChar(charWidth, kTextOverflowEllipsis);
+        const float ellipsisWidth = text_overflow_detail::MeasureChar(charWidth, kTextOverflowEllipsis);
         while (!line.empty() && lineWidth + ellipsisWidth > maxWidth) {
-            lineWidth -= MeasureChar(charWidth, line.back());
+            lineWidth -= text_overflow_detail::MeasureChar(charWidth, line.back());
             line.pop_back();
         }
         line.push_back(kTextOverflowEllipsis);
