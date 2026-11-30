@@ -144,4 +144,42 @@ inline bool IsShowDesktopSignature(bool windowMinimized, bool desktopIsForegroun
     return windowMinimized || desktopIsForeground;
 }
 
+// ---------------------------------------------------------------------------
+// 搜索框 z-order 分层裁决(Tiered Anchoring)
+//
+// 只保留 HWND_TOP 会让搜索框被任何后来激活的普通顶层窗口盖住;但静态加
+// WS_EX_TOPMOST 又会让搜索栏永远压在别人的全屏/游戏之上(见本文件 :116)。
+// 因此把层级选择提成纯逻辑:桌面场景升级 TOPMOST,前台全屏/游戏时主动
+// 降级 NOTOPMOST,其余情况只做普通顶层置顶或干脆不碰。
+//
+// 顺序即优先级(short-circuit)。注意 appExiting / 无锚定事件排在 fullscreen
+// 之前:这两种情况根本不触碰 z-order,也与"永不升级压住全屏"不冲突。
+// ---------------------------------------------------------------------------
+enum class SearchZTarget {
+    Untouched,       // 无事件/退出中 —— 不碰 z-order(幂等)
+    NormalTop,       // HWND_TOP —— 普通顶层组置顶
+    DesktopTopmost,  // HWND_TOPMOST —— 桌面场景且无全屏/游戏
+    Yield,           // HWND_NOTOPMOST —— 前台全屏/游戏,主动让位
+};
+
+struct SearchZAnchorInput {
+    bool appExiting{false};
+    bool hasAnchorEvent{false};
+    bool foregroundFullscreen{false};
+    bool foregroundMaximized{false};
+    bool userInvoked{false};
+    bool desktopIsForeground{false};
+};
+
+inline SearchZTarget DecideSearchZAnchor(const SearchZAnchorInput& input) noexcept {
+    if (input.appExiting) return SearchZTarget::Untouched;
+    if (!input.hasAnchorEvent) return SearchZTarget::Untouched;
+    // 核心不变量:全屏/游戏判定先于所有升级规则 —— 任何组合都不会 DesktopTopmost。
+    if (input.foregroundFullscreen) return SearchZTarget::Yield;
+    if (input.desktopIsForeground) return SearchZTarget::DesktopTopmost;
+    if (input.userInvoked) return SearchZTarget::DesktopTopmost;
+    if (input.foregroundMaximized) return SearchZTarget::NormalTop;
+    return SearchZTarget::NormalTop;
+}
+
 } // namespace whaledesk::search_isolation

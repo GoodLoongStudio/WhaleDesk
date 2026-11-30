@@ -8,35 +8,9 @@
 namespace whaledesk::wallpaper {
 namespace {
 
-bool IsWhaleDesKWindowClass(const wchar_t* className) {
-    if (!className || !*className) return false;
-    constexpr wchar_t prefix[] = L"WhaleDesK.Native.";
-    return wcsncmp(className, prefix, std::size(prefix) - 1) == 0;
-}
-
-bool IsIgnoredForeground(HWND foreground, HWND wallpaperWindow, HWND settingsWindow) {
-    if (!foreground || foreground == wallpaperWindow || foreground == settingsWindow || IsIconic(foreground)) return true;
-
-    wchar_t className[128]{};
-    GetClassNameW(foreground, className, static_cast<int>(std::size(className)));
-    return IsWhaleDesKWindowClass(className) ||
-           _wcsicmp(className, L"Progman") == 0 ||
-           _wcsicmp(className, L"WorkerW") == 0 ||
-           _wcsicmp(className, L"Shell_TrayWnd") == 0;
-}
-
-bool ForegroundCoversMonitor(HWND foreground) {
-    RECT windowRect{};
-    if (!GetWindowRect(foreground, &windowRect)) return false;
-    const HMONITOR monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO info{sizeof(info)};
-    if (!GetMonitorInfoW(monitor, &info)) return false;
-    constexpr LONG tolerance = 4;
-    return windowRect.left <= info.rcMonitor.left + tolerance &&
-           windowRect.top <= info.rcMonitor.top + tolerance &&
-           windowRect.right >= info.rcMonitor.right - tolerance &&
-           windowRect.bottom >= info.rcMonitor.bottom - tolerance;
-}
+// IsWhaleDesKWindowClass / IsIgnoredForeground / ForegroundCoversMonitor
+// 已提升为 WallpaperPerformancePolicy.h 中的 header-only inline free function,
+// 供 T03 的 SearchWindow.cpp 跨可执行目标复用;判定算法保持原样。
 
 bool BatterySaverEnabled() {
     SYSTEM_POWER_STATUS status{};

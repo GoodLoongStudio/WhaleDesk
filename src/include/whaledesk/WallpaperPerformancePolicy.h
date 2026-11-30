@@ -1,9 +1,49 @@
 #pragma once
 
 #include <windows.h>
+#include <cwchar>
+#include <iterator>
 #include <string>
 
 namespace whaledesk::wallpaper {
+
+// 前台全屏检测的可复用口径。
+//
+// 这几个 helper 原先是 WallpaperPerformancePolicy.cpp 匿名 namespace 里的
+// static 函数。SearchWindow.cpp 与 WallpaperPerformancePolicy.cpp 属于两个
+// 不同的可执行目标(WhaleDesK / WhaleDesKWallpaper),跨目标出库会 LNK2019,
+// 所以这里做成 header-only inline:判定逻辑逐字保留(4px 容差、
+// MonitorFromWindow、忽略自家/桌面窗口、IsIconic 排除),两个目标各编一份,
+// 行为完全一致。T03 的搜索框 z-order 让位判定直接复用,避免两套标准。
+inline bool IsWhaleDesKWindowClass(const wchar_t* className) {
+    if (!className || !*className) return false;
+    constexpr wchar_t prefix[] = L"WhaleDesK.Native.";
+    return wcsncmp(className, prefix, std::size(prefix) - 1) == 0;
+}
+
+inline bool IsIgnoredForeground(HWND foreground, HWND wallpaperWindow, HWND settingsWindow) {
+    if (!foreground || foreground == wallpaperWindow || foreground == settingsWindow || IsIconic(foreground)) return true;
+
+    wchar_t className[128]{};
+    GetClassNameW(foreground, className, static_cast<int>(std::size(className)));
+    return IsWhaleDesKWindowClass(className) ||
+           _wcsicmp(className, L"Progman") == 0 ||
+           _wcsicmp(className, L"WorkerW") == 0 ||
+           _wcsicmp(className, L"Shell_TrayWnd") == 0;
+}
+
+inline bool ForegroundCoversMonitor(HWND foreground) {
+    RECT windowRect{};
+    if (!GetWindowRect(foreground, &windowRect)) return false;
+    const HMONITOR monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{sizeof(info)};
+    if (!GetMonitorInfoW(monitor, &info)) return false;
+    constexpr LONG tolerance = 4;
+    return windowRect.left <= info.rcMonitor.left + tolerance &&
+           windowRect.top <= info.rcMonitor.top + tolerance &&
+           windowRect.right >= info.rcMonitor.right - tolerance &&
+           windowRect.bottom >= info.rcMonitor.bottom - tolerance;
+}
 
 enum class PerformanceAction {
     Normal = 0,

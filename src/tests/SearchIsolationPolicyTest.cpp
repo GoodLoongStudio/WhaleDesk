@@ -154,6 +154,76 @@ void TestShowDesktopSignature() {
     Check(!IsShowDesktopSignature(true, true, true), "退出中 -> 不算 show-desktop");
 }
 
+void TestSearchZAnchor() {
+    // 表驱动:{场景, 输入, 期望}。顺序即优先级,逐条规则与典型组合都钉住。
+    struct Case {
+        const char* what;
+        SearchZAnchorInput in;
+        SearchZTarget expected;
+    };
+    const Case cases[] = {
+        {"规则2:无锚定事件 -> 不碰 z-order",
+         {false, false, false, false, false, false}, SearchZTarget::Untouched},
+        {"规则1:退出中最优先(即使全屏+桌面+用户唤出) -> 不碰 z-order",
+         {true, true, true, true, true, true}, SearchZTarget::Untouched},
+        {"规则1 压过规则2:退出中且无事件仍不碰",
+         {true, false, false, false, false, false}, SearchZTarget::Untouched},
+        {"规则3:前台全屏 -> Yield(永不升级)",
+         {false, true, true, false, false, false}, SearchZTarget::Yield},
+        {"规则3 压过规则4/5:全屏+桌面+用户唤出仍让位",
+         {false, true, true, false, true, true}, SearchZTarget::Yield},
+        {"规则3 压过规则6:全屏+最大化仍让位",
+         {false, true, true, true, false, false}, SearchZTarget::Yield},
+        {"规则2 压过规则3:全屏但无锚定事件 -> 不碰",
+         {false, false, true, false, false, false}, SearchZTarget::Untouched},
+        {"规则4:桌面在前台 -> DesktopTopmost",
+         {false, true, false, false, false, true}, SearchZTarget::DesktopTopmost},
+        {"规则4 压过规则6:桌面+最大化 -> DesktopTopmost",
+         {false, true, false, true, false, true}, SearchZTarget::DesktopTopmost},
+        {"规则5:用户唤出 -> DesktopTopmost",
+         {false, true, false, false, true, false}, SearchZTarget::DesktopTopmost},
+        {"规则5 压过规则6:用户唤出+最大化 -> DesktopTopmost",
+         {false, true, false, true, true, false}, SearchZTarget::DesktopTopmost},
+        {"规则4 压过规则5:桌面+用户唤出 -> DesktopTopmost",
+         {false, true, false, false, true, true}, SearchZTarget::DesktopTopmost},
+        {"规则6:前台最大化 -> NormalTop",
+         {false, true, false, true, false, false}, SearchZTarget::NormalTop},
+        {"规则7:只有锚定事件 -> NormalTop",
+         {false, true, false, false, false, false}, SearchZTarget::NormalTop},
+    };
+    for (const Case& c : cases) {
+        Check(DecideSearchZAnchor(c.in) == c.expected, c.what);
+    }
+}
+
+void TestNeverCoversFullscreen() {
+    // 反空洞不变量:foregroundFullscreen=true 时穷举其余 5 个布尔字段(2^5=32)。
+    // 裁决必须永不返回 DesktopTopmost/NormalTop —— 搜索栏绝不压在全屏/游戏之上。
+    // 注意:规则1(appExiting)与规则2(!hasAnchorEvent)先于全屏判定,这两类组合
+    // 的合法结果是 Untouched(压根不碰 z-order),不是 Yield;所以严格断言 Yield
+    // 只对"确实需要锚定"的 8 种组合成立。
+    for (unsigned mask = 0; mask < 32u; ++mask) {
+        SearchZAnchorInput in;
+        in.appExiting = (mask & 1u) != 0u;
+        in.hasAnchorEvent = (mask & 2u) != 0u;
+        in.foregroundMaximized = (mask & 4u) != 0u;
+        in.userInvoked = (mask & 8u) != 0u;
+        in.desktopIsForeground = (mask & 16u) != 0u;
+        in.foregroundFullscreen = true;
+
+        const SearchZTarget target = DecideSearchZAnchor(in);
+        Check(target != SearchZTarget::DesktopTopmost && target != SearchZTarget::NormalTop,
+              "反空洞:前台全屏时任何组合都不得升级(永不压全屏/游戏)");
+        if (!in.appExiting && in.hasAnchorEvent) {
+            Check(target == SearchZTarget::Yield,
+                  "反空洞:前台全屏且需锚定时必须主动让位 Yield");
+        } else {
+            Check(target == SearchZTarget::Untouched,
+                  "反空洞:全屏但退出中/无事件 -> 不碰 z-order");
+        }
+    }
+}
+
 // 反空洞自检:如果实现被替换成常量,下面这些必须失败。
 void TestAntiHollow() {
     // 若 DecideTrayRestore 恒返回全 false,TaskbarCreated 路径会失败。
@@ -207,6 +277,8 @@ int wmain() {
     TestDeactivateIsolation();
     TestVisibilityRestore();
     TestShowDesktopSignature();
+    TestSearchZAnchor();
+    TestNeverCoversFullscreen();
     TestAntiHollow();
 
     std::printf("SearchIsolationPolicyTest: %d checks, %d failures\n",
