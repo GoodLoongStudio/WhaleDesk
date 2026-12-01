@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 
 const read = (p) => fs.readFileSync(p, "utf8");
 const bridgeHeader = read("src/include/whaledesk/ContentCreatorBridge.h");
-const bridge = read("src/desktop/control/ContentCreatorBridge.cpp");
-const search = read("src/ui/search/SearchWindow.cpp");
+const bridge = read("src/desktop/control/ContentCreatorBridge.cpp").replace(/\r\n/g, "\n");
+const search = read("src/ui/search/SearchWindow.cpp").replace(/\r\n/g, "\n");
 const creator = read("src/ui/ai/ContentCreatorDialog.cpp");
 
 // Cross-process open must ACK/queue only. Creator construction performs API,
@@ -15,10 +15,20 @@ assert.match(bridge, /SendMessageTimeoutW\([\s\S]*openMessage[\s\S]*kContentCrea
 assert.match(search, /message == creatorOpenMessage[\s\S]*PostMessageW\([\s\S]*kDeferredOpenCreatorMessage[\s\S]*return creator::kContentCreatorOpenAck;/,
   "v2 IPC must queue creator creation and ACK before doing heavy initialization");
 
-const copyAt = search.indexOf("case WM_COPYDATA:");
+// T04:创作 COPYDATA 分支已从 hwnd_ 的 switch 搬到 HelperProc(带子窗口
+// FindWindowW 不可达)。先在 helper 函数体内定位,不要再拿 hwnd_ 里的
+// "case WM_DISPLAYCHANGE:" 当边界 —— 那个 WM_COPYDATA 现在只处理 gozd 结果。
+const helperAt = search.indexOf("LRESULT CALLBACK SearchWindow::HelperProc");
+assert.notStrictEqual(helperAt, -1);
+const helperTail = search.slice(helperAt);
+const helperEnd = helperTail.search(
+  /\n(?:LRESULT CALLBACK|void SearchWindow::|WNDCLASSEXW|bool SearchWindow::)/);
+assert.ok(helperEnd > 0);
+const helperProc = helperTail.slice(0, helperEnd);
+const copyAt = helperProc.search(
+  /(?:case WM_COPYDATA:|if \(message == WM_COPYDATA\))/);
 assert.notStrictEqual(copyAt, -1);
-const copyEnd = search.indexOf("case WM_DISPLAYCHANGE:", copyAt);
-const copyBlock = search.slice(copyAt, copyEnd);
+const copyBlock = helperProc.slice(copyAt);
 assert.match(copyBlock, /PostMessageW\([\s\S]*kDeferredOpenCreatorMessage/,
   "legacy WM_COPYDATA must also be converted to deferred creator creation");
 assert.doesNotMatch(copyBlock, /OpenContentCreator\(/,

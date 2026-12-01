@@ -8,9 +8,9 @@ const panel = read("src/ui/ai/ConversationPanel.cpp");
 const panelImpl = read("src/ui/ai/ConversationPanelImpl.inc");
 const creator = read("src/ui/ai/ContentCreatorDialog.cpp");
 const creatorHeader = read("src/include/whaledesk/ContentCreatorDialog.h");
-const search = read("src/ui/search/SearchWindow.cpp");
+const search = read("src/ui/search/SearchWindow.cpp").replace(/\r\n/g, "\n");
 const searchHeader = read("src/include/whaledesk/SearchWindow.h");
-const bridge = read("src/desktop/control/ContentCreatorBridge.cpp");
+const bridge = read("src/desktop/control/ContentCreatorBridge.cpp").replace(/\r\n/g, "\n");
 const library = read("src/ui/wallpaper/WallpaperLibraryWindowV2.cpp");
 const wallpaperSkill = read("skills/wallpaper-content/SKILL.md");
 const widgetSkill = read("skills/widget-content/SKILL.md");
@@ -157,14 +157,30 @@ assert.match(searchHeader, /bool OpenContentCreator\(creator::ContentCreatorKind
   "deferred creator opening must retain a real success/failure result inside the host");
 assert.match(search, /case kDeferredOpenCreatorMessage:[\s\S]*OpenContentCreator\(kind\)/,
   "actual creator construction must happen later in the host message loop");
-assert.match(search, /case WM_COPYDATA:[\s\S]*PostMessageW\([\s\S]*kDeferredOpenCreatorMessage[\s\S]*return TRUE;/,
+// T04:搜索窗挂带后是 Explorer 带父窗口的子窗口,FindWindowW 枚举不到 ——
+// 创作 IPC 的跨进程入口已整体搬到 HelperProc。把检查范围收缩到 helper 函数体,
+// 而不是继续在 hwnd_ 的 switch 里找那个已经迁走的 case。
+const helperAt = search.indexOf("LRESULT CALLBACK SearchWindow::HelperProc");
+assert.notStrictEqual(helperAt, -1,
+  "T04: the helper window must own the cross-process IPC entry point");
+const helperTail = search.slice(helperAt);
+const helperEnd = helperTail.search(
+  /\n(?:LRESULT CALLBACK|void SearchWindow::|WNDCLASSEXW|bool SearchWindow::)/);
+assert.ok(helperEnd > 0, "helper procedure must have a verifiable boundary");
+const helperProc = helperTail.slice(0, helperEnd);
+// helper 用 if 链(wParam/lParam 直接可读),hwnd_ 用 switch —— 两种写法都认,
+// 但"必须异步排队 + 立即 ACK"与"绝不同步构造"两条强度一点不放松。
+assert.match(helperProc,
+  /(?:case WM_COPYDATA:|if \(message == WM_COPYDATA\))[\s\S]*PostMessageW\([\s\S]*kDeferredOpenCreatorMessage[\s\S]*return TRUE;/,
   "legacy WM_COPYDATA must queue creator construction and ACK immediately");
-assert.doesNotMatch(
-  search.slice(search.indexOf("case WM_COPYDATA:"), search.indexOf("case WM_DISPLAYCHANGE:")),
-  /OpenContentCreator\(/,
+assert.doesNotMatch(helperProc, /OpenContentCreator\(|ShowContentCreatorDialog\(/,
   "cross-process WM_COPYDATA must never synchronously construct the creator window");
-assert.match(bridge, /const HWND running = FindWindowW\(kSearchWindowClass, nullptr\);[\s\S]*if \(running\) \{[\s\S]*if \(SendToRunningApp\(kind\)\) return true;[\s\S]*return false;/,
+assert.match(bridge, /const HWND running = FindWindowW\(search_band::kSearchBandHelperClass, nullptr\);[\s\S]*if \(running\) \{[\s\S]*if \(SendToRunningApp\(kind\)\) return true;[\s\S]*return false;/,
   "when the running host rejects creator creation, the library must show failure instead of ShellExecute false-success");
+assert.match(bridge, /kSearchBandHelperClass/,
+  "the bridge must reach the helper top-level window, the only cross-process contact point");
+assert.doesNotMatch(bridge, /FindWindowW\(kSearchWindowClass/,
+  "a band child window cannot be found by FindWindowW; the old class name must not return");
 assert.doesNotMatch(search, /OpenContentCreator[sS]{0,800}ShowConversationPanel/);
 
 assert.match(library, /✨ AI 制作壁纸/);
