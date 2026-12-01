@@ -15,6 +15,17 @@ namespace whaledesk::search_band {
 // 三处同源 —— 改一处必须三处同改,这里给契约一个可断言的锚。
 inline constexpr wchar_t kSearchBandSurfaceClass[] = L"WhaleDesK.Native.SearchWindow";
 
+// T04:隐形 helper 顶层窗类名。搜索框挂带后成为 Explorer 带父窗口的子窗口,
+// FindWindowW 只枚举顶层窗口 —— helper 是跨进程 IPC / 激活请求的唯一接触点,
+// 永远存在、永远是顶层。与 SearchWindow.cpp 注册、main.cpp 与
+// ContentCreatorBridge.cpp 的 FindWindowW 用值三处同源,改一处必须同改。
+inline constexpr wchar_t kSearchBandHelperClass[] = L"WhaleDesK.Native.SearchHelper";
+
+// 激活消息名。RegisterWindowMessageW 同名同会话返回同一 UINT —— 发送方
+// (main.cpp 的新实例)与接收方(运行实例的 HelperProc)各自注册同一个名字,
+// 不需要跨进程传递消息号,也不与 WM_USER 区间撞车。
+inline constexpr wchar_t kSearchBandActivateMessageName[] = L"WhaleDesK.Search.Band.Activate";
+
 // 类名精确匹配。逐字符比较,不 import <cwchar>/<cwctype>,大小写敏感 ——
 // 类名是 Win32 注册表意义上的精确契约,不是前缀,也不是模糊匹配。
 inline constexpr bool IsSearchBandSurfaceName(const wchar_t* className) noexcept {

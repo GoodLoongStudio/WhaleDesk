@@ -34,8 +34,8 @@ constexpr int kCaretTimerId = 2;
 constexpr int kFirstRunTimerId = 3;
 // 任务栏重建后托盘图标的延迟重试。见 WhaleSearchIsolationPolicy。
 constexpr int kTrayRestoreTimerId = 4;
-// T03 搜索带:隐形 helper 顶层窗类名(带模式下承接前台,见 ShowAndFocus)。
-constexpr wchar_t kSearchHelperClass[] = L"WhaleDesK.Native.SearchHelper";
+// T03 搜索带:隐形 helper 顶层窗类名由 WhaleSearchBandPolicy 共享(T04 起它
+// 还是跨进程 IPC/激活的唯一接触点,ContentCreatorBridge 与 main.cpp 同用)。
 // 带探针:每 4 个 caret tick(约 2.1s)轻探一次,避免每个 530ms tick 做
 // legacy WorkerW 全枚举(FindWindow 开销小,EnumWindows 不是)。
 constexpr unsigned kBandProbeTickInterval = 4;
@@ -409,8 +409,116 @@ bool SearchWindow::SelfTest() {
 
 LRESULT CALLBACK SearchWindow::HelperProc(HWND hwnd, UINT message,
                                           WPARAM wParam, LPARAM lParam) {
-    // 隐形 helper 不承载任何逻辑:仅作为同线程前台承接点(见 ShowAndFocus)。
+    if (message == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                          reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+    auto* self = reinterpret_cast<SearchWindow*>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!self) return DefWindowProcW(hwnd, message, wParam, lParam);
+
+    // T04:helper 是唯一跨进程接触点 —— 创作 IPC 的两个自定义消息和激活请求
+    // 都投递到这里;搜索框自己是 Explorer 带父窗口的子窗口,FindWindowW 找不到。
+    //
+    // OpenStatus:查询创作窗是否已创建/初始化完成(轮询状态,不创建窗口)。
+    // OpenRequest:请求打开创作窗;先回 ACK,再 PostMessage 到本地队列异步创建,
+    // 避免创作环境初始化卡住 IPC 发送方。两条语义与 ContentCreatorBridge 同源。
+    const UINT creatorOpenMessage = creator::OpenRequestMessage();
+    const UINT creatorStatusMessage = creator::OpenStatusMessage();
+    if (creatorStatusMessage != 0 && message == creatorStatusMessage) {
+        const auto kind = static_cast<creator::ContentCreatorKind>(
+            static_cast<std::uint32_t>(wParam));
+        if (kind != creator::ContentCreatorKind::Wallpaper &&
+            kind != creator::ContentCreatorKind::Widget) {
+            return 0;
+        }
+        if (creator::IsContentCreatorDialogReady(kind))
+            return creator::kContentCreatorOpenReady;
+        if (creator::IsContentCreatorDialogOpen(kind))
+            return creator::kContentCreatorOpenVisible;
+        return 0;
+    }
+    if (creatorOpenMessage != 0 && message == creatorOpenMessage) {
+        const auto kind = static_cast<creator::ContentCreatorKind>(
+            static_cast<std::uint32_t>(wParam));
+        if (kind != creator::ContentCreatorKind::Wallpaper &&
+            kind != creator::ContentCreatorKind::Widget) {
+            log::Warn(L"CreatorIPC", L"拒绝无效的 v2 AI 创作请求。");
+            return 0;
+        }
+        if (!PostMessageW(self->hwnd_, kDeferredOpenCreatorMessage,
+                          static_cast<WPARAM>(kind), 0)) {
+            log::Error(L"CreatorIPC",
+                       L"AI 创作请求入队失败，Win32=" +
+                           std::to_wstring(GetLastError()));
+            return 0;
+        }
+        log::Info(L"CreatorIPC",
+                  L"AI 创作请求已入队；实际窗口初始化将在 IPC 返回后执行。");
+        return creator::kContentCreatorOpenAck;
+    }
+
+    // 旧宿主兼容路径:WM_COPYDATA 创作请求同样经 helper 转本地队列。
+    // 文件搜索结果的 COPYDATA 仍定向发给搜索窗本身(gozd 回复窗口是 hwnd_),
+    // 不在这里处理,也不交 DefWindowProc 误判。
+    if (message == WM_COPYDATA) {
+        creator::ContentCreatorKind creatorKind{};
+        if (creator::DecodeCopyData(
+                reinterpret_cast<const COPYDATASTRUCT*>(lParam), &creatorKind)) {
+            if (!PostMessageW(self->hwnd_, kDeferredOpenCreatorMessage,
+                              static_cast<WPARAM>(creatorKind), 0)) {
+                log::Error(L"CreatorIPC",
+                           L"旧版 AI 创作请求入队失败，Win32=" +
+                               std::to_wstring(GetLastError()));
+                return FALSE;
+            }
+            log::Info(L"CreatorIPC", L"旧版 WM_COPYDATA AI 创作请求已转为异步执行。");
+            return TRUE;
+        }
+        return FALSE;
+    }
+
+    // 激活:新实例 PostMessage 注册消息给 helper,运行实例自己完成前台/焦点。
+    static const UINT activateMessage =
+        RegisterWindowMessageW(search_band::kSearchBandActivateMessageName);
+    if (activateMessage != 0 && message == activateMessage) {
+        self->ShowAndFocus();
+        return 0;
+    }
+
+    // 失活折叠:带子窗口收不到 WM_ACTIVATE,顶层 helper 是可达的判定点;
+    // edit 的 WM_KILLFOCUS 联动兜底(CollapseOnDeactivate 幂等)。
+    if (message == WM_ACTIVATE) {
+        if (LOWORD(wParam) == WA_INACTIVE)
+            self->CollapseOnDeactivate(reinterpret_cast<HWND>(lParam));
+        return 0;
+    }
+
     return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+void SearchWindow::CollapseOnDeactivate(HWND activated) {
+    if (!expanded_) return;
+    // 隔离:只有"用户真的把注意力移走"才折叠。组件/创作这类产品内部
+    // 焦点交接,以及同进程的鼠标捕获(对话面板拖动),都不该让结果面板
+    // 突然消失 —— 那看起来就像"搜索框丢了"。用户点桌面/别的程序仍折叠。
+    DWORD activatedPid = 0;
+    const bool sameProcess =
+        activated && IsWindow(activated) &&
+        GetWindowThreadProcessId(activated, &activatedPid) != 0 &&
+        activatedPid == GetCurrentProcessId();
+    // 设置中心/壁纸库在另一进程,靠窗口类名认出"自己人"。
+    const bool internalHandoff = sameProcess || IsProductWindowClass(activated);
+    const HWND captured = GetCapture();
+    const bool otherCapture = captured && captured != hwnd_ && captured != helperHwnd_;
+    const search_isolation::DeactivateInput di{
+        .otherWindowHasCapture = otherCapture,
+        .internalFocusHandoff = internalHandoff,
+        .expanded = expanded_,
+    };
+    if (search_isolation::ShouldCollapseOnDeactivate(di)) SetExpanded(false);
 }
 
 void SearchWindow::EnsureBandHelperWindow() {
@@ -419,7 +527,7 @@ void SearchWindow::EnsureBandHelperWindow() {
     wc.cbSize = sizeof(wc);
     wc.hInstance = instance_;
     wc.lpfnWndProc = &SearchWindow::HelperProc;
-    wc.lpszClassName = kSearchHelperClass;
+    wc.lpszClassName = search_band::kSearchBandHelperClass;
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         log::Warn(L"SearchWindow",
                   L"搜索带 helper 窗口类注册失败, Win32=" + std::to_wstring(GetLastError()));
@@ -427,13 +535,16 @@ void SearchWindow::EnsureBandHelperWindow() {
     }
     // 绝不 ShowWindow:helper 仅承接前台与消息泵,无视觉、不可激活。
     helperHwnd_ = CreateWindowExW(
-        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, kSearchHelperClass,
+        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, search_band::kSearchBandHelperClass,
         L"鲸鱼搜索助手", WS_POPUP, 0, 0, 0, 0,
         nullptr, nullptr, instance_, this);
     if (!helperHwnd_) {
         log::Warn(L"SearchWindow",
                   L"搜索带 helper 窗口创建失败, Win32=" + std::to_wstring(GetLastError()));
+        return;
     }
+    // T04:创作 IPC 的 WM_COPYDATA 现在发给 helper,显式放行跨进程发送。
+    ChangeWindowMessageFilterEx(helperHwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
 }
 
 bool SearchWindow::IsBandMode() const noexcept {
@@ -984,6 +1095,11 @@ LRESULT CALLBACK SearchWindow::EditProc(
 
     if (message == WM_SETFOCUS || message == WM_KILLFOCUS)
         self->UpdateFocusVisual();
+    // T04:带子窗口收不到 WM_ACTIVATE —— edit 失焦是用户离开搜索框的第一手
+    // 事实,wParam 就是接焦窗口(与 WM_ACTIVATE 的 lParam 同语义)。复用同一个
+    // ShouldCollapseOnDeactivate 纯逻辑,不会因 helper 的 WM_ACTIVATE 双触发。
+    if (message == WM_KILLFOCUS)
+        self->CollapseOnDeactivate(reinterpret_cast<HWND>(wParam));
 
     if (message == WM_PAINT) {
         ValidateRect(hwnd, nullptr);
@@ -1026,45 +1142,10 @@ LRESULT CALLBACK SearchWindow::EditProc(
 }
 
 LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
-    const UINT creatorOpenMessage = creator::OpenRequestMessage();
-    const UINT creatorStatusMessage = creator::OpenStatusMessage();
-
-    if (creatorStatusMessage != 0 && message == creatorStatusMessage) {
-        const auto kind = static_cast<creator::ContentCreatorKind>(
-            static_cast<std::uint32_t>(wParam));
-        if (kind != creator::ContentCreatorKind::Wallpaper &&
-            kind != creator::ContentCreatorKind::Widget) {
-            return 0;
-        }
-        if (creator::IsContentCreatorDialogReady(kind))
-            return creator::kContentCreatorOpenReady;
-        if (creator::IsContentCreatorDialogOpen(kind))
-            return creator::kContentCreatorOpenVisible;
-        return 0;
-    }
-    if (creatorOpenMessage != 0 && message == creatorOpenMessage) {
-        const auto kind = static_cast<creator::ContentCreatorKind>(
-            static_cast<std::uint32_t>(wParam));
-        if (kind != creator::ContentCreatorKind::Wallpaper &&
-            kind != creator::ContentCreatorKind::Widget) {
-            log::Warn(L"CreatorIPC", L"拒绝无效的 v2 AI 创作请求。");
-            return 0;
-        }
-        if (!PostMessageW(
-                hwnd_, kDeferredOpenCreatorMessage,
-                static_cast<WPARAM>(kind), 0)) {
-            log::Error(
-                L"CreatorIPC",
-                L"AI 创作请求入队失败，Win32=" +
-                    std::to_wstring(GetLastError()));
-            return 0;
-        }
-        log::Info(
-            L"CreatorIPC",
-            L"AI 创作请求已入队；实际窗口初始化将在 IPC 返回后执行。");
-        return creator::kContentCreatorOpenAck;
-    }
-
+    // T04:创作 IPC 的两个自定义消息(OpenRequest/OpenStatus)与旧版 WM_COPYDATA
+    // 创作请求已全部迁到 HelperProc —— helper 是唯一跨进程接触点,搜索窗是
+    // 带子窗口,FindWindowW 不可达。本地队列 kDeferredOpenCreatorMessage 仍在这里
+    // 消费:它是 helper 投进来的异步执行阶段,不是第二个 IPC 入口。
     if (message == api_profile_notifications::ChangedMessage()) {
         l3_.ReloadConfig();
         SetStatus(L"API 配置已更新",
@@ -1109,30 +1190,6 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             return 0;
         }
         break;
-
-    case WM_ACTIVATE:
-        if (LOWORD(wParam) == WA_INACTIVE && expanded_) {
-            // 隔离:只有"用户真的把注意力移走"才折叠。组件/创作这类产品内部
-            // 焦点交接,以及同进程的鼠标捕获(对话面板拖动),都不该让结果面板
-            // 突然消失 —— 那看起来就像"搜索框丢了"。用户点桌面/别的程序仍折叠。
-            const HWND activated = reinterpret_cast<HWND>(lParam);
-            DWORD activatedPid = 0;
-            const bool sameProcess =
-                activated && IsWindow(activated) &&
-                GetWindowThreadProcessId(activated, &activatedPid) != 0 &&
-                activatedPid == GetCurrentProcessId();
-            // 设置中心/壁纸库在另一进程,靠窗口类名认出"自己人"。
-            const bool internalHandoff = sameProcess || IsProductWindowClass(activated);
-            const HWND captured = GetCapture();
-            const bool otherCapture = captured && captured != hwnd_;
-            const search_isolation::DeactivateInput di{
-                .otherWindowHasCapture = otherCapture,
-                .internalFocusHandoff = internalHandoff,
-                .expanded = expanded_,
-            };
-            if (search_isolation::ShouldCollapseOnDeactivate(di)) SetExpanded(false);
-        }
-        return 0;
 
     case WM_MOUSEMOVE: {
         TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
@@ -1238,28 +1295,8 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         return 0;
 
     case WM_COPYDATA: {
-        creator::ContentCreatorKind creatorKind{};
-        if (creator::DecodeCopyData(
-                reinterpret_cast<const COPYDATASTRUCT*>(lParam), &creatorKind)) {
-            // Legacy callers still use WM_COPYDATA. Keep compatibility, but do
-            // not run creator initialization inside their synchronous send.
-            // Queue locally, ACK immediately, and let the ordinary message loop
-            // create/activate the surface afterwards.
-            if (!PostMessageW(
-                    hwnd_, kDeferredOpenCreatorMessage,
-                    static_cast<WPARAM>(creatorKind), 0)) {
-                log::Error(
-                    L"CreatorIPC",
-                    L"旧版 AI 创作请求入队失败，Win32=" +
-                        std::to_wstring(GetLastError()));
-                return FALSE;
-            }
-            log::Info(
-                L"CreatorIPC",
-                L"旧版 WM_COPYDATA AI 创作请求已转为异步执行。");
-            return TRUE;
-        }
-
+        // T04:创作请求分支已迁到 HelperProc(唯一跨进程入口);这里只处理
+        // gozd 的文件搜索结果 —— 它的回复窗口定向发给 hwnd_,不是顶层发现。
         std::vector<SearchResult> received;
         bool querySucceeded = false;
         if (files_.HandleCopyData(

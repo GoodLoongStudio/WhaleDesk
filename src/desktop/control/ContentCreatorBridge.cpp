@@ -3,6 +3,7 @@
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/CreatorWorkspaceState.h"
 #include "whaledesk/RuntimeLogger.h"
+#include "whaledesk/WhaleSearchBandPolicy.h"  // T04:helper 类名唯一来源
 
 #include <shellapi.h>
 
@@ -18,7 +19,8 @@ namespace fs = std::filesystem;
 namespace whaledesk::creator {
 namespace {
 
-constexpr wchar_t kSearchWindowClass[] = L"WhaleDesK.Native.SearchWindow";
+// T04:挂带后的搜索框是子窗口,FindWindowW 枚举不到;helper 顶层窗永远可被
+// FindWindowW 找到,是跨进程 IPC 的唯一接触点。类名定义在 WhaleSearchBandPolicy.h。
 
 const wchar_t* CommandLineToken(ContentCreatorKind kind) noexcept {
     switch (kind) {
@@ -248,7 +250,9 @@ bool DecodeCopyData(const COPYDATASTRUCT* data, ContentCreatorKind* kind) noexce
 
 bool SendToRunningApp(ContentCreatorKind kind, DWORD timeoutMs) noexcept {
     if (!Valid(kind)) return false;
-    const HWND target = FindWindowW(kSearchWindowClass, nullptr);
+    // T04:OpenRequest(查询创作窗是否已存在/就绪)与 OpenStatus(轮询窗口
+    // 创建进度)都发给 helper —— 两个消息的处理已迁到 HelperProc。
+    const HWND target = FindWindowW(search_band::kSearchBandHelperClass, nullptr);
     if (!target) return false;
 
     DWORD targetProcessId = 0;
@@ -336,7 +340,8 @@ bool OpenConversation(ContentCreatorKind kind, HWND owner, std::wstring* error) 
         if (error) *error = L"未知的内容创作类型。";
         return false;
     }
-    const HWND running = FindWindowW(kSearchWindowClass, nullptr);
+    // T04:兼容旧宿主的 WM_COPYDATA 也发给 helper —— 同一个接触点。
+    const HWND running = FindWindowW(search_band::kSearchBandHelperClass, nullptr);
     if (running) {
         if (SendToRunningApp(kind)) return true;
         if (error) {

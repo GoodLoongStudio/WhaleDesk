@@ -68,6 +68,9 @@ private:
     void EnsureBandMembership();
     void EnsureBandHelperWindow();
     static LRESULT CALLBACK HelperProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+    // T04:失活折叠判定(原 hwnd_ 的 WM_ACTIVATE 逻辑)。helper 的 WM_ACTIVATE
+    // 与 edit 的 WM_KILLFOCUS 共用这一条入口,ShouldCollapseOnDeactivate 不改。
+    void CollapseOnDeactivate(HWND activated);
     bool IsBandMode() const noexcept;
 
     HINSTANCE instance_{};

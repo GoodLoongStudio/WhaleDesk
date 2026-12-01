@@ -18,6 +18,7 @@
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/SearchWindow.h"
 #include "whaledesk/StartupManager.h"
+#include "whaledesk/WhaleSearchBandPolicy.h"
 
 #include <windows.h>
 
@@ -43,7 +44,6 @@ bool RunL3PersistenceSelfTest();
 
 namespace {
 
-constexpr wchar_t kSearchWindowClass[] = L"WhaleDesK.Native.SearchWindow";
 constexpr wchar_t kLoopbackNoProxy[] = L"localhost,127.0.0.1,::1";
 constexpr wchar_t kHarnessBackgroundMutex[] = L"Local\\WhaleDesK.Native.Harness.Background.Singleton";
 constexpr wchar_t kHarnessBackgroundStopEvent[] = L"Local\\WhaleDesK.Native.Harness.Background.Stop";
@@ -784,13 +784,16 @@ bool RunNativeSelfTest() {
 }
 
 void ActivateExistingSearchWindow() {
-    const HWND existing = FindWindowW(kSearchWindowClass, nullptr);
-    if (!existing) return;
+    // T04:挂带后搜索框是子窗口,FindWindowW 找不到;helper 顶层窗永远存在。
+    const HWND helper = FindWindowW(whaledesk::search_band::kSearchBandHelperClass, nullptr);
+    if (!helper) return;
 
-    ShowWindow(existing, SW_SHOWNORMAL);
-    SetForegroundWindow(existing);
-    const HWND edit = FindWindowExW(existing, nullptr, L"EDIT", nullptr);
-    if (edit) SetFocus(edit);
+    // 跨进程 SetForegroundWindow 到带子窗口必败;运行实例内部自己有前台权。
+    // 同名 RegisterWindowMessageW 在两个进程返回同一个 UINT —— 发送号不需要
+    // 传递,HelperProc 收到后调 ShowAndFocus(带模式/fallback 分支自带分流)。
+    static const UINT activateMessage =
+        RegisterWindowMessageW(whaledesk::search_band::kSearchBandActivateMessageName);
+    if (activateMessage != 0) PostMessageW(helper, activateMessage, 0, 0);
 }
 
 } // namespace
