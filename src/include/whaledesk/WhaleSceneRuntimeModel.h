@@ -278,6 +278,42 @@ struct ParticleEmitterDefinition {
     double analyticOpacity{1.0};
 };
 
+// WALL-03 行为块:场景级事件/状态图 + 每状态参数覆盖 + 过渡时长。
+//
+// 事件概念此前只存在于扁平的 AnimationTriggerMode;BehaviorGraph(见
+// WhaleSceneBehaviorPolicy.h)昨晚已提供 (当前状态, 事件) → 下一状态 的图,但模型里
+// 没有"作者声明它"的地方。BehaviorDefinition 就是那个声明:states 是状态名表,
+// transitions 是边,overrides 说"处在某状态时哪些参数应该是什么值",blendSeconds
+// 说"从一个状态换到另一个时参数用多久滑过去"。StateId/EventId 与图一致,直接用
+// std::wstring —— 作者在 JSON 里写的就是这个字符串。
+//
+// 边界:它只改**参数**,不直接写属性。参数经 SetParameter 的类型校验与 binding
+// 传播链落到属性上,于是行为块永远走的是与参数面板同一条路,不另开第二套写入路径。
+struct BehaviorTransitionDef {
+    std::wstring from;
+    std::wstring event;
+    std::wstring to;
+};
+
+struct BehaviorOverrideDef {
+    std::wstring state;
+    std::wstring parameterId;
+    PropertyValue value;
+};
+
+struct BehaviorDefinition {
+    // false = 本场景没有行为块。Validate 与运行时对它的全部规则都以此为总开关,
+    // 旧包(没有 behavior 字段)零影响。
+    bool present{false};
+    // 状态名表。非空、无重复;initialState 为空时取第一个。
+    std::vector<std::wstring> states;
+    std::wstring initialState;
+    std::vector<BehaviorTransitionDef> transitions;
+    std::vector<BehaviorOverrideDef> overrides;
+    // 参数覆盖的过渡时长,秒。0 = 状态切换时参数直接落值。必须有限且 >= 0。
+    double blendSeconds{0.0};
+};
+
 struct SceneRuntimeDefinition {
     SceneDefinition scene;
     RuntimeProfile profile{RuntimeProfile::Wallpaper};
@@ -291,6 +327,8 @@ struct SceneRuntimeDefinition {
     // 3D-only. A 2D scene that declares either is rejected by Validate.
     std::vector<LightDefinition> lights;
     std::vector<FogDefinition> fog;
+    // 可选行为块。present=false 时所有字段被忽略,与没有这个字段的旧定义完全等价。
+    BehaviorDefinition behavior;
 };
 
 class WhaleSceneRuntimeModel {

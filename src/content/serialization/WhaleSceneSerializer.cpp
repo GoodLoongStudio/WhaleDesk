@@ -1218,6 +1218,72 @@ bool ParseParameters(std::string_view source, SceneRuntimeDefinition* runtime, s
     return true;
 }
 
+// WALL-03:scene.json 顶层的可选 "behavior" 块。必须在参数解析**之后**跑:
+// override 的 value 要按 parameterId 对应参数的声明类型来解析(否则一个数字数组
+// 无法区分是 vec4 还是 color),而参数大多声明在 parameters.json 里 —— 那份文件
+// 在 ParseSceneRoot 之后才进 runtime。
+//
+// 读侧完整、写侧不写回:序列化器当前的输出面(SerializeScene)保持不动,behavior
+// 是模型特性而不是 capability,旧包(无 behavior 字段)零影响。
+bool ParseBehavior(const JsonValue& root, SceneRuntimeDefinition* runtime, std::wstring* error) {
+    runtime->behavior = BehaviorDefinition{};
+    const auto* behavior = root.Find("behavior");
+    if (!behavior) return true;
+    if (!RequireObject(*behavior, L"behavior", error)) return false;
+    BehaviorDefinition parsed;
+    parsed.present = true;
+
+    const auto* states = behavior->Find("states");
+    if (!RequireArray(states, L"behavior states", error)) return false;
+    for (const auto& stateValue : states->array) {
+        if (stateValue.type != JsonValue::Type::String)
+            return Fail(error, L"Behavior state must be a string: behavior.states.");
+        std::wstring state;
+        if (!Utf8ToWide(stateValue.string, &state))
+            return Fail(error, L"Behavior state contains invalid UTF-8: behavior.states.");
+        parsed.states.push_back(std::move(state));
+    }
+
+    if (!ReadString(*behavior, "initialState", &parsed.initialState, false, error)) return false;
+
+    if (const auto* transitions = behavior->Find("transitions")) {
+        if (!RequireArray(transitions, L"behavior transitions", error)) return false;
+        for (const auto& transitionValue : transitions->array) {
+            if (!RequireObject(transitionValue, L"Behavior transition", error)) return false;
+            BehaviorTransitionDef transition;
+            if (!ReadString(transitionValue, "from", &transition.from, true, error) ||
+                !ReadString(transitionValue, "event", &transition.event, true, error) ||
+                !ReadString(transitionValue, "to", &transition.to, true, error)) return false;
+            parsed.transitions.push_back(std::move(transition));
+        }
+    }
+
+    if (const auto* overrides = behavior->Find("overrides")) {
+        if (!RequireArray(overrides, L"behavior overrides", error)) return false;
+        for (const auto& overrideValue : overrides->array) {
+            if (!RequireObject(overrideValue, L"Behavior override", error)) return false;
+            BehaviorOverrideDef overrideDef;
+            if (!ReadString(overrideValue, "state", &overrideDef.state, true, error) ||
+                !ReadString(overrideValue, "parameterId", &overrideDef.parameterId, true, error))
+                return false;
+            const auto* parameter = WhaleSceneRuntimeModel::FindParameter(*runtime, overrideDef.parameterId);
+            if (!parameter)
+                return Fail(error, L"Behavior override parameterId does not exist: behavior.overrides/" +
+                                       overrideDef.parameterId);
+            const auto* value = overrideValue.Find("value");
+            if (!value)
+                return Fail(error, L"Behavior override value is required: behavior.overrides/" +
+                                       overrideDef.parameterId);
+            if (!ParsePropertyValue(parameter->type, *value, &overrideDef.value, error)) return false;
+            parsed.overrides.push_back(std::move(overrideDef));
+        }
+    }
+
+    if (!ReadNumber(*behavior, "blendSeconds", 0.0, &parsed.blendSeconds, false, error)) return false;
+    runtime->behavior = std::move(parsed);
+    return true;
+}
+
 std::string EscapeJson(std::string_view value) {
     std::string output;
     output.reserve(value.size() + 8);
@@ -1343,6 +1409,7 @@ bool WhaleSceneSerializer::Deserialize(
     SceneRuntimeDefinition parsed;
     if (!parser.Parse(&root, error) || !ParseSceneRoot(root, &parsed, error)) return false;
     if (!ParseParameters(parameterJsonUtf8, &parsed, error)) return false;
+    if (!ParseBehavior(root, &parsed, error)) return false;
 
     std::wstring validationError;
     if (!WhaleSceneRuntimeModel::Validate(parsed, &validationError))

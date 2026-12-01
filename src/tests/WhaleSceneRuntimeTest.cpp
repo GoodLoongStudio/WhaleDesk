@@ -9,7 +9,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace whaledesk;
@@ -239,6 +241,254 @@ int wmain() {
         std::wstring e3;
         Check(WhaleSceneRuntimeModel::Validate(fine, &e3),
               "动画写的是别的属性时正常通过(规则不滥伤)");
+    }
+
+    // ---------------------------------------------------------------------------
+    // WALL-03 行为块进运行时:声明(Validate)→ 派发(DispatchBehaviorEvent)→
+    // 过渡(AdvanceTimeline 推进 BlendPropertyValue)。事件/状态图与混合原语昨晚已进
+    // WhaleSceneBehaviorPolicy.h,这里钉的是"模型声明它们、运行时执行它们"的那一段。
+    // ---------------------------------------------------------------------------
+    auto BuildBehaviorScene = [](double blendSeconds) {
+        SceneRuntimeDefinition d;
+        d.scene.id = L"scene://behavior-e2e";
+        d.scene.kind = ContentKind::Wallpaper;
+        d.scene.rootNodeId = L"node://root";
+        SceneNodeDefinition root;
+        root.id = L"node://root";
+        root.components.push_back(SceneComponentDefinition{
+            L"component://root/transform", ComponentKind::Transform,
+            {PropertyDefinition{L"tint", PropertyType::Color, Color4{0.45, 0.68, 0.95, 1.0}}}});
+        d.scene.nodes.push_back(std::move(root));
+        d.profile = RuntimeProfile::Wallpaper;
+        d.parameters.push_back(
+            ParameterDefinition{L"param://sky", PropertyType::Color, Color4{0.45, 0.68, 0.95, 1.0}});
+        d.bindings.push_back(PropertyBindingDefinition{
+            L"binding://sky", PropertyAddress{L"component://root/transform", L"tint"},
+            BindingSourceKind::Parameter, L"param://sky", 1.0, 0.0});
+        d.behavior.present = true;
+        d.behavior.states = {L"day", L"night"};
+        d.behavior.initialState = L"day";
+        d.behavior.transitions = {BehaviorTransitionDef{L"day", L"toggle", L"night"},
+                                  BehaviorTransitionDef{L"night", L"toggle", L"day"}};
+        d.behavior.overrides.push_back(
+            BehaviorOverrideDef{L"night", L"param://sky", PropertyValue{Color4{0.05, 0.07, 0.18, 1.0}}});
+        d.behavior.overrides.push_back(
+            BehaviorOverrideDef{L"day", L"param://sky", PropertyValue{Color4{0.45, 0.68, 0.95, 1.0}}});
+        d.behavior.blendSeconds = blendSeconds;
+        return d;
+    };
+    auto SkyRed = [](const WhaleSceneRuntime& rt) {
+        return std::get<Color4>(*rt.GetParameter(L"param://sky")).r;
+    };
+
+    std::printf("\n7. WALL-03 行为块:Validate、派发与过渡\n");
+    {
+        std::wstring e;
+        SceneRuntimeDefinition scene = BuildBehaviorScene(1.0);
+        Check(WhaleSceneRuntimeModel::Validate(scene, &e), "合法行为块通过 Validate");
+
+        SceneRuntimeDefinition legacy = Build();
+        Check(!legacy.behavior.present, "旧定义(无 behavior)present=false");
+        Check(WhaleSceneRuntimeModel::Validate(legacy, &e), "旧定义照常通过 Validate(回归锚)");
+
+        std::printf("  -- blendSeconds=0:派发即落值\n");
+        {
+            WhaleSceneRuntime rt;
+            Check(rt.Initialize(BuildBehaviorScene(0.0), &e), "行为场景 Initialize");
+            const auto* sky = rt.GetParameter(L"param://sky");
+            Check(sky && std::holds_alternative<Color4>(*sky), "参数持有初始 day 色");
+            Check(std::abs(SkyRed(rt) - 0.45) < 1e-12, "day 色逐分量精确");
+
+            Check(!rt.DispatchBehaviorEvent(L"nonsense"), "未注册事件返回 false");
+            Check(std::abs(SkyRed(rt) - 0.45) < 1e-12, "未注册事件不改参数(图语义:不改状态)");
+
+            Check(rt.DispatchBehaviorEvent(L"toggle"), "toggle 派发成功");
+            const auto& night = std::get<Color4>(*rt.GetParameter(L"param://sky"));
+            Check(night.r == 0.05 && night.g == 0.07 && night.b == 0.18 && night.a == 1.0,
+                  "blendSeconds=0 逐分量精确到达 night 目标值");
+
+            Check(rt.DispatchBehaviorEvent(L"toggle"), "toggle 再派发回 day");
+            Check(std::abs(SkyRed(rt) - 0.45) < 1e-12, "回到 day 目标值");
+
+            WhaleSceneRuntime plain;
+            Check(plain.Initialize(Build(), &e), "无 behavior 的运行时 Initialize");
+            Check(!plain.DispatchBehaviorEvent(L"toggle"), "没声明 behavior 时 Dispatch 是 no-op(false)");
+        }
+
+        std::printf("  -- blendSeconds=2:受控时间喂 AdvanceTimeline,过渡权重正确\n");
+        {
+            WhaleSceneRuntime rt;
+            Check(rt.Initialize(BuildBehaviorScene(2.0), &e), "带过渡的行为场景 Initialize");
+            Check(rt.AdvanceTimeline(10.0, &e), "推进到 t=10");
+            Check(rt.DispatchBehaviorEvent(L"toggle"), "t=10 派发 toggle");
+            Check(std::abs(SkyRed(rt) - 0.45) < 1e-12, "派发当帧参数尚未动(过渡由 AdvanceTimeline 推进)");
+
+            Check(rt.AdvanceTimeline(11.0, &e), "推进 1 秒");
+            const double mid = (0.45 + 0.05) * 0.5;
+            Check(std::abs(SkyRed(rt) - mid) < 1e-9, "weight=0.5 中点正确");
+
+            Check(rt.AdvanceTimeline(11.5, &e), "再推进半秒");
+            const double at75 = 0.45 + (0.05 - 0.45) * 0.75;
+            Check(std::abs(SkyRed(rt) - at75) < 1e-9, "weight=0.75 线性正确");
+
+            Check(rt.DispatchBehaviorEvent(L"toggle"), "过渡中再派发 toggle(回 day)");
+            Check(std::abs(SkyRed(rt) - at75) < 1e-12, "再派发当帧值不跳变(新起点=当前插值)");
+
+            Check(rt.AdvanceTimeline(12.0, &e), "新过渡推进 0.5 秒(weight=0.25)");
+            const double backQuarter = at75 + (0.45 - at75) * 0.25;
+            Check(std::abs(SkyRed(rt) - backQuarter) < 1e-9, "新过渡从旧插值接续,权重正确");
+
+            Check(rt.NeedsContinuousAnimation(12.5), "过渡进行中 NeedsContinuousAnimation 为真");
+
+            Check(rt.AdvanceTimeline(13.5, &e), "新过渡到点(t=11.5 起 2 秒)");
+            Check(std::abs(SkyRed(rt) - 0.45) < 1e-12, "过渡结束精确落在目标值");
+            Check(!rt.NeedsContinuousAnimation(13.5), "过渡结束后可再次休眠");
+        }
+
+        std::printf("  -- 非法行为块被 Validate 拒绝并点名具体字段\n");
+        {
+            auto reject = [&](SceneRuntimeDefinition d, const wchar_t* needle, const char* what) {
+                std::wstring err;
+                const bool ok = WhaleSceneRuntimeModel::Validate(d, &err);
+                Check(!ok, what);
+                if (!ok) Check(err.find(needle) != std::wstring::npos, "错误点名具体字段");
+            };
+
+            auto d = BuildBehaviorScene(1.0);
+            d.behavior.states.clear();
+            reject(std::move(d), L"behavior.states", "空 states 被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.behavior.states = {L"day", L"day"};
+            reject(std::move(d), L"Duplicate behavior state", "重复状态被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.behavior.initialState = L"dusk";
+            reject(std::move(d), L"behavior.initialState", "未声明的 initialState 被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.behavior.transitions[0].to = L"dusk";
+            reject(std::move(d), L"dusk", "转移目标未声明被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.behavior.transitions[0].from = L"dusk";
+            reject(std::move(d), L"dusk", "转移来源未声明被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.behavior.transitions[0].event.clear();
+            reject(std::move(d), L"event must not be empty", "空事件被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.behavior.transitions.push_back(d.behavior.transitions.front());
+            reject(std::move(d), L"Duplicate behavior transition", "同 (from,event) 重复注册被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.behavior.overrides[0].parameterId = L"param://missing";
+            reject(std::move(d), L"param://missing", "override 引用未声明参数被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.behavior.overrides[0].state = L"dusk";
+            reject(std::move(d), L"behavior.overrides", "override 状态未声明被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.behavior.overrides[0].value = PropertyValue{0.5};
+            reject(std::move(d), L"param://sky", "override 值类型与参数声明不符被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.bindings.clear();
+            d.parameters.front() = ParameterDefinition{L"param://sky", PropertyType::Float, 0.5};
+            d.behavior.overrides.clear();
+            d.behavior.overrides.push_back(BehaviorOverrideDef{L"night", L"param://sky", PropertyValue{true}});
+            reject(std::move(d), L"param://sky", "bool override(不可插值)被拒");
+
+            d = BuildBehaviorScene(1.0);
+            d.bindings.clear();
+            d.parameters.front() = ParameterDefinition{L"param://sky", PropertyType::Float, 0.5};
+            d.behavior.overrides.clear();
+            d.behavior.overrides.push_back(
+                BehaviorOverrideDef{L"night", L"param://sky", PropertyValue{std::wstring(L"blue")}});
+            reject(std::move(d), L"param://sky", "wstring override(不可插值)被拒");
+
+            d = BuildBehaviorScene(-1.0);
+            reject(std::move(d), L"blendSeconds", "负 blendSeconds 被拒");
+
+            d = BuildBehaviorScene(std::numeric_limits<double>::quiet_NaN());
+            reject(std::move(d), L"blendSeconds", "NaN blendSeconds 被拒");
+        }
+    }
+
+    std::printf("\n8. behavior 块进序列化读侧 + 真实加载链形状\n");
+    {
+        // 合法块:解析出完整声明,并真的能 Initialize → Dispatch → 属性到位。
+        const std::string sceneJson = R"json({
+          "schema":1,"id":"scene://behavior-json","kind":"wallpaper","profile":"wallpaper",
+          "rootNodeId":"node://root",
+          "nodes":[{"id":"node://root","components":[{"id":"component://root/transform",
+            "kind":"transform","properties":[{"name":"tint","type":"color","default":[0.45,0.68,0.95,1.0]}]}]}],
+          "assets":[],"shaders":[],"materials":[],"inputs":[],
+          "bindings":[{"id":"binding://sky","sourceKind":"parameter","sourceId":"param://sky",
+            "target":{"componentId":"component://root/transform","propertyName":"tint"},
+            "scale":1.0,"offset":0.0}],
+          "animations":[],"particleEmitters":[],"postProcesses":[],
+          "behavior":{"states":["day","night"],"initialState":"day",
+            "transitions":[{"from":"day","event":"toggle","to":"night"}],
+            "overrides":[{"state":"night","parameterId":"param://sky","value":[0.05,0.07,0.18,1.0]}],
+            "blendSeconds":0.0}
+        })json";
+        const std::string paramsJson = R"json({"schema":1,"parameters":[
+          {"id":"param://sky","type":"color","default":[0.45,0.68,0.95,1.0]}]})json";
+
+        SceneRuntimeDefinition parsed;
+        Check(WhaleSceneSerializer::Deserialize(sceneJson, paramsJson, &parsed, &err),
+              "带 behavior 的 scene.json + parameters.json 解析");
+        Check(parsed.behavior.present, "behavior.present 置位");
+        Check(parsed.behavior.states.size() == 2 && parsed.behavior.states[0] == L"day" &&
+                  parsed.behavior.states[1] == L"night",
+              "states 解析完整");
+        Check(parsed.behavior.initialState == L"day", "initialState 解析");
+        Check(parsed.behavior.transitions.size() == 1 &&
+                  parsed.behavior.transitions[0].event == L"toggle" &&
+                  parsed.behavior.transitions[0].to == L"night",
+              "transitions 解析完整");
+        Check(parsed.behavior.overrides.size() == 1 &&
+                  parsed.behavior.overrides[0].parameterId == L"param://sky",
+              "overrides 解析完整");
+        Check(parsed.behavior.blendSeconds == 0.0, "blendSeconds 解析");
+
+        WhaleSceneRuntime rt;
+        Check(rt.Initialize(parsed, &err), "反序列化出的定义能 Initialize");
+        Check(rt.DispatchBehaviorEvent(L"toggle"), "反序列化出的定义能派发事件");
+        const auto* tint = rt.GetProperty(PropertyAddress{L"component://root/transform", L"tint"});
+        Check(tint && std::abs(std::get<Color4>(*tint).b - 0.18) < 1e-9,
+              "override 经 SetParameter 的 binding 传播链落到属性");
+
+        // 旧 JSON(无 behavior 块):零影响。
+        const std::string legacyJson =
+            "{\"schema\":1,\"id\":\"scene://legacy-behavior\",\"kind\":\"wallpaper\",\"profile\":\"wallpaper\","
+            "\"rootNodeId\":\"node://root\","
+            "\"nodes\":[{\"id\":\"node://root\",\"components\":[{\"id\":\"component://root/transform\","
+            "\"kind\":\"transform\",\"properties\":[{\"name\":\"opacity\",\"type\":\"float\",\"default\":1.0}]}]}],"
+            "\"assets\":[],\"shaders\":[],\"materials\":[],\"inputs\":[],\"bindings\":[],"
+            "\"animations\":[],\"particleEmitters\":[],\"postProcesses\":[]}";
+        SceneRuntimeDefinition legacyParsed;
+        Check(WhaleSceneSerializer::Deserialize(legacyJson, "", &legacyParsed, &err),
+              "无 behavior 的旧 JSON 照常解析");
+        Check(!legacyParsed.behavior.present, "旧 JSON 的 behavior.present=false(回归锚)");
+
+        // 非法块:override 引用未声明参数,解析失败并点名。
+        const std::string badOverrideJson =
+            "{\"schema\":1,\"id\":\"scene://behavior-bad\",\"kind\":\"wallpaper\",\"profile\":\"wallpaper\","
+            "\"rootNodeId\":\"node://root\","
+            "\"nodes\":[{\"id\":\"node://root\",\"components\":[{\"id\":\"component://root/transform\","
+            "\"kind\":\"transform\",\"properties\":[{\"name\":\"tint\",\"type\":\"color\",\"default\":[1.0,1.0,1.0,1.0]}]}]}],"
+            "\"assets\":[],\"shaders\":[],\"materials\":[],\"inputs\":[],\"bindings\":[],"
+            "\"animations\":[],\"particleEmitters\":[],\"postProcesses\":[],"
+            "\"behavior\":{\"states\":[\"day\"],"
+            "\"overrides\":[{\"state\":\"day\",\"parameterId\":\"param://missing\",\"value\":[1.0,1.0,1.0,1.0]}]}}";
+        SceneRuntimeDefinition badParsed;
+        Check(!WhaleSceneSerializer::Deserialize(badOverrideJson, "", &badParsed, &err),
+              "override 引用未声明参数时反序列化失败");
+        Check(err.find(L"param://missing") != std::wstring::npos, "错误点名参数 id");
     }
 
     std::printf("\n%s (%d failure(s))\n", failures ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED", failures);

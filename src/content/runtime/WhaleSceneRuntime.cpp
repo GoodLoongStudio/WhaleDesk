@@ -186,6 +186,40 @@ bool WhaleSceneRuntime::Initialize(SceneRuntimeDefinition definition, std::wstri
     for (const auto& animation : definition_.animations)
         animationPlayback_.emplace(animation.id, AnimationPlaybackState{});
 
+    // WALL-03:从声明构建行为图。Validate 已保证 states 唯一非空、转移两端已声明、
+    // (from, event) 无重复 —— 所以这里的每一次注册失败都只可能是内部不一致,按致命
+    // 处理而不是静默吞掉。
+    behaviorPresent_ = definition_.behavior.present;
+    behaviorBlendSeconds_ = behaviorPresent_ ? definition_.behavior.blendSeconds : 0.0;
+    behaviorBlends_.clear();
+    behaviorBlending_ = false;
+    behaviorGraph_ = {};
+    if (behaviorPresent_) {
+        for (const auto& state : definition_.behavior.states) {
+            if (!behaviorGraph_.AddState(state)) {
+                state_.error = L"Behavior graph rejected a declared state: " + state;
+                hasDefinition_ = false;
+                return Fail(error, state_.error);
+            }
+        }
+        for (const auto& transition : definition_.behavior.transitions) {
+            if (!behaviorGraph_.AddTransition(transition.from, transition.event, transition.to)) {
+                state_.error = L"Behavior graph rejected a declared transition: " + transition.from +
+                               L" --" + transition.event + L"--> " + transition.to;
+                hasDefinition_ = false;
+                return Fail(error, state_.error);
+            }
+        }
+        const std::wstring& initial = definition_.behavior.initialState.empty()
+                                          ? definition_.behavior.states.front()
+                                          : definition_.behavior.initialState;
+        if (!behaviorGraph_.SetInitialState(initial)) {
+            state_.error = L"Behavior graph rejected the initial state: " + initial;
+            hasDefinition_ = false;
+            return Fail(error, state_.error);
+        }
+    }
+
     for (const auto& binding : definition_.bindings) {
         const PropertyValue* source = nullptr;
         if (binding.sourceKind == BindingSourceKind::Parameter) {
@@ -268,8 +302,97 @@ bool WhaleSceneRuntime::AdvanceTimeline(double timeSeconds, std::wstring* error)
         }
         if (!ApplyAnimation(animation, localTime, error)) return false;
     }
+
+    // WALL-03:行为参数过渡与动画同一帧推进 —— 过渡走 SetParameter 的 binding 传播链,
+    // 动画走轨道求值;两者写不同的属性(Validate 已保证两条动画不写同一属性,而行为块
+    // 只写参数),互不覆盖。
+    AdvanceBehaviorBlend(timeSeconds);
+
     if (error) error->clear();
     return true;
+}
+
+bool WhaleSceneRuntime::DispatchBehaviorEvent(std::wstring_view event) {
+    // 场景没声明 behavior:廉价 no-op。宿主每帧每 slot 无条件派发事件,这条路径
+    // 必须是一次布尔检查。
+    if (!hasDefinition_ || !state_.loaded || !behaviorPresent_) return false;
+
+    std::wstring newState;
+    // 未注册事件:图不改状态、不写 newState,这里同样不动任何参数 —— 包括不打断
+    // 进行中的过渡。
+    if (!behaviorGraph_.Dispatch(event, &newState)) return false;
+
+    // 新状态的参数覆盖。旧状态有、新状态没有的参数保持现值(那是声明语义的自然结果:
+    // 覆盖说"处在某状态时参数应是什么",不说"离开时恢复什么")。
+    std::vector<BehaviorBlendEntry> targets;
+    for (const auto& overrideDef : definition_.behavior.overrides) {
+        if (overrideDef.state != newState) continue;
+        BehaviorBlendEntry entry;
+        entry.parameterId = overrideDef.parameterId;
+        entry.target = overrideDef.value;
+        targets.push_back(std::move(entry));
+    }
+    if (targets.empty()) return true;
+
+    if (behaviorBlendSeconds_ <= 0.0) {
+        // 无过渡:直接落值,走 SetParameter 的类型校验与 binding 传播链。
+        std::wstring error;
+        for (auto& entry : targets) {
+            (void)SetParameter(entry.parameterId, entry.target, &error);
+        }
+        behaviorBlends_.clear();
+        behaviorBlending_ = false;
+        return true;
+    }
+
+    // 过渡:起始值取"现在真正显示着的值" —— 过渡进行中就是插值到一半的那个值,
+    // 于是连续派发不会跳变。目标值是新状态的 override。
+    for (auto& entry : targets) entry.start = CurrentBehaviorValue(entry.parameterId);
+    behaviorBlends_ = std::move(targets);
+    behaviorBlending_ = true;
+    behaviorBlendStartSeconds_ = timelineTime_;
+    return true;
+}
+
+void WhaleSceneRuntime::AdvanceBehaviorBlend(double timeSeconds) {
+    if (!behaviorBlending_) return;
+    const double elapsed = std::max(0.0, timeSeconds - behaviorBlendStartSeconds_);
+    std::wstring error;
+    if (elapsed >= behaviorBlendSeconds_) {
+        // 到点:精确落目标值(端点精确是 BlendPropertyValue 的契约,这里直接写目标,
+        // 连那一次乘法都不经过)。
+        for (const auto& entry : behaviorBlends_) {
+            (void)SetParameter(entry.parameterId, entry.target, &error);
+        }
+        behaviorBlends_.clear();
+        behaviorBlending_ = false;
+        return;
+    }
+    const double weight = behaviorBlendSeconds_ > 0.0 ? elapsed / behaviorBlendSeconds_ : 1.0;
+    for (const auto& entry : behaviorBlends_) {
+        PropertyValue blended;
+        // BlendPropertyValue 失败(理论上 Validate 已排除)时落目标值:宁可到位,
+        // 不把参数留在半途。
+        if (!BlendPropertyValue(entry.start, entry.target, weight, &blended)) blended = entry.target;
+        (void)SetParameter(entry.parameterId, blended, &error);
+    }
+}
+
+PropertyValue WhaleSceneRuntime::CurrentBehaviorValue(const std::wstring& parameterId) const {
+    if (behaviorBlending_) {
+        for (const auto& entry : behaviorBlends_) {
+            if (entry.parameterId != parameterId) continue;
+            const double elapsed = std::max(0.0, timelineTime_ - behaviorBlendStartSeconds_);
+            const double weight = behaviorBlendSeconds_ > 0.0
+                                      ? std::clamp(elapsed / behaviorBlendSeconds_, 0.0, 1.0)
+                                      : 1.0;
+            PropertyValue blended;
+            if (BlendPropertyValue(entry.start, entry.target, weight, &blended)) return blended;
+            return entry.target;
+        }
+    }
+    const auto it = parameterValues_.find(parameterId);
+    return it != parameterValues_.end() ? it->second : PropertyValue{};
 }
 
 const PropertyValue* WhaleSceneRuntime::GetParameter(std::wstring_view id) const noexcept {
@@ -288,6 +411,8 @@ const PropertyValue* WhaleSceneRuntime::GetProperty(const PropertyAddress& addre
 
 bool WhaleSceneRuntime::NeedsContinuousAnimation(double timeSeconds) const noexcept {
     if (!hasDefinition_ || !state_.loaded || !std::isfinite(timeSeconds)) return false;
+    // 行为参数过渡进行中:参数每帧都在变,调度器必须继续排帧,否则过渡卡在半途。
+    if (behaviorBlending_) return true;
     for (const auto& animation : definition_.animations) {
         if (!animation.enabled) continue;
         if (animation.triggerMode == AnimationTriggerMode::Timeline) {
@@ -332,6 +457,12 @@ void WhaleSceneRuntime::Reset() noexcept {
     animationPlayback_.clear();
     dirtyProperties_.clear();
     timelineTime_ = 0.0;
+    behaviorPresent_ = false;
+    behaviorGraph_ = {};
+    behaviorBlendSeconds_ = 0.0;
+    behaviorBlends_.clear();
+    behaviorBlending_ = false;
+    behaviorBlendStartSeconds_ = 0.0;
     state_ = {};
 }
 

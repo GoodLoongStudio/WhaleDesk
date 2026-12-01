@@ -19,6 +19,7 @@
 #include <cmath>
 #include <filesystem>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 using Microsoft::WRL::ComPtr;
@@ -28,6 +29,14 @@ namespace whaledesk {
 namespace {
 
 constexpr wchar_t kIndependentSurfaceClass[] = L"WhaleDesK.Native.IndependentWallpaperSurface";
+
+// WALL-03 行为事件名:场景作者在 scene.json 的 behavior.transitions.event 里用这些
+// 名字声明。宿主只负责"什么时候发生"——图与参数覆盖全部由 behavior 块声明,事件名
+// 在这里和作者写的那一侧各出现一次,所以收敛成常量,两处不会漂移出不同的拼写。
+constexpr std::wstring_view kBehaviorEventPointerEnter = L"pointerEnter";
+constexpr std::wstring_view kBehaviorEventPointerLeave = L"pointerLeave";
+constexpr std::wstring_view kBehaviorEventPointerPress = L"pointerPress";
+constexpr std::wstring_view kBehaviorEventAudioBeat = L"audioBeat";
 
 D2D1_RENDER_TARGET_PROPERTIES PixelRenderTargetProperties() {
     // Independent wallpaper HWND geometry is expressed in physical desktop pixels.
@@ -109,6 +118,13 @@ struct IndependentWallpaperHost::Impl {
         // channels that force click-through off, so this flag is what decides whether
         // the publisher is allowed to write them at all.
         bool pointerInteractive{};
+        // WALL-03 行为事件的边沿检测:上一帧的指针 inside/down。与 InputBus 的边沿
+        // 通道(kPointerEnter 等)无关 —— 那些只在场景声明了对应 input 通道时才会写;
+        // 行为事件走 DispatchBehaviorEvent,不需要场景声明任何通道。per slot:两个
+        // 显示器各自有自己的光标进出沿。
+        bool hasPointerBehaviorFrame{};
+        bool pointerBehaviorWasInside{};
+        bool pointerBehaviorWasDown{};
         std::wstring error;
     };
 
@@ -382,9 +398,37 @@ struct IndependentWallpaperHost::Impl {
 
         content::InputBusPublisher publisher(*runtime);
         content::inputbus::AudioSpectrumFrame audio;
-        if (audioTap.LatestFrame(&audio)) publisher.PublishAudio(audio);
+        const bool hasAudio = audioTap.LatestFrame(&audio);
+        if (hasAudio) publisher.PublishAudio(audio);
         slot.pointerInteractive = SceneWantsPointerPress(*runtime);
-        publisher.PublishPointer(SamplePointer(slot, timeSeconds), slot.pointerInteractive);
+        const auto pointer = SamplePointer(slot, timeSeconds);
+        publisher.PublishPointer(pointer, slot.pointerInteractive);
+
+        // WALL-03 行为事件派发。保持在 Draw 之前 —— 与 InputBus 同一条时序约定,
+        // 派发晚了行为过渡就会晚一帧才开始。场景没声明 behavior 时
+        // DispatchBehaviorEvent 是廉价 no-op(graph 未构建直接返回 false),每帧
+        // 无条件调用没有成本。
+        if (slot.hasPointerBehaviorFrame) {
+            if (pointer.inside && !slot.pointerBehaviorWasInside) {
+                runtime->DispatchBehaviorEvent(kBehaviorEventPointerEnter);
+            } else if (!pointer.inside && slot.pointerBehaviorWasInside) {
+                runtime->DispatchBehaviorEvent(kBehaviorEventPointerLeave);
+            }
+            if (pointer.down && !slot.pointerBehaviorWasDown) {
+                runtime->DispatchBehaviorEvent(kBehaviorEventPointerPress);
+            }
+        }
+        // 首帧不派发边沿事件:刚启动时"上一帧状态"不存在,把默认 false 当作上一帧
+        // 会让每台显示器在启动那一刻凭空收到一次 enter。
+        slot.hasPointerBehaviorFrame = true;
+        slot.pointerBehaviorWasInside = pointer.inside;
+        slot.pointerBehaviorWasDown = pointer.down;
+        // 音频节拍:AudioSpectrumFrame.beat 是 onset 检测器的边沿输出(onset 帧
+        // true,其余帧 false),所以这里不需要自己的上一帧状态 —— beat==true 的帧
+        // 就是事件帧。
+        if (hasAudio && audio.beat) {
+            runtime->DispatchBehaviorEvent(kBehaviorEventAudioBeat);
+        }
     }
 
     // Global cursor position, attributed to this slot's monitor and normalised against

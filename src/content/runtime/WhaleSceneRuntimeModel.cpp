@@ -199,6 +199,73 @@ bool ValidateLight(const SceneRuntimeDefinition& runtime, const LightDefinition&
     return true;
 }
 
+// WALL-03 行为块校验。只在 present 时生效;每条规则都点名具体字段,让作者能直接
+// 定位到写错的那一行,而不是拿到一句"behavior invalid"去整个块里猜。
+//
+// 为什么 override 的可插值判定复用 IsAnimatable:它枚举的正是
+// int/float/vec2/vec3/vec4/color —— 恰好是 BlendPropertyValue 能插值的那个集合;
+// bool/string/assetReference 两边都拒。写两份集合必然有一天漂移出两个答案。
+bool ValidateBehavior(const SceneRuntimeDefinition& runtime, const BehaviorDefinition& behavior, std::wstring* error) {
+    if (!behavior.present) return true;
+
+    if (behavior.states.empty())
+        return Fail(error, L"Behavior states must not be empty: behavior.states.");
+    std::unordered_set<std::wstring> stateIds;
+    for (const auto& state : behavior.states) {
+        if (state.empty())
+            return Fail(error, L"Behavior state name must not be empty: behavior.states.");
+        if (!stateIds.emplace(state).second)
+            return Fail(error, L"Duplicate behavior state: behavior.states/" + state);
+    }
+
+    const auto hasState = [&stateIds](std::wstring_view id) {
+        return stateIds.find(std::wstring(id)) != stateIds.end();
+    };
+
+    if (!behavior.initialState.empty() && !hasState(behavior.initialState))
+        return Fail(error, L"Behavior initialState is not a declared state: behavior.initialState/" +
+                               behavior.initialState);
+
+    std::unordered_set<std::wstring> transitionKeys;
+    for (const auto& transition : behavior.transitions) {
+        if (transition.event.empty())
+            return Fail(error, L"Behavior transition event must not be empty: behavior.transitions.");
+        if (!hasState(transition.from))
+            return Fail(error, L"Behavior transition 'from' is not a declared state: behavior.transitions/" +
+                                   transition.from + L" --" + transition.event + L"--> " + transition.to);
+        if (!hasState(transition.to))
+            return Fail(error, L"Behavior transition 'to' is not a declared state: behavior.transitions/" +
+                                   transition.from + L" --" + transition.event + L"--> " + transition.to);
+        // BehaviorGraph 对同一个 (from, event) 只认第一次注册、其余拒绝;把它提前到
+        // Validate 是为了让错误在加载期就点名,而不是等到 Initialize 的一次笼统失败。
+        const std::wstring key = transition.from + L"\x1f" + transition.event;
+        if (!transitionKeys.emplace(key).second)
+            return Fail(error, L"Duplicate behavior transition for the same (from, event): behavior.transitions/" +
+                                   transition.from + L" --" + transition.event + L"--> " + transition.to);
+    }
+
+    for (const auto& overrideDef : behavior.overrides) {
+        if (!hasState(overrideDef.state))
+            return Fail(error, L"Behavior override state is not a declared state: behavior.overrides/" +
+                                   overrideDef.state);
+        const auto* parameter = WhaleSceneRuntimeModel::FindParameter(runtime, overrideDef.parameterId);
+        if (!parameter)
+            return Fail(error, L"Behavior override parameterId does not exist: behavior.overrides/" +
+                                   overrideDef.parameterId + L" (state " + overrideDef.state + L")");
+        if (!ValueMatchesType(parameter->type, overrideDef.value))
+            return Fail(error, L"Behavior override value does not match the parameter's declared type: behavior.overrides/" +
+                                   overrideDef.parameterId + L" (state " + overrideDef.state + L")");
+        if (!IsAnimatable(parameter->type))
+            return Fail(error, L"Behavior override parameter type is not blendable (bool/string/assetReference "
+                               L"cannot interpolate): behavior.overrides/" +
+                                   overrideDef.parameterId + L" (state " + overrideDef.state + L")");
+    }
+
+    if (!std::isfinite(behavior.blendSeconds) || behavior.blendSeconds < 0.0)
+        return Fail(error, L"Behavior blendSeconds must be a finite number >= 0: behavior.blendSeconds.");
+    return true;
+}
+
 bool ValidateFog(const FogDefinition& fog, std::wstring* error) {
     if (!HasPrefix(fog.id, L"fog://"))
         return Fail(error, L"Fog id must use the fog:// stable-id scheme: " + fog.id);
@@ -491,6 +558,8 @@ bool WhaleSceneRuntimeModel::Validate(const SceneRuntimeDefinition& runtime, std
         if (!fogIds.emplace(fogDefinition.id).second)
             return Fail(error, L"Duplicate fog id: " + fogDefinition.id);
     }
+
+    if (!ValidateBehavior(runtime, runtime.behavior, error)) return false;
 
     if (error) error->clear();
     return true;
