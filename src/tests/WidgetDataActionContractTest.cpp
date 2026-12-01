@@ -14,6 +14,7 @@
 #include "whaledesk/UiRegionState.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/TimeProviderSnapshot.h"
+#include "whaledesk/WidgetVisualStateRules.h"
 
 #include <cstdio>
 #include <string>
@@ -487,6 +488,105 @@ int wmain() {
           "过期内容按错误态处理,并给重试。");
     Check(!UiRegionStateFromProvider(ProviderState::Available).has_value(),
           "有内容不属于五态,映射返回空。");
+
+    // ---- 7. WPRO-02:组件视觉状态规则 ----
+    //
+    // 这一节钉的是 ResolveWidgetVisual 的三条优先级(disabled > 无内容 > 状态)与
+    // 全部 20 个输入组合(5 态 × {启用,停用} × {有内容,无内容})。规则函数是
+    // 穷举可测的纯函数,那就穷举:漏测一个组合,就是漏掉一种"组件长错了"的样子。
+    const UiRegionState allStates[] = {UiRegionState::Loading, UiRegionState::Empty,
+                                       UiRegionState::Error, UiRegionState::Offline,
+                                       UiRegionState::Revoked};
+    int comboChecks = 0;
+    for (const bool enabled : {true, false}) {
+        for (const bool hasContent : {true, false}) {
+            for (const auto state : allStates) {
+                const auto spec = ResolveWidgetVisual(state, enabled, hasContent);
+                std::string combo = std::string("组合 ") + (enabled ? "启用" : "停用") + "/" +
+                                    (hasContent ? "有内容" : "无内容") + "/态" +
+                                    std::to_string(static_cast<int>(state));
+                if (!enabled) {
+                    // 停用压过一切:无论五态与内容,输出一律是停用态。
+                    Check(spec.dimFactor == kDimDisabled, combo + " 停用置灰最深。");
+                    Check(!spec.interactive, combo + " 停用的组件不可交互。");
+                    Check(!spec.showSpinner, combo + " 停用的组件不转圈。");
+                    Check(!spec.offersRetry && spec.retryLabel.empty(),
+                          combo + " 停用的组件不给重试入口。");
+                    Check(spec.title == L"已停用" && spec.detail.empty(),
+                          combo + " 停用文案就是一句『已停用』。");
+                    Check(spec.textSource == WidgetTextSource::kDisabled,
+                          combo + " 停用档文案来源是 Disabled。");
+                } else if (!hasContent) {
+                    // 启用但没有内容:文案/交互/重试沿用 DescribeUiRegion 的既有语义。
+                    const auto expected = DescribeUiRegion(state);
+                    Check(spec.textSource == WidgetTextSource::kRegionState,
+                          combo + " 无内容档文案来源是 RegionState。");
+                    Check(spec.title == expected.title && !spec.title.empty(),
+                          combo + " 主文案与五态话术一致且非空。");
+                    Check(spec.detail == expected.detail, combo + " 补充说明原样沿用。");
+                    Check(spec.interactive == expected.interactive,
+                          combo + " 可交互性与五态判定一致。");
+                    Check(spec.offersRetry == expected.offersRetry,
+                          combo + " 重试入口与五态判定一致。");
+                    Check(spec.retryLabel == expected.retryLabel,
+                          combo + " 重试文案与五态判定一致。");
+                    Check(spec.showSpinner == (state == UiRegionState::Loading),
+                          combo + " 只有加载中转圈 —— 把『等』说成『还在等』以外的状态是撒谎。");
+                } else {
+                    // 启用且有内容:正常态,不覆盖真实内容。
+                    Check(spec.dimFactor == kDimNormal, combo + " 有内容时不置灰。");
+                    Check(spec.interactive, combo + " 有内容的组件可交互。");
+                    Check(!spec.showSpinner, combo + " 有内容时不转圈。");
+                    Check(!spec.offersRetry && spec.retryLabel.empty(),
+                          combo + " 有内容时不给重试。");
+                    Check(spec.title.empty() && spec.detail.empty(),
+                          combo + " 有内容时不覆盖组件的真实内容。");
+                    Check(spec.textSource == WidgetTextSource::kContent,
+                          combo + " 有内容档文案来源是 Content。");
+                }
+                ++comboChecks;
+            }
+        }
+    }
+    Check(comboChecks == 20, "5 态 × 2 启停 × 2 内容 = 20 组合全部穷举。");
+
+    // 置灰系数逐态钉值(含正常与停用),防止有人"顺手调一下"而没人发现。
+    Check(ResolveWidgetVisual(UiRegionState::Loading, true, false).dimFactor == 0.85f,
+          "加载中置灰 0.85。");
+    Check(ResolveWidgetVisual(UiRegionState::Empty, true, false).dimFactor == 0.7f,
+          "空态置灰 0.7。");
+    Check(ResolveWidgetVisual(UiRegionState::Error, true, false).dimFactor == 0.7f,
+          "错误置灰 0.7。");
+    Check(ResolveWidgetVisual(UiRegionState::Offline, true, false).dimFactor == 0.6f,
+          "离线置灰 0.6。");
+    Check(ResolveWidgetVisual(UiRegionState::Revoked, true, false).dimFactor == 0.5f,
+          "撤销置灰 0.5。");
+    Check(ResolveWidgetVisual(UiRegionState::Empty, true, true).dimFactor == 1.0f,
+          "有内容不置灰(dim=1.0)。");
+    Check(ResolveWidgetVisual(UiRegionState::Empty, false, true).dimFactor == 0.45f,
+          "停用置灰 0.45,且压过内容与状态。");
+
+    // 反空洞不变式:不是每个组合各说各话,规则之间还要互不矛盾。
+    bool disabledNeverInteractive = true;
+    bool enabledEmptyHasRetryLabel = true;
+    for (const auto state : allStates) {
+        if (ResolveWidgetVisual(state, false, false).interactive ||
+            ResolveWidgetVisual(state, false, true).interactive) {
+            disabledNeverInteractive = false;
+        }
+        if (ResolveWidgetVisual(state, true, false).offersRetry !=
+            !ResolveWidgetVisual(state, true, false).retryLabel.empty()) {
+            enabledEmptyHasRetryLabel = false;
+        }
+    }
+    Check(disabledNeverInteractive, "不变式:停用的组件在任何状态下都不可交互。");
+    Check(enabledEmptyHasRetryLabel, "不变式:给重试就必有文案,不给则文案为空。");
+
+    // 置灰系数单调有序:越"说不清原因"越灰。顺序倒挂等于视觉语言自相矛盾。
+    Check(kDimNormal > kDimLoading && kDimLoading > kDimEmpty && kDimEmpty == kDimError &&
+              kDimError > kDimOffline && kDimOffline > kDimRevoked &&
+              kDimRevoked > kDimDisabled,
+          "不变式:置灰深度单调有序(正常>加载>空/错误>离线>撤销>停用)。");
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

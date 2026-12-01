@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cwchar>
 #include <string>
 #include <vector>
@@ -16,6 +17,11 @@
 #include "whaledesk/NativeWeatherData.h"
 
 #include "whaledesk/TodayTaskPresentation.h"
+
+// WPRO-02:painter 的颜色/圆角/字体族一律读主题令牌表,不再写死字面量;
+// 长文本断行走 WidgetTextOverflowPolicy 的 WrapText(见 TextWrapped)。
+#include "whaledesk/NativeWidgetThemeTokens.h"
+#include "whaledesk/WidgetTextOverflowPolicy.h"
 
 namespace whaledesk::wallpaper {
 
@@ -78,7 +84,11 @@ inline float NativeWidgetCardScale(NativeWidgetPreset preset, float widthDip, fl
 }
 
 inline float NativeWidgetCardRadius(NativeWidgetPreset preset, float widthDip, float heightDip) {
-    return 32.0f * NativeWidgetCardScale(preset, widthDip, heightDip);
+    // WPRO-02:圆角基数读主题令牌表(原硬编码 32.0f,数值零差异)。
+    // 本轮单深色主题;接浅色时这里换成当前主题 id,公式不变。
+    return ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark)
+                .cardRadius *
+           NativeWidgetCardScale(preset, widthDip, heightDip);
 }
 
 inline float NativeWidgetTextSize(float designSize, float cardScale, float minimum, float maximum) {
@@ -90,10 +100,20 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
+// WPRO-02:主题令牌 → D2D 颜色。令牌表是纯逻辑(无 Windows 头),转换在这里发生。
+D2D1_COLOR_F ToColorF(const ::whaledesk::desktop::ThemeColor& c) {
+    return D2D1::ColorF(c.r, c.g, c.b, c.a);
+}
+
 ComPtr<ID2D1SolidColorBrush> Brush(ID2D1RenderTarget* target, float r, float g, float b, float a = 1.0f) {
     ComPtr<ID2D1SolidColorBrush> brush;
     if (target) target->CreateSolidColorBrush(D2D1::ColorF(r, g, b, a), brush.GetAddressOf());
     return brush;
+}
+
+// 共享画刷直接吃主题令牌。painter 里不再出现颜色的字面量。
+ComPtr<ID2D1SolidColorBrush> Brush(ID2D1RenderTarget* target, const ::whaledesk::desktop::ThemeColor& color) {
+    return Brush(target, color.r, color.g, color.b, color.a);
 }
 
 ComPtr<ID2D1LinearGradientBrush> LinearBrush(
@@ -130,12 +150,16 @@ ComPtr<ID2D1RadialGradientBrush> RadialBrush(
 ComPtr<IDWriteTextFormat> Format(IDWriteFactory* dwrite, float size, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL) {
     ComPtr<IDWriteTextFormat> format;
     if (!dwrite) return format;
+    // WPRO-02:字体族读主题令牌表(原硬编码 "Segoe UI Variable Text" → "Segoe UI",
+    // 数值零差异)。字面量保证 NUL 结尾,CreateTextFormat 取 .data() 安全。
+    const ::whaledesk::desktop::NativeWidgetTheme& theme =
+        ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark);
     dwrite->CreateTextFormat(
-        L"Segoe UI Variable Text", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+        theme.fontFamily.data(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
         size, L"zh-CN", format.GetAddressOf());
     if (!format) {
         dwrite->CreateTextFormat(
-            L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            theme.fontFamilyFallback.data(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
             size, L"zh-CN", format.GetAddressOf());
     }
     if (format) format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
@@ -152,6 +176,71 @@ void Text(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std::wstring&
     ComPtr<IDWriteTextLayout> layout;
     if (FAILED(dwrite->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.Get(), std::max(1.0f, w), std::max(1.0f, h), layout.GetAddressOf()))) return;
     target->DrawTextLayout(D2D1::Point2F(x, y), layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+
+// WPRO-02:近似字宽函数,喂给 WrapText 做"放不放得下"的判定。
+//
+// 这是**宽度近似**,不是测量:CJK 全宽字形按 1.0 倍字号,ASCII 与其他半宽字形按
+// 0.5 倍字号,省略号(U+2026)按 0.5 倍字号。真实字形宽度随字体与具体字符浮动,
+// 真机验收时要按 DirectWrite 实测宽度校准这两档系数 —— 但"按宽度断行"这件事
+// 本身不依赖系数精确:系数偏大会早断行(留白多一点),偏小会晚断行(挤一点),
+// 都不会再发生"按字符数截断截进代理对中间"或"溢出到卡片外"。
+//
+// 代理对(emoji 等 BMP 外字符)按"两个码元各算半宽"合计全宽,与 WrapText 的
+// 逐码元累加语义一致(见 WidgetTextOverflowPolicy.h 第 2 条)。
+inline float ApproxCharWidth(float size, wchar_t ch) {
+    if (static_cast<std::uint32_t>(ch) < 0x80u) return 0.5f * size; // ASCII
+    // 常见全宽区段:CJK 标点、部首补充、扩展 A、统一表意、兼容全宽形式。
+    if ((ch >= 0x2E80 && ch <= 0x2EFF) || (ch >= 0x3000 && ch <= 0x303F) ||
+        (ch >= 0x3400 && ch <= 0x4DBF) || (ch >= 0x4E00 && ch <= 0x9FFF) ||
+        (ch >= 0xF900 && ch <= 0xFAFF) || (ch >= 0xFF00 && ch <= 0xFFEF)) {
+        return size;
+    }
+    // 其余(含 U+2026 省略号、拉丁扩展、数字符号等)按半宽近似。
+    return 0.5f * size;
+}
+
+// WPRO-02:宽度断行的文字出口。先用 WrapText 按"注入的字宽"把文本断成 maxLines 行
+// (超出行数在末行尾打省略号),再逐行走现有 Text() 的 layout 构建 + DrawTextLayout。
+//
+// 行高 = 字号 * 1.3f。这是**近似值**:DWrite 的实际行高由字体度量决定,这里取
+// 一条与字体无关的保守估计;真机验收时按实测行高校准。每行的 layout 高度就是
+// 这一条行高,行与行互不重叠。
+//
+// 垂直预算:h 是这个文字盒子的可用高度。第 0 行无条件画(与 WrapText 第 4 条
+// "放不下也自占一行"同源 —— 文本完全消失比溢出更难排查),第 1 行起只有
+// "再画一行还装得下"才画。调用方给的 maxLines 与 h 应当一致;不一致时以 h 为准。
+//
+// 返回 WrapText 的结果,调用方可用 lines.size() / truncated 做后续布局决策
+// (例如标题占了第二行时,让下一槽位的内容让位)。
+::whaledesk::desktop::WrapResult TextWrapped(
+    ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std::wstring& text, float size,
+    DWRITE_FONT_WEIGHT weight, ID2D1Brush* brush, float x, float y, float w, float h,
+    std::size_t maxLines,
+    DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING) {
+    if (!target || !dwrite || !brush || text.empty() || maxLines == 0) {
+        return ::whaledesk::desktop::WrapResult{};
+    }
+    // 盒宽非法属于调用方算错了盒子:退回单行直画(与旧行为一致),让几何问题
+    // 在真机上以"旧样子"暴露,而不是让文字凭空消失。
+    if (!std::isfinite(w) || !(w > 0.0f) || !std::isfinite(h) || !(h > 0.0f) ||
+        !std::isfinite(size) || !(size > 0.0f)) {
+        Text(target, dwrite, text, size, weight, brush, x, y, w, h, align);
+        ::whaledesk::desktop::WrapResult fallback;
+        fallback.lines.push_back(text);
+        fallback.truncated = false;
+        return fallback;
+    }
+    const float lineHeight = size * 1.3f; // 近似行高,见函数注释
+    const ::whaledesk::desktop::WrapResult wrap = ::whaledesk::desktop::WrapText(
+        ::whaledesk::desktop::WrapInput{text, w, maxLines},
+        [size](wchar_t ch) { return ApproxCharWidth(size, ch); });
+    for (std::size_t i = 0; i < wrap.lines.size(); ++i) {
+        if (i > 0 && (static_cast<float>(i) + 1.0f) * lineHeight > h) break;
+        Text(target, dwrite, wrap.lines[i], size, weight, brush,
+             x, y + static_cast<float>(i) * lineHeight, w, lineHeight, align);
+    }
+    return wrap;
 }
 
 void RoundRect(ID2D1RenderTarget* target, ID2D1Brush* fill, ID2D1Brush* stroke, const D2D1_RECT_F& rect, float radius, float strokeWidth = 0.0f) {
@@ -202,10 +291,13 @@ void DrawGlassCardBase(const NativeWidgetPaintContext& ctx, D2D1_COLOR_F a, D2D1
 void PaintGlassClock(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::GlassClock, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::GlassClock, ctx.width, ctx.height);
+    // WPRO-02:毛玻璃渐变基色读主题令牌表(原实参逐字照抄,零视觉差异)。
+    const ::whaledesk::desktop::NativeWidgetTheme& theme =
+        ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark);
     DrawGlassCardBase(ctx,
-        D2D1::ColorF(0.08f, 0.25f, 0.54f, 0.96f),
-        D2D1::ColorF(0.10f, 0.39f, 0.74f, 0.94f),
-        D2D1::ColorF(0.03f, 0.14f, 0.40f, 0.97f), radius, s);
+        ToColorF(theme.clockGlass.top),
+        ToColorF(theme.clockGlass.mid),
+        ToColorF(theme.clockGlass.bottom), radius, s);
 
     auto cyanGlow = RadialBrush(ctx.target, D2D1::Point2F(ctx.width * 0.30f, ctx.height * 0.48f), ctx.width * 0.34f, ctx.height * 0.54f,
                                 D2D1::ColorF(0.25f, 1.0f, 0.92f, 0.28f), D2D1::ColorF(0.1f, 0.4f, 0.7f, 0.0f));
@@ -221,8 +313,8 @@ void PaintGlassClock(const NativeWidgetPaintContext& ctx) {
         Circle(ctx.target, star.Get(), x, y, ((i % 3 == 0) ? 1.5f : 0.85f) * s);
     }
 
-    auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.98f);
-    auto muted = Brush(ctx.target, 0.84f, 0.92f, 1.0f, 0.84f);
+    auto white = Brush(ctx.target, theme.clockWhite);
+    auto muted = Brush(ctx.target, theme.clockMuted);
     DrawCatMark(ctx.target, 25.0f * s, 25.0f * s, 0.72f * s, muted.Get());
     Text(ctx.target, ctx.dwrite, L"鲸鱼", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
@@ -255,10 +347,13 @@ void PaintGlassClock(const NativeWidgetPaintContext& ctx) {
 void PaintWeatherGlass(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::WeatherGlass, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::WeatherGlass, ctx.width, ctx.height);
+    // WPRO-02:毛玻璃渐变基色读主题令牌表(原实参逐字照抄,零视觉差异)。
+    const ::whaledesk::desktop::NativeWidgetTheme& theme =
+        ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark);
     DrawGlassCardBase(ctx,
-        D2D1::ColorF(0.20f, 0.65f, 0.95f, 0.96f),
-        D2D1::ColorF(0.16f, 0.53f, 0.90f, 0.95f),
-        D2D1::ColorF(0.08f, 0.28f, 0.68f, 0.97f), radius, s);
+        ToColorF(theme.weatherGlass.top),
+        ToColorF(theme.weatherGlass.mid),
+        ToColorF(theme.weatherGlass.bottom), radius, s);
 
     const NativeWeatherSnapshot* weather = ctx.weather && ctx.weather->valid ? ctx.weather : nullptr;
     const int code = weather ? weather->weatherCode : -1;
@@ -270,23 +365,23 @@ void PaintWeatherGlass(const NativeWidgetPaintContext& ctx) {
                                D2D1::ColorF(1.0f, 0.88f, 0.34f, clearSky ? 0.50f : 0.32f), D2D1::ColorF(1.0f, 0.8f, 0.2f, 0.0f));
     if (sunGlow) ctx.target->FillRectangle(D2D1::RectF(1, 1, ctx.width - 1, ctx.height - 1), sunGlow.Get());
 
-    auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.98f);
-    auto muted = Brush(ctx.target, 0.88f, 0.95f, 1.0f, 0.86f);
+    auto white = Brush(ctx.target, theme.weatherWhite);
+    auto muted = Brush(ctx.target, theme.weatherMuted);
     auto sun = Brush(ctx.target, 1.0f, 0.86f, 0.30f, 0.92f);
     auto cloud = Brush(ctx.target, 0.94f, 0.985f, 1.0f, 0.90f);
 
     // Header owns a dedicated top strip. Keep long city names away from the
     // main weather content and never allow them to wrap into the temperature.
     DrawCatMark(ctx.target, 24.0f * s, 24.0f * s, 0.7f * s, muted.Get());
-    std::wstring location = weather && !weather->location.empty() ? weather->location : L"本地天气";
-    if (location.size() > 24) {
-        location.resize(23);
-        location += L"…";
-    }
+    const std::wstring location = weather && !weather->location.empty() ? weather->location : L"本地天气";
     const std::wstring header = L"鲸鱼 · " + location;
     const float headerSize = NativeWidgetTextSize(location.size() > 18 ? 11.5f : 13.0f, s, 12.0f, 30.0f);
-    Text(ctx.target, ctx.dwrite, header, headerSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
-         39.0f * s, 14.0f * s, ctx.width * 0.62f, 25.0f * s);
+    // WPRO-02:城市名不再按 UTF-16 元素数截断(原 `location.size() > 24 → resize(23)+…`
+    // 会把中文代理对/中英混排截错位置),改为按宽度断行:整条 header(前缀 + 城市名)
+    // 交给 TextWrapped,maxLines=1,超宽在行尾打省略号。maxWidth 取 header 文本框的
+    // 实际 DIP 宽度 —— 文本框从 39*s 起、宽 ctx.width*0.62f(见下面 Text 调用几何)。
+    TextWrapped(ctx.target, ctx.dwrite, header, headerSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
+                39.0f * s, 14.0f * s, ctx.width * 0.62f, 25.0f * s, 1);
 
     // Right-side illustration has its own visual region and never shares the
     // left-side text boxes. Scale from both width and height for high DPI / compact cards.
@@ -380,19 +475,22 @@ void PaintWeatherGlass(const NativeWidgetPaintContext& ctx) {
 void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::TodayTasks, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::TodayTasks, ctx.width, ctx.height);
+    // WPRO-02:毛玻璃渐变基色读主题令牌表(原实参逐字照抄,零视觉差异)。
+    const ::whaledesk::desktop::NativeWidgetTheme& theme =
+        ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark);
     DrawGlassCardBase(ctx,
-        D2D1::ColorF(0.10f, 0.35f, 0.48f, 0.96f),
-        D2D1::ColorF(0.12f, 0.50f, 0.55f, 0.94f),
-        D2D1::ColorF(0.05f, 0.24f, 0.38f, 0.97f), radius, s);
+        ToColorF(theme.tasksGlass.top),
+        ToColorF(theme.tasksGlass.mid),
+        ToColorF(theme.tasksGlass.bottom), radius, s);
 
     auto aquaGlow = RadialBrush(ctx.target, D2D1::Point2F(ctx.width * 0.78f, ctx.height * 0.16f), ctx.width * 0.30f, ctx.height * 0.32f,
                                 D2D1::ColorF(0.35f, 1.0f, 0.88f, 0.30f), D2D1::ColorF(0.1f, 0.7f, 0.6f, 0.0f));
     if (aquaGlow) ctx.target->FillRectangle(D2D1::RectF(1, 1, ctx.width - 1, ctx.height - 1), aquaGlow.Get());
 
-    auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.97f);
-    auto muted = Brush(ctx.target, 0.82f, 0.93f, 0.94f, 0.82f);
-    auto teal = Brush(ctx.target, 0.34f, 0.98f, 0.82f, 0.96f);
-    auto amber = Brush(ctx.target, 1.0f, 0.67f, 0.28f, 0.96f);
+    auto white = Brush(ctx.target, theme.tasksWhite);
+    auto muted = Brush(ctx.target, theme.tasksMuted);
+    auto teal = Brush(ctx.target, theme.tasksTeal);
+    auto amber = Brush(ctx.target, theme.tasksAmber);
     DrawCatMark(ctx.target, 24.0f * s, 24.0f * s, 0.7f * s, muted.Get());
     Text(ctx.target, ctx.dwrite, L"鲸鱼", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
@@ -459,12 +557,26 @@ void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
             ctx.target->DrawLine(D2D1::Point2F(row.left + 11.5f * s, row.top + 17.0f * s), D2D1::Point2F(row.left + 14.0f * s, row.top + 19.5f * s), status.Get(), 1.5f * s);
             ctx.target->DrawLine(D2D1::Point2F(row.left + 14.0f * s, row.top + 19.5f * s), D2D1::Point2F(row.left + 19.0f * s, row.top + 13.5f * s), status.Get(), 1.5f * s);
         }
-        Text(ctx.target, ctx.dwrite, task.title.c_str(), NativeWidgetTextSize(14.5f, s, 13.0f, 32.0f),
-             DWRITE_FONT_WEIGHT_SEMI_BOLD, task.completed ? muted.Get() : white.Get(),
-             row.left + 30.0f * s, row.top + 5.0f * s, row.right - row.left - 40.0f * s, 21.0f * s);
-        Text(ctx.target, ctx.dwrite, task.detail.c_str(), NativeWidgetTextSize(11.5f, s, 10.5f, 26.0f),
-             DWRITE_FONT_WEIGHT_NORMAL, muted.Get(),
-             row.left + 30.0f * s, row.top + 25.0f * s, row.right - row.left - 40.0f * s, 16.0f * s);
+        // WPRO-02:标题/说明从"无限换行 + CLIP 悄悄裁掉"改为显式宽度断行:
+        // 标题最多 2 行,说明最多 1 行,超出在行尾打省略号(WrapText 语义)。
+        // 行高 = 字号 * 1.3f 是近似值,真机验收按 DWrite 实测行高校准。
+        // maxWidth 取行内文本框的实际宽度:左右各留 30*s / 10*s(与原 Text 调用
+        // 的几何一致:30*s 起、宽 row.right-row.left-40*s)。
+        // 标题占满 2 行时占用说明的槽位(第二行到 row.top+42.7*s,仍在 44*s 的行内),
+        // 此时说明让位 —— 宁可少一句说明,也不让两段文字互相压住。
+        const float titleSize = NativeWidgetTextSize(14.5f, s, 13.0f, 32.0f);
+        const float detailSize = NativeWidgetTextSize(11.5f, s, 10.5f, 26.0f);
+        const float rowTextW = row.right - row.left - 40.0f * s;
+        const auto titleWrap = TextWrapped(
+            ctx.target, ctx.dwrite, task.title, titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            task.completed ? muted.Get() : white.Get(),
+            row.left + 30.0f * s, row.top + 5.0f * s, rowTextW,
+            layout::kRowHeight * s - 5.0f * s, 2);
+        if (titleWrap.lines.size() < 2) {
+            TextWrapped(ctx.target, ctx.dwrite, task.detail, detailSize, DWRITE_FONT_WEIGHT_NORMAL,
+                        muted.Get(), row.left + 30.0f * s, row.top + 25.0f * s, rowTextW,
+                        16.0f * s, 1);
+        }
         y += layout::kRowStride * s;
     }
 }
