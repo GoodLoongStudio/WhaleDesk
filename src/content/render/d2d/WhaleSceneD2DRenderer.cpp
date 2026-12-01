@@ -1,5 +1,6 @@
 #include "whaledesk/WhaleSceneD2DRenderer.h"
 
+#include "whaledesk/WhaleAnchorPolicy.h"
 #include "whaledesk/WhaleAssetDatabase.h"
 #include "whaledesk/WhaleAnalyticParticleField.h"
 #include "whaledesk/WhaleContentDataBinding.h"
@@ -123,6 +124,11 @@ struct NodeTransformState {
     Vec2 scale{1.0, 1.0};
     double rotationDegrees{};
     double opacity{1.0};
+    // WALL-01 锚点:旋转/缩放支点(节点盒内归一化)。缺省 (0.5,0.5) = 画布中心,
+    // 即改动前的行为。hasAnchorPivot 只在显式 anchor 偏离默认时为真,让默认路径
+    // 与改动前逐位一致(见 LocalTransformMatrix 的双分支)。
+    Vec2 anchor{kDefaultAnchorX, kDefaultAnchorY};
+    bool hasAnchorPivot{false};
 };
 
 NodeTransformState ReadTransformState(
@@ -136,6 +142,11 @@ NodeTransformState ReadTransformState(
     state.scale = ReadVec2(runtime.GetProperty(PropertyAddress{transform->id, L"scale"}), state.scale);
     state.rotationDegrees = ReadFloat(runtime.GetProperty(PropertyAddress{transform->id, L"rotation"}), state.rotationDegrees);
     state.opacity = ReadFloat(runtime.GetProperty(PropertyAddress{transform->id, L"opacity"}), state.opacity);
+    // anchor 属性缺省/非法时 NormalizeAnchor 回退默认(逐分量),与自由属性的
+    // 宽容风格一致;只有显式偏离 (0.5,0.5) 才走锚点偏移路径。
+    state.anchor = NormalizeAnchor(
+        ReadVec2(runtime.GetProperty(PropertyAddress{transform->id, L"anchor"}), kDefaultAnchor));
+    state.hasAnchorPivot = state.anchor.x != kDefaultAnchorX || state.anchor.y != kDefaultAnchorY;
 
     state.position.x = std::clamp(state.position.x, -1000000.0, 1000000.0);
     state.position.y = std::clamp(state.position.y, -1000000.0, 1000000.0);
@@ -147,7 +158,17 @@ NodeTransformState ReadTransformState(
 }
 
 D2D1_MATRIX_3X2_F LocalTransformMatrix(const NodeTransformState& transform, const D2D1_SIZE_F& size) noexcept {
-    const D2D1_POINT_2F center = D2D1::Point2F(size.width * 0.5f, size.height * 0.5f);
+    // WALL-01 锚点:支点 = size*0.5 + AnchorOffset = size*anchor。默认路径
+    // (无显式 anchor,或显式 (0.5,0.5))保持改动前的 size*0.5f 表达式逐位不变 ——
+    // 这是"默认零差异"的硬要求,所以先算默认、有显式 anchor 才走偏移。
+    const Vec2 anchorOffset = AnchorOffset(size.width, size.height, transform.anchor);
+    const float pivotX = transform.hasAnchorPivot
+        ? size.width * 0.5f + static_cast<float>(anchorOffset.x)
+        : size.width * 0.5f;
+    const float pivotY = transform.hasAnchorPivot
+        ? size.height * 0.5f + static_cast<float>(anchorOffset.y)
+        : size.height * 0.5f;
+    const D2D1_POINT_2F center = D2D1::Point2F(pivotX, pivotY);
     return D2D1::Matrix3x2F::Scale(static_cast<float>(transform.scale.x), static_cast<float>(transform.scale.y), center) *
            D2D1::Matrix3x2F::Rotation(static_cast<float>(transform.rotationDegrees), center) *
            D2D1::Matrix3x2F::Translation(static_cast<float>(transform.position.x), static_cast<float>(transform.position.y));

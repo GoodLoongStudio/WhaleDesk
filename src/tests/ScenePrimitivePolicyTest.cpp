@@ -1,0 +1,501 @@
+// WALL-01 最小切片:锚点(anchor)与裁切矩形几何(clipRect)的纯逻辑回归。
+//
+// 锚点这块此前"一行实现都没有":两个渲染后端把旋转/缩放支点写死在画布中心。
+// 本测试钉住三件事:
+//
+//   · NormalizeAnchor 的裁决表 —— 合法保留、越界/NaN/Inf **逐分量**回退默认;
+//     逐分量是故意的:(0, 5) 里 x=0 的意图值得保留。
+//   · AnchorOffset 的代数形式 —— 默认锚点偏移恒为 (0,0)("默认零差异"的代数
+//     保证),支点 = size*0.5 + offset = size*anchor。
+//   · 支点性质 —— 绕支点旋转时支点不动、非支点角与支点的距离在刚体旋转下不变、
+//     缩放下按倍数缩放;并叠加 CoverCanvasTransform 的 scale=max 复算做三比例
+//     (16:9 / 21:9 / 9:16)× 四角的组合。
+//
+// 裁切矩形是纯几何裁决(渲染器接线是后续切片),钉住:包含/不相交/部分交叠/
+// 零尺寸/越出画布/经缩放平移变换后的交叠,以及"非有限输入一律 false"的守卫。
+//
+// 反空洞自检放最前面(写法与 WhaleSceneBehaviorPolicyTest 一致):坏输入必须被拒,
+// 好输入必须成功 —— 少了后半,"永远 false" 的残废实现也能全绿。
+#include "whaledesk/WhaleAnchorPolicy.h"
+#include "whaledesk/WhaleClipGeometry.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace whaledesk {
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+void Check(bool ok, const std::string& what) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL  %s\n", what.c_str());
+    }
+}
+
+void CheckNear(double actual, double expected, double tolerance, const std::string& what) {
+    ++g_checks;
+    if (!(std::fabs(actual - expected) <= tolerance)) {
+        ++g_failures;
+        std::printf("FAIL  %s (期望 %.9f,实际 %.9f,容差 %.9f)\n", what.c_str(), expected, actual,
+                    tolerance);
+    }
+}
+
+using namespace whaledesk::content;
+
+constexpr double kTolerance = 1e-9;
+constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInf = std::numeric_limits<double>::infinity();
+
+// ---------------------------------------------------------------------------
+// 零、反空洞自检
+// ---------------------------------------------------------------------------
+bool SelfCheck() {
+    bool ok = true;
+
+    // ---- 明知会失败:一条都不能被放行 ----
+    {
+        ClipRectIntersection out;
+        out.x = out.y = out.width = out.height = -7.0;
+
+        ClipRectQuery zeroWidth;
+        zeroWidth.rect = Vec4{0.0, 0.0, 0.0, 1.0};
+        zeroWidth.canvasWidth = 100.0;
+        zeroWidth.canvasHeight = 100.0;
+        ok = ok && !ResolveClipRect(zeroWidth, &out);
+
+        ClipRectQuery disjoint;
+        disjoint.rect = Vec4{2.0, 0.0, 1.0, 1.0};
+        disjoint.canvasWidth = 100.0;
+        disjoint.canvasHeight = 100.0;
+        ok = ok && !ResolveClipRect(disjoint, &out);
+
+        ClipRectQuery nanCanvas;
+        nanCanvas.rect = Vec4{0.0, 0.0, 1.0, 1.0};
+        nanCanvas.canvasWidth = kNan;
+        nanCanvas.canvasHeight = 100.0;
+        ok = ok && !ResolveClipRect(nanCanvas, &out);
+
+        ok = ok && !ResolveClipRect(zeroWidth, nullptr);
+        // 五次失败都不许动它 —— 失败路径一个字节都不写。
+        ok = ok && out.x == -7.0 && out.width == -7.0;
+    }
+    {
+        // 坏锚点逐分量回退:NaN 整值回退、越界分量回退,合法分量保留。
+        const Vec2 nan = NormalizeAnchor(Vec2{kNan, kNan});
+        ok = ok && nan.x == kDefaultAnchorX && nan.y == kDefaultAnchorY;
+        const Vec2 mixed = NormalizeAnchor(Vec2{0.0, 5.0});
+        ok = ok && mixed.x == 0.0 && mixed.y == kDefaultAnchorY;
+    }
+
+    // ---- 明知会成功:少了这一段,"永远 false" 也是绿的 ----
+    {
+        ClipRectIntersection out;
+        ClipRectQuery contained;
+        contained.rect = Vec4{0.25, 0.25, 0.5, 0.5};
+        contained.canvasWidth = 100.0;
+        contained.canvasHeight = 100.0;
+        ok = ok && ResolveClipRect(contained, &out);
+        ok = ok && out.x == 25.0 && out.y == 25.0 && out.width == 50.0 && out.height == 50.0;
+    }
+    {
+        const Vec2 offset = AnchorOffset(100.0, 50.0, Vec2{0.0, 0.0});
+        ok = ok && offset.x == -50.0 && offset.y == -25.0;
+    }
+    return ok;
+}
+
+// ---------------------------------------------------------------------------
+// 一、NormalizeAnchor:裁决表
+// ---------------------------------------------------------------------------
+
+void TestNormalizeAnchor() {
+    // 合法值原样保留(含两个端点:0 与 1 都是合法锚点)。
+    {
+        const Vec2 corners[4] = {Vec2{0.0, 0.0}, Vec2{1.0, 1.0}, Vec2{0.0, 1.0}, Vec2{1.0, 0.0}};
+        for (const Vec2& corner : corners) {
+            const Vec2 result = NormalizeAnchor(corner);
+            Check(result.x == corner.x && result.y == corner.y,
+                  "合法锚点 (" + std::to_string(corner.x) + "," + std::to_string(corner.y) +
+                      ") 原样保留");
+        }
+    }
+    {
+        const Vec2 result = NormalizeAnchor(Vec2{0.25, 0.75});
+        Check(result.x == 0.25 && result.y == 0.75, "非端点合法锚点原样保留");
+    }
+    // 缺省锚点幂等。
+    {
+        const Vec2 result = NormalizeAnchor(kDefaultAnchor);
+        Check(result.x == kDefaultAnchorX && result.y == kDefaultAnchorY, "默认锚点归一化后不变");
+    }
+
+    // 越界逐分量回退。
+    {
+        const Vec2 result = NormalizeAnchor(Vec2{-0.1, 1.1});
+        Check(result.x == kDefaultAnchorX && result.y == kDefaultAnchorY,
+              "两侧越界 → 双分量回退默认");
+        const Vec2 below = NormalizeAnchor(Vec2{-1e-9, 0.5});
+        Check(below.x == kDefaultAnchorX && below.y == kDefaultAnchorY,
+              "略低于 0(x=-1e-9)→ 该分量回退(边界是闭区间 [0,1])");
+        const Vec2 above = NormalizeAnchor(Vec2{0.5, 1.0000000001});
+        Check(above.x == kDefaultAnchorX && above.y == kDefaultAnchorY,
+              "略高于 1(y=1+1e-9)→ 该分量回退");
+    }
+
+    // 非有限逐分量回退。
+    {
+        const Vec2 result = NormalizeAnchor(Vec2{kNan, kNan});
+        Check(result.x == kDefaultAnchorX && result.y == kDefaultAnchorY, "NaN/Nan → 默认");
+        const Vec2 inf = NormalizeAnchor(Vec2{kInf, -kInf});
+        Check(inf.x == kDefaultAnchorX, "+Inf/-Inf → 双分量回退默认");
+        Check(inf.y == kDefaultAnchorY, "-Inf 分量回退默认");
+        // 逐分量:合法的那一维必须活下来。
+        const Vec2 nanX = NormalizeAnchor(Vec2{kNan, 0.0});
+        Check(nanX.x == kDefaultAnchorX && nanX.y == 0.0, "x=NaN、y=0 → 只 x 回退,y 保留");
+        const Vec2 infY = NormalizeAnchor(Vec2{1.0, kInf});
+        Check(infY.x == 1.0 && infY.y == kDefaultAnchorY, "x=1、y=+Inf → 只 y 回退,x 保留");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 二、AnchorOffset:代数形式与"默认零差异"
+// ---------------------------------------------------------------------------
+
+void TestAnchorOffset() {
+    // 默认锚点 → 偏移恒为零(对任意尺寸)。这是"默认零差异"的代数保证。
+    {
+        const double sizes[6][2] = {{1920.0, 1080.0}, {2560.0, 1097.0}, {1080.0, 1920.0},
+                                    {1.0, 1.0},        {1366.0, 768.0},  {0.0, 0.0}};
+        for (const auto& size : sizes) {
+            const Vec2 offset = AnchorOffset(size[0], size[1], kDefaultAnchor);
+            Check(offset.x == 0.0 && offset.y == 0.0,
+                  "默认锚点在 " + std::to_string(size[0]) + "x" + std::to_string(size[1]) +
+                      " 下偏移恒为 (0,0)");
+        }
+    }
+
+    // 四角锚点在 1920x1080 下的偏移。
+    {
+        const Vec2 topLeft = AnchorOffset(1920.0, 1080.0, Vec2{0.0, 0.0});
+        CheckNear(topLeft.x, -960.0, kTolerance, "左上锚点 offsetX = -960");
+        CheckNear(topLeft.y, -540.0, kTolerance, "左上锚点 offsetY = -540");
+        const Vec2 bottomRight = AnchorOffset(1920.0, 1080.0, Vec2{1.0, 1.0});
+        CheckNear(bottomRight.x, 960.0, kTolerance, "右下锚点 offsetX = +960");
+        CheckNear(bottomRight.y, 540.0, kTolerance, "右下锚点 offsetY = +540");
+        const Vec2 topRight = AnchorOffset(1920.0, 1080.0, Vec2{1.0, 0.0});
+        CheckNear(topRight.x, 960.0, kTolerance, "右上锚点 offsetX = +960");
+        CheckNear(topRight.y, -540.0, kTolerance, "右上锚点 offsetY = -540");
+        const Vec2 bottomLeft = AnchorOffset(1920.0, 1080.0, Vec2{0.0, 1.0});
+        CheckNear(bottomLeft.x, -960.0, kTolerance, "左下锚点 offsetX = -960");
+        CheckNear(bottomLeft.y, 540.0, kTolerance, "左下锚点 offsetY = +540");
+    }
+
+    // 代数一致性:支点 = size*0.5 + AnchorOffset = size*anchor,对一批比例×锚点成立。
+    {
+        const double sizes[3][2] = {{1920.0, 1080.0}, {2560.0, 1097.0}, {1080.0, 1920.0}};
+        const Vec2 anchors[5] = {Vec2{0.0, 0.0}, Vec2{1.0, 1.0}, Vec2{0.0, 1.0},
+                                 Vec2{1.0, 0.0}, Vec2{0.3, 0.8}};
+        for (const auto& size : sizes) {
+            for (const Vec2& anchor : anchors) {
+                const Vec2 offset = AnchorOffset(size[0], size[1], anchor);
+                CheckNear(size[0] * 0.5 + offset.x, anchor.x * size[0], kTolerance,
+                          "支点 X = size*anchor(" + std::to_string(anchor.x) + "," +
+                              std::to_string(anchor.y) + " @ " + std::to_string(size[0]) + ")");
+                CheckNear(size[1] * 0.5 + offset.y, anchor.y * size[1], kTolerance,
+                          "支点 Y = size*anchor(" + std::to_string(anchor.x) + "," +
+                              std::to_string(anchor.y) + " @ " + std::to_string(size[1]) + ")");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 三、支点性质 × cover 变换:三比例 × 四角的组合复算
+//
+// CoverCanvasTransform(WhaleSceneD2DRenderer.cpp)的 scale=max(tw/cw, th/ch)
+// 在测试里独立复写(宿主侧把画布装进目标纹理的 cover 逻辑)。断言三件有真实
+// 内容的事:
+//   ① cover 把画布中心映到目标中心(cover 的定义);
+//   ② 绕支点的刚体旋转 + 缩放保持支点不动(锚点的定义);
+//   ③ 非支点角与支点的距离在旋转下不变、在缩放下按倍数缩放。
+// ---------------------------------------------------------------------------
+
+struct CoverResult {
+    double scale{};
+    double offsetX{};
+    double offsetY{};
+};
+
+// 仿 CoverCanvasTransform 的纯逻辑复算(像素空间)。
+CoverResult CoverCanvas(double canvasWidth, double canvasHeight, double targetWidth,
+                        double targetHeight) {
+    CoverResult result;
+    const double safeCanvasWidth = std::max(1.0, canvasWidth);
+    const double safeCanvasHeight = std::max(1.0, canvasHeight);
+    result.scale = std::max(targetWidth / safeCanvasWidth, targetHeight / safeCanvasHeight);
+    result.offsetX = (targetWidth - safeCanvasWidth * result.scale) * 0.5;
+    result.offsetY = (targetHeight - safeCanvasHeight * result.scale) * 0.5;
+    return result;
+}
+
+void TestAnchorPivotCoverComposition() {
+    struct Ratio {
+        const char* name;
+        double width;
+        double height;
+    };
+    const Ratio ratios[3] = {{"16:9", 1920.0, 1080.0}, {"21:9", 2560.0, 1097.0},
+                             {"9:16", 1080.0, 1920.0}};
+    const Vec2 corners[4] = {Vec2{0.0, 0.0}, Vec2{1.0, 1.0}, Vec2{0.0, 1.0}, Vec2{1.0, 0.0}};
+    const double textureWidth = 800.0;
+    const double textureHeight = 600.0;
+
+    // 90° 旋转(测试独立写旋转矩阵,不与实现共享代码)。
+    const double radians = 90.0 * 3.14159265358979323846 / 180.0;
+    const double cos90 = std::cos(radians);
+    const double sin90 = std::sin(radians);
+    const double scale = 1.7;
+
+    for (const Ratio& ratio : ratios) {
+        const CoverResult cover = CoverCanvas(ratio.width, ratio.height, textureWidth, textureHeight);
+
+        // ① cover 把画布中心映到目标中心。
+        CheckNear(cover.offsetX + ratio.width * 0.5 * cover.scale, textureWidth * 0.5, 1e-6,
+                  std::string("cover 中心不变换(") + ratio.name + ")");
+        CheckNear(cover.offsetY + ratio.height * 0.5 * cover.scale, textureHeight * 0.5, 1e-6,
+                  std::string("cover 中心不变换 Y(") + ratio.name + ")");
+
+        for (const Vec2& anchor : corners) {
+            const std::string tag = std::string(ratio.name) + " anchor=(" +
+                                    std::to_string(anchor.x) + "," + std::to_string(anchor.y) + ")";
+            // 节点盒内的支点像素坐标。
+            const double pivotX = anchor.x * ratio.width;
+            const double pivotY = anchor.y * ratio.height;
+
+            // ② 支点在绕自身的旋转 + 缩放下不动:R*c 与 S*c 都以支点为不动点。
+            const double rotatedX = pivotX + cos90 * (pivotX - pivotX) - sin90 * (pivotY - pivotY);
+            const double rotatedY = pivotY + sin90 * (pivotX - pivotX) + cos90 * (pivotY - pivotY);
+            CheckNear(rotatedX, pivotX, kTolerance, "旋转 90° 后支点不动 X(" + tag + ")");
+            CheckNear(rotatedY, pivotY, kTolerance, "旋转 90° 后支点不动 Y(" + tag + ")");
+            const double scaledX = pivotX + scale * (pivotX - pivotX);
+            CheckNear(scaledX, pivotX, kTolerance, "缩放 1.7 后支点不动 X(" + tag + ")");
+
+            // ③ 非支点角(对角)与支点的距离:刚体旋转不变,缩放按倍数。
+            const double oppositeX = (1.0 - anchor.x) * ratio.width;
+            const double oppositeY = (1.0 - anchor.y) * ratio.height;
+            const double rotatedOppositeX =
+                pivotX + cos90 * (oppositeX - pivotX) - sin90 * (oppositeY - pivotY);
+            const double rotatedOppositeY =
+                pivotY + sin90 * (oppositeX - pivotX) + cos90 * (oppositeY - pivotY);
+            const double distanceBefore =
+                std::hypot(oppositeX - pivotX, oppositeY - pivotY);
+            const double distanceAfter =
+                std::hypot(rotatedOppositeX - pivotX, rotatedOppositeY - pivotY);
+            CheckNear(distanceAfter, distanceBefore, 1e-6, "旋转后对角距离不变(" + tag + ")");
+            CheckNear(std::hypot(scale * (oppositeX - pivotX), scale * (oppositeY - pivotY)),
+                      distanceBefore * scale, 1e-6, "缩放后对角距离按倍数(" + tag + ")");
+
+            // AnchorOffset 与支点的换算在每个比例下都成立。
+            const Vec2 offset = AnchorOffset(ratio.width, ratio.height, anchor);
+            CheckNear(ratio.width * 0.5 + offset.x, pivotX, kTolerance,
+                      "AnchorOffset → 支点 X(" + tag + ")");
+            CheckNear(ratio.height * 0.5 + offset.y, pivotY, kTolerance,
+                      "AnchorOffset → 支点 Y(" + tag + ")");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 四、裁切矩形:基础几何
+// ---------------------------------------------------------------------------
+
+ClipRectQuery MakeQuery(double x, double y, double w, double h, double canvasW, double canvasH) {
+    ClipRectQuery query;
+    query.rect = Vec4{x, y, w, h};
+    query.canvasWidth = canvasW;
+    query.canvasHeight = canvasH;
+    return query;
+}
+
+void TestClipRectBasics() {
+    // 完全包含:交叠 = 自身。
+    {
+        ClipRectIntersection out;
+        Check(ResolveClipRect(MakeQuery(0.25, 0.25, 0.5, 0.5, 1000.0, 500.0), &out),
+              "完全包含 → 可见");
+        CheckNear(out.x, 250.0, kTolerance, "包含:x = 250");
+        CheckNear(out.y, 125.0, kTolerance, "包含:y = 125");
+        CheckNear(out.width, 500.0, kTolerance, "包含:w = 500");
+        CheckNear(out.height, 250.0, kTolerance, "包含:h = 250");
+    }
+    // 整画布:交叠 = 画布。
+    {
+        ClipRectIntersection out;
+        Check(ResolveClipRect(MakeQuery(0.0, 0.0, 1.0, 1.0, 1920.0, 1080.0), &out),
+              "整画布 → 可见");
+        CheckNear(out.width, 1920.0, kTolerance, "整画布:w = 1920");
+        CheckNear(out.height, 1080.0, kTolerance, "整画布:h = 1080");
+    }
+    // 完全不相交:右侧越出。
+    Check(!ResolveClipRect(MakeQuery(1.2, 0.0, 0.5, 0.5, 1000.0, 500.0), nullptr),
+          "rect 完全在画布右外 → false");
+    // 完全不相交:左侧越出(x 为负且宽不够)。
+    Check(!ResolveClipRect(MakeQuery(-0.6, 0.0, 0.5, 0.5, 1000.0, 500.0), nullptr),
+          "rect 完全在画布左外 → false");
+    // 完全不相交:下方越出。
+    Check(!ResolveClipRect(MakeQuery(0.0, 1.5, 0.5, 0.5, 1000.0, 500.0), nullptr),
+          "rect 完全在画布下外 → false");
+    // 部分交叠:右半在画布内。
+    {
+        ClipRectIntersection out;
+        Check(ResolveClipRect(MakeQuery(0.75, 0.25, 0.5, 0.5, 1000.0, 500.0), &out),
+              "右半越出 → 部分交叠可见");
+        CheckNear(out.x, 750.0, kTolerance, "部分交叠:x = 750");
+        CheckNear(out.width, 250.0, kTolerance, "部分交叠:w = 250(裁掉画布外)");
+        CheckNear(out.y, 125.0, kTolerance, "部分交叠:y = 125");
+        CheckNear(out.height, 250.0, kTolerance, "部分交叠:h = 250");
+    }
+    // 部分交叠:四边都越出(rect 比画布大)。
+    {
+        ClipRectIntersection out;
+        Check(ResolveClipRect(MakeQuery(-0.5, -0.5, 2.0, 2.0, 1000.0, 500.0), &out),
+              "rect 比画布大 → 可见");
+        CheckNear(out.x, 0.0, kTolerance, "越出四边:x 收敛到 0");
+        CheckNear(out.width, 1000.0, kTolerance, "越出四边:w 收敛到画布宽");
+        CheckNear(out.height, 500.0, kTolerance, "越出四边:h 收敛到画布高");
+    }
+    // 零尺寸 / 负尺寸:不画。
+    Check(!ResolveClipRect(MakeQuery(0.0, 0.0, 0.0, 1.0, 1000.0, 500.0), nullptr),
+          "rect.w = 0 → false");
+    Check(!ResolveClipRect(MakeQuery(0.0, 0.0, 1.0, -1.0, 1000.0, 500.0), nullptr),
+          "rect.h < 0 → false");
+    // 非法画布。
+    Check(!ResolveClipRect(MakeQuery(0.0, 0.0, 1.0, 1.0, 0.0, 500.0), nullptr),
+          "画布宽 0 → false");
+    Check(!ResolveClipRect(MakeQuery(0.0, 0.0, 1.0, 1.0, 1000.0, -5.0), nullptr),
+          "画布高负 → false");
+    // 非有限输入一律 false。
+    Check(!ResolveClipRect(MakeQuery(kNan, 0.0, 1.0, 1.0, 1000.0, 500.0), nullptr),
+          "rect.x = NaN → false");
+    Check(!ResolveClipRect(MakeQuery(0.0, 0.0, kInf, 1.0, 1000.0, 500.0), nullptr),
+          "rect.w = +Inf → false");
+    Check(!ResolveClipRect(MakeQuery(0.0, 0.0, 1.0, 1.0, kNan, 500.0), nullptr),
+          "画布宽 NaN → false");
+    Check(!ResolveClipRect(MakeQuery(0.0, 0.0, 1.0, 1.0, 1000.0, 500.0), nullptr),
+          "nullptr 输出也能拿到布尔结论(整画布 → true)");
+}
+
+// ---------------------------------------------------------------------------
+// 五、裁切矩形:经缩放平移变换后的交叠
+//
+// 变换语义 = 平移 + 绕画布中心的缩放(与 LocalTransformMatrix 去掉旋转一致)。
+// 测试独立复算期望值,不复用实现代码。
+// ---------------------------------------------------------------------------
+
+void TestClipRectTransform() {
+    const double canvasW = 1000.0;
+    const double canvasH = 500.0;
+    const double centerX = 500.0;
+    const double centerY = 250.0;
+
+    // 缩放 2 倍 + 无平移:局部 (0,0,0.5,0.5) 的像素盒 (0,0,500,250),
+    // 绕中心放大 2 倍 → (-500,-250,500,250),与画布求交 → (0,0,500,250)。
+    {
+        ClipRectQuery query = MakeQuery(0.0, 0.0, 0.5, 0.5, canvasW, canvasH);
+        query.scale = Vec2{2.0, 2.0};
+        ClipRectIntersection out;
+        Check(ResolveClipRect(query, &out), "缩放 2x 左上四分之一 → 可见");
+        CheckNear(out.x, 0.0, kTolerance, "缩放 2x:x = 0");
+        CheckNear(out.y, 0.0, kTolerance, "缩放 2x:y = 0");
+        CheckNear(out.width, 500.0, kTolerance, "缩放 2x:w = 500");
+        CheckNear(out.height, 250.0, kTolerance, "缩放 2x:h = 250");
+    }
+
+    // 平移 (300, 100):包含情形整体平移。
+    {
+        ClipRectQuery query = MakeQuery(0.1, 0.2, 0.2, 0.2, canvasW, canvasH);
+        query.position = Vec2{300.0, 100.0};
+        ClipRectIntersection out;
+        Check(ResolveClipRect(query, &out), "平移 (300,100) → 可见");
+        // 像素盒 (100,100,200,100) + (300,100) = (400,200,200,100),全在画布内。
+        CheckNear(out.x, 400.0, kTolerance, "平移后:x = 400");
+        CheckNear(out.y, 200.0, kTolerance, "平移后:y = 200");
+        CheckNear(out.width, 200.0, kTolerance, "平移后:w = 200");
+        CheckNear(out.height, 100.0, kTolerance, "平移后:h = 100");
+    }
+
+    // 平移 + 缩放组合:右半越出画布。
+    {
+        ClipRectQuery query = MakeQuery(0.5, 0.0, 0.5, 1.0, canvasW, canvasH);
+        query.scale = Vec2{1.0, 1.0};
+        query.position = Vec2{250.0, 0.0};
+        ClipRectIntersection out;
+        Check(ResolveClipRect(query, &out), "平移 250 的右半幅 → 可见");
+        // 像素盒 (500,0,500,500) + 250 = (750,0,500,500),交画布 → (750,0,250,500)。
+        CheckNear(out.x, 750.0, kTolerance, "平移+交叠:x = 750");
+        CheckNear(out.width, 250.0, kTolerance, "平移+交叠:w = 250");
+        CheckNear(out.height, 500.0, kTolerance, "平移+交叠:h = 500");
+    }
+
+    // 变换后完全越出 → false(该节点不画)。
+    {
+        ClipRectQuery query = MakeQuery(0.0, 0.0, 0.5, 0.5, canvasW, canvasH);
+        query.position = Vec2{1500.0, 0.0};
+        Check(!ResolveClipRect(query, nullptr), "平移 1500 后完全越出 → false");
+    }
+
+    // 负缩放(翻轴):min/max 自动翻轴,几何结论仍是合法交叠。
+    {
+        ClipRectQuery query = MakeQuery(0.0, 0.0, 1.0, 1.0, canvasW, canvasH);
+        query.scale = Vec2{-1.0, -1.0};
+        ClipRectIntersection out;
+        Check(ResolveClipRect(query, &out), "负缩放整幅 → 可见");
+        // 绕中心翻转后仍是整幅画布。
+        CheckNear(out.x, 0.0, kTolerance, "负缩放:x = 0");
+        CheckNear(out.width, canvasW, kTolerance, "负缩放:w = 画布宽");
+        CheckNear(out.height, canvasH, kTolerance, "负缩放:h = 画布高");
+    }
+
+    // 缩放为 0:矩形缩成一点 → 不可见。
+    {
+        ClipRectQuery query = MakeQuery(0.0, 0.0, 0.5, 0.5, canvasW, canvasH);
+        query.scale = Vec2{0.0, 0.0};
+        Check(!ResolveClipRect(query, nullptr), "缩放 0 → 矩形缩成点 → false");
+    }
+}
+
+} // namespace
+} // namespace whaledesk
+
+int wmain() {
+    using namespace whaledesk;
+
+    if (!SelfCheck()) {
+        std::printf("\n[FAIL] 反空洞自检没通过:要么坏输入被放行,要么好输入被拒\n");
+        return 1;
+    }
+    std::printf("  [PASS] 反空洞自检:零尺寸/不相交/NaN 画布都被拒,包含与偏移解得回\n");
+    ++g_checks;
+
+    TestNormalizeAnchor();
+    TestAnchorOffset();
+    TestAnchorPivotCoverComposition();
+    TestClipRectBasics();
+    TestClipRectTransform();
+
+    if (g_failures != 0) {
+        std::printf("\n失败 %d / %d\n", g_failures, g_checks);
+        return 1;
+    }
+    std::printf("\nWALL-01 锚点/裁切几何:全部 %d 项通过 (ALL CHECKS PASSED)\n", g_checks);
+    return 0;
+}

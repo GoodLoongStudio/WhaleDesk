@@ -121,6 +121,14 @@ bool WhaleSceneModel::Validate(const SceneDefinition& scene, std::wstring* error
                     return Fail(error, L"Duplicate component property: " + property.name);
                 if (!PropertyTypeMatches(property))
                     return Fail(error, L"Component property default value does not match its declared type: " + property.name);
+                // WALL-01 锚点的静态类型门:transform 组件若声明 anchor,必须是
+                // vec2。值域不在这里拒 —— 越界/非有限值由渲染侧的 NormalizeAnchor
+                // 逐分量回退默认,与自由属性"声明了未消费、值不合法就宽容"的既有
+                // 风格一致;这里只锁类型,写错类型(比如 float)才会在加载期被点名。
+                if (component.kind == ComponentKind::Transform &&
+                    property.name == L"anchor" &&
+                    property.type != PropertyType::Vec2)
+                    return Fail(error, L"Transform anchor property must be a vec2: " + component.id);
             }
 
             // A SpriteRenderer names its image through a `texture` asset reference. This

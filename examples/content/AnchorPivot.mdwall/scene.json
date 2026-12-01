@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "id": "scene://anchor-pivot",
+  "kind": "wallpaper",
+  "profile": "wallpaper",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://root/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://pivot-top-left",
+      "name": "Pivot Top Left",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://pivot-top-left/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 35.0},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "anchor", "type": "vec2", "default": [0.0, 0.0]}
+          ]
+        },
+        {
+          "id": "component://pivot-top-left/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "tint", "type": "color", "default": [1.0, 0.6, 0.3, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 0.0},
+            {"name": "texture", "type": "assetReference", "default": "asset://image/pivot"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://pivot-bottom-right",
+      "name": "Pivot Bottom Right",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://pivot-bottom-right/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": -20.0},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "anchor", "type": "vec2", "default": [1.0, 1.0]}
+          ]
+        },
+        {
+          "id": "component://pivot-bottom-right/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "tint", "type": "color", "default": [0.4, 0.8, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 0.0},
+            {"name": "texture", "type": "assetReference", "default": "asset://image/pivot"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://reference-default",
+      "name": "Reference Default Anchor",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://reference-default/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://reference-default/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.35},
+            {"name": "tint", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 0.0},
+            {"name": "texture", "type": "assetReference", "default": "asset://image/pivot"}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "id": "asset://image/pivot",
+      "type": "image",
+      "source": "assets/pivot.png"
+    }
+  ],
+  "shaders": [],
+  "materials": [],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0}
+  ],
+  "bindings": [],
+  "notes": "WALL-01 锚点示例:两个 sprite 分别声明 anchor=(0,0) 绕左上角转 35°、anchor=(1,1) 绕右下角转 -20°;第三个 sprite 不声明 anchor(缺省 = 画布中心),作对照。缺省 anchor 与旧版渲染逐位一致。"
+}

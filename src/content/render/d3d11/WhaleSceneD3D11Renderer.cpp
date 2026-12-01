@@ -1,5 +1,6 @@
 #include "whaledesk/WhaleSceneD3D11Renderer.h"
 
+#include "whaledesk/WhaleAnchorPolicy.h"
 #include "whaledesk/WhaleAssetDatabase.h"
 #include "whaledesk/WhaleAnalyticParticleField.h"
 #include "whaledesk/WhaleContentPackage.h"
@@ -167,6 +168,11 @@ struct NodeTransformState {
     Vec2 scale{1.0, 1.0};
     double rotationDegrees{};
     double opacity{1.0};
+    // WALL-01 锚点:旋转/缩放支点(节点盒内归一化)。缺省 (0.5,0.5) = 画布中心,
+    // 即改动前的行为。hasAnchorPivot 只在显式 anchor 偏离默认时为真,让默认路径
+    // 与改动前逐位一致(见 BuildLocalWorld 的双分支)。解析逻辑与 D2D 后端逐字一致。
+    Vec2 anchor{kDefaultAnchorX, kDefaultAnchorY};
+    bool hasAnchorPivot{false};
 };
 
 NodeTransformState ReadTransformState(
@@ -179,6 +185,11 @@ NodeTransformState ReadTransformState(
     state.scale = ReadVec2(runtime.GetProperty(PropertyAddress{transform->id, L"scale"}), state.scale);
     state.rotationDegrees = ReadFloat(runtime.GetProperty(PropertyAddress{transform->id, L"rotation"}), 0.0);
     state.opacity = ReadFloat(runtime.GetProperty(PropertyAddress{transform->id, L"opacity"}), 1.0);
+    // anchor 属性缺省/非法时 NormalizeAnchor 回退默认(逐分量),与自由属性的
+    // 宽容风格一致;只有显式偏离 (0.5,0.5) 才走锚点偏移路径。
+    state.anchor = NormalizeAnchor(
+        ReadVec2(runtime.GetProperty(PropertyAddress{transform->id, L"anchor"}), kDefaultAnchor));
+    state.hasAnchorPivot = state.anchor.x != kDefaultAnchorX || state.anchor.y != kDefaultAnchorY;
     state.position.x = std::clamp(state.position.x, -1000000.0, 1000000.0);
     state.position.y = std::clamp(state.position.y, -1000000.0, 1000000.0);
     state.scale.x = std::clamp(state.scale.x, -64.0, 64.0);
@@ -227,8 +238,23 @@ void BuildLocalWorld(
     matrix[1] = sine * sx;
     matrix[4] = -sine * sy;
     matrix[5] = cosine * sy;
-    matrix[12] = width == 0 ? 0.0f : static_cast<float>(2.0 * transform.position.x / static_cast<double>(width));
-    matrix[13] = height == 0 ? 0.0f : static_cast<float>(-2.0 * transform.position.y / static_cast<double>(height));
+    if (transform.hasAnchorPivot) {
+        // WALL-01 锚点:缩放/旋转绕 size*anchor。场景四边形铺满裁切空间 [-1,1],
+        // 画布中心即原点;像素支点 (anchor.x*w, anchor.y*h)(y 向下)对应裁切空间
+        // (2*anchor.x-1, 1-2*anchor.y)。支点平移展开后平移列 = C + RS*(T - C);
+        // C = 0 时退化为 T,所以默认路径走下面的原表达式,保证逐位一致。
+        const float cx = static_cast<float>(2.0 * transform.anchor.x - 1.0);
+        const float cy = static_cast<float>(1.0 - 2.0 * transform.anchor.y);
+        const float tx = width == 0 ? 0.0f : static_cast<float>(2.0 * transform.position.x / static_cast<double>(width));
+        const float ty = height == 0 ? 0.0f : static_cast<float>(-2.0 * transform.position.y / static_cast<double>(height));
+        const float rx = tx - cx;
+        const float ry = ty - cy;
+        matrix[12] = cx + matrix[0] * rx + matrix[4] * ry;
+        matrix[13] = cy + matrix[1] * rx + matrix[5] * ry;
+    } else {
+        matrix[12] = width == 0 ? 0.0f : static_cast<float>(2.0 * transform.position.x / static_cast<double>(width));
+        matrix[13] = height == 0 ? 0.0f : static_cast<float>(-2.0 * transform.position.y / static_cast<double>(height));
+    }
 }
 
 void BuildNodeWorld(
