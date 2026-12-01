@@ -390,7 +390,7 @@ void TestClipRectBasics() {
           "rect.w = +Inf → false");
     Check(!ResolveClipRect(MakeQuery(0.0, 0.0, 1.0, 1.0, kNan, 500.0), nullptr),
           "画布宽 NaN → false");
-    Check(!ResolveClipRect(MakeQuery(0.0, 0.0, 1.0, 1.0, 1000.0, 500.0), nullptr),
+    Check(ResolveClipRect(MakeQuery(0.0, 0.0, 1.0, 1.0, 1000.0, 500.0), nullptr),
           "nullptr 输出也能拿到布尔结论(整画布 → true)");
 }
 
