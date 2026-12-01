@@ -145,40 +145,32 @@ inline bool IsShowDesktopSignature(bool windowMinimized, bool desktopIsForegroun
 }
 
 // ---------------------------------------------------------------------------
-// 搜索框 z-order 分层裁决(Tiered Anchoring)
+// 搜索框 z-order 裁决(2026-12-01 用户决策修订:TOPMOST 方案撤销)
 //
-// 只保留 HWND_TOP 会让搜索框被任何后来激活的普通顶层窗口盖住;但静态加
-// WS_EX_TOPMOST 又会让搜索栏永远压在别人的全屏/游戏之上(见本文件 :116)。
-// 因此把层级选择提成纯逻辑:桌面场景升级 TOPMOST,前台全屏/游戏时主动
-// 降级 NOTOPMOST,其余情况只做普通顶层置顶或干脆不碰。
-//
-// 顺序即优先级(short-circuit)。注意 appExiting / 无锚定事件排在 fullscreen
-// 之前:这两种情况根本不触碰 z-order,也与"永不升级压住全屏"不冲突。
+// 用户原话:"现在的搜索框,层级又太高了,他是低于web等应用窗口的,只是不会
+// 被 win+d 影响才对!" 此前"桌面场景/用户唤出升 TOPMOST + 前台全屏 Yield
+// 让位 + 迟滞轮询"的方案经真机使用后被整体撤销。新语义:
+//   · 搜索框永远是普通顶层窗口:高于壁纸(带序天然保证),低于 web 等应用
+//     窗口(应用激活时可盖住它);
+//   · "不被 Win+D 影响"由 RestoreVisibilityAfterShowDesktop 恢复机制保证,
+//     而不是 TOPMOST;
+//   · 全屏让位(Yield/轮询/迟滞)随 TOPMOST 一并移除 —— TOPMOST 不存在了,
+//     "压住全屏"无从谈起。
+// 保留函数形态:策略仍可测,将来桌面带方案可扩展。
 // ---------------------------------------------------------------------------
 enum class SearchZTarget {
-    Untouched,       // 无事件/退出中 —— 不碰 z-order(幂等)
-    NormalTop,       // HWND_TOP —— 普通顶层组置顶
-    DesktopTopmost,  // HWND_TOPMOST —— 桌面场景且无全屏/游戏
-    Yield,           // HWND_NOTOPMOST —— 前台全屏/游戏,主动让位
+    Untouched,       // 退出中/无锚定事件 —— 不碰 z-order(幂等)
+    NormalTop,       // HWND_TOP —— 普通顶层置顶(在壁纸之上、应用窗口之下)
 };
 
 struct SearchZAnchorInput {
     bool appExiting{false};
     bool hasAnchorEvent{false};
-    bool foregroundFullscreen{false};
-    bool foregroundMaximized{false};
-    bool userInvoked{false};
-    bool desktopIsForeground{false};
 };
 
 inline SearchZTarget DecideSearchZAnchor(const SearchZAnchorInput& input) noexcept {
     if (input.appExiting) return SearchZTarget::Untouched;
     if (!input.hasAnchorEvent) return SearchZTarget::Untouched;
-    // 核心不变量:全屏/游戏判定先于所有升级规则 —— 任何组合都不会 DesktopTopmost。
-    if (input.foregroundFullscreen) return SearchZTarget::Yield;
-    if (input.desktopIsForeground) return SearchZTarget::DesktopTopmost;
-    if (input.userInvoked) return SearchZTarget::DesktopTopmost;
-    if (input.foregroundMaximized) return SearchZTarget::NormalTop;
     return SearchZTarget::NormalTop;
 }
 

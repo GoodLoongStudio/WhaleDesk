@@ -63,8 +63,7 @@ private:
     void SetHoverVisual(bool hovered);
     bool HitVoiceButton(POINT point) const;
     bool HitAiButton(POINT point) const;
-    void ReanchorZOrder(bool userInvoked, bool desktopIsForeground);
-    bool PollForegroundFullscreen();
+    void ReanchorZOrder();
 
     HINSTANCE instance_{};
     HWND hwnd_{};
@@ -91,12 +90,6 @@ private:
     bool editFocused_{false};
     bool hovered_{false};
     bool caretVisible_{true};
-    // 搜索框 z-order 分层裁决状态;默认 Untouched 表示不碰层级。
-    search_isolation::SearchZTarget currentZTarget_{
-        search_isolation::SearchZTarget::Untouched};
-    // 全屏迟滞计数:正数=连续疑似全屏 tick,负数=连续非全屏 tick。
-    int fullscreenConfirmTicks_{0};
-    bool fullscreenLatched_{false};
     bool hotkeyRegistered_{false};
     int savedX_{0};
     int savedY_{0};

@@ -287,6 +287,14 @@
 - **待办**：检查 Alt+Space、方向键选中、Enter 打开、Esc 返回；明确进入 AI 时的查询传递与发送时机；退出对话后保留合理的搜索状态；核实语音输入入口。
 - **交付 / 验收**：输入不丢失、不重复发送；应用启动与 AI 发送不混淆；连续搜索→对话→返回流程可用键盘完成，仍符合已批准搜索框外观。
 
+### SEARCH-03 附：搜索框 z-order 用户决策修订（2026-12-01）
+
+- **用户决策（原话）**："现在的搜索框，层级又太高了，他是低于web等应用窗口的，只是不会被win+d影响才对！"
+- **修订内容**：T01/T02/T03 落地的"桌面场景/用户唤出升 TOPMOST + 前台全屏 Yield 让位 + 530ms 迟滞轮询"整体撤销。新语义：搜索框永远是普通顶层窗口——高于壁纸（带序天然保证）、低于 web 等应用窗口（应用激活时可盖住它）；"不被 Win+D 影响"由 `RestoreVisibilityAfterShowDesktop` 恢复机制保证（签名检测与 SW_SHOWNORMAL 逻辑未动），不靠 TOPMOST。
+- **代码落点**：`WhaleSearchIsolationPolicy.h` 枚举收敛为 {Untouched, NormalTop}、输入收敛为 {appExiting, hasAnchorEvent}；`SearchWindow` 删除 `currentZTarget_`/`fullscreenConfirmTicks_`/`fullscreenLatched_`/`PollForegroundFullscreen`/timer 轮询挂钩，`ReanchorZOrder()` 无参重钉 HWND_TOP；`SearchIsolationPolicyTest` 规则表收敛为新三规则并新增"穷举组合永不 TOPMOST"不变式（`TestNeverCoversFullscreen` 因枚举收敛由类型保证而移除，理由留注）。
+- **证据登记**：实现 commit 见看板第 6 行；本机无编译器，验证靠 CI（mingw 语法门 + 纯逻辑目标真跑）。
+- **现场说明**：TODO.md 此前没有 T01/T02/T03 的 z-order 证据段（本轮核实 0 命中），本节为首个记录；`docs/SEARCH_Z_ORDER_DESIGN.md` 在仓库中不存在（递归 tree 核实），设计修订记录以本节与看板为准。
+
 ### VIS-01 统一玻璃视觉与交互状态
 
 - [ ] 完成本项；负责人：待领取；证据：待补。
