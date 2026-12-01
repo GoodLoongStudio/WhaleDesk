@@ -28,10 +28,19 @@
 
 namespace whaledesk::content {
 
+// 节点局部归一化裁切矩形 x,y,w,h(相对节点盒,即画布盒;y 向下)。
+// 用专用结构而不是 Vec4:Vec4 的成员名是 x,y,z,w,没有 h;
+// 语义上第四个字段是 height 不是 w 通道,混用会出错。
+struct ClipRectField {
+    double x{0.0};
+    double y{0.0};
+    double width{0.0};
+    double height{0.0};
+};
+
 // 一次裁切查询的输入。
 struct ClipRectQuery {
-    // 节点局部归一化矩形 x,y,w,h(相对节点盒,即画布盒;y 向下)。
-    Vec4 rect{};
+    ClipRectField rect{};
     // 节点变换:平移(像素)与缩放(无因次),语义与 transform 组件一致。
     Vec2 position{};
     Vec2 scale{1.0, 1.0};
@@ -57,19 +66,19 @@ inline bool ResolveClipRect(const ClipRectQuery& query,
         query.canvasWidth <= 0.0 || query.canvasHeight <= 0.0)
         return false;
     if (!finite(query.rect.x) || !finite(query.rect.y) ||
-        !finite(query.rect.w) || !finite(query.rect.h))
+        !finite(query.rect.width) || !finite(query.rect.height))
         return false;
     if (!finite(query.position.x) || !finite(query.position.y) ||
         !finite(query.scale.x) || !finite(query.scale.y))
         return false;
-    if (query.rect.w <= 0.0 || query.rect.h <= 0.0)
+    if (query.rect.width <= 0.0 || query.rect.height <= 0.0)
         return false;
 
     // 局部归一化 → 节点盒像素。
     const double localX = query.rect.x * query.canvasWidth;
     const double localY = query.rect.y * query.canvasHeight;
-    const double localW = query.rect.w * query.canvasWidth;
-    const double localH = query.rect.h * query.canvasHeight;
+    const double localW = query.rect.width * query.canvasWidth;
+    const double localH = query.rect.height * query.canvasHeight;
 
     // 变换四角取 AABB(平移 + 绕画布中心的缩放,与 LocalTransformMatrix 的
     // Scale(about center) * Translation 一致;缩放为负时 min/max 自动翻轴)。

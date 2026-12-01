@@ -67,19 +67,19 @@ bool SelfCheck() {
         out.x = out.y = out.width = out.height = -7.0;
 
         ClipRectQuery zeroWidth;
-        zeroWidth.rect = Vec4{0.0, 0.0, 0.0, 1.0};
+        zeroWidth.rect = ClipRectField{0.0, 0.0, 0.0, 1.0};
         zeroWidth.canvasWidth = 100.0;
         zeroWidth.canvasHeight = 100.0;
         ok = ok && !ResolveClipRect(zeroWidth, &out);
 
         ClipRectQuery disjoint;
-        disjoint.rect = Vec4{2.0, 0.0, 1.0, 1.0};
+        disjoint.rect = ClipRectField{2.0, 0.0, 1.0, 1.0};
         disjoint.canvasWidth = 100.0;
         disjoint.canvasHeight = 100.0;
         ok = ok && !ResolveClipRect(disjoint, &out);
 
         ClipRectQuery nanCanvas;
-        nanCanvas.rect = Vec4{0.0, 0.0, 1.0, 1.0};
+        nanCanvas.rect = ClipRectField{0.0, 0.0, 1.0, 1.0};
         nanCanvas.canvasWidth = kNan;
         nanCanvas.canvasHeight = 100.0;
         ok = ok && !ResolveClipRect(nanCanvas, &out);
@@ -100,7 +100,7 @@ bool SelfCheck() {
     {
         ClipRectIntersection out;
         ClipRectQuery contained;
-        contained.rect = Vec4{0.25, 0.25, 0.5, 0.5};
+        contained.rect = ClipRectField{0.25, 0.25, 0.5, 0.5};
         contained.canvasWidth = 100.0;
         contained.canvasHeight = 100.0;
         ok = ok && ResolveClipRect(contained, &out);
@@ -320,7 +320,7 @@ void TestAnchorPivotCoverComposition() {
 
 ClipRectQuery MakeQuery(double x, double y, double w, double h, double canvasW, double canvasH) {
     ClipRectQuery query;
-    query.rect = Vec4{x, y, w, h};
+    query.rect = ClipRectField{x, y, w, h};
     query.canvasWidth = canvasW;
     query.canvasHeight = canvasH;
     return query;
