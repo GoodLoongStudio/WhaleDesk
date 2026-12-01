@@ -64,15 +64,16 @@ inline SearchBandAction DecideSearchBandAction(const SearchBandActionInput& inpu
     if (input.alreadyAttached && input.parentValid && !input.taskbarCreated) {
         return SearchBandAction::Noop;
     }
-    // parent 失效或 Explorer 重建:带可用就重挂,重试超限降级(有界)。
+    // 从未挂载且带可用:首次挂载。必须先于"重挂"判断 —— 未挂载时
+    // parentValid 天然是 false,否则会被误判成"parent 失效需要重挂"。
+    if (!input.alreadyAttached && input.bandAvailable) {
+        return SearchBandAction::Attach;
+    }
+    // 已挂载后 parent 失效或 Explorer 重建:带可用就重挂,重试超限降级(有界)。
     if ((input.taskbarCreated || !input.parentValid) && input.bandAvailable) {
         return input.attachRetryCount >= kSearchBandAttachRetryLimit
                    ? SearchBandAction::FallbackTopLevel
                    : SearchBandAction::Reattach;
-    }
-    // 从未挂载且带可用:挂进去。
-    if (!input.alreadyAttached && input.bandAvailable) {
-        return SearchBandAction::Attach;
     }
     // 带不可用(发现失败)等无路可走的场景:退回普通顶层,功能不丢。
     return SearchBandAction::FallbackTopLevel;

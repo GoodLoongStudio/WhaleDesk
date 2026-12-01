@@ -221,6 +221,11 @@ void TestSearchBandAction() {
                       "已挂载+parent有效+无广播 -> Noop(防每跳重挂)");
                 continue;
             }
+            if (!in.alreadyAttached && in.bandAvailable) {
+                Check(action == SearchBandAction::Attach,
+                      "未挂载且带可用 -> Attach(首次挂载优先于重挂判定)");
+                continue;
+            }
             if ((in.taskbarCreated || !in.parentValid) && in.bandAvailable) {
                 if (retries >= kSearchBandAttachRetryLimit) {
                     Check(action == SearchBandAction::FallbackTopLevel,
@@ -229,11 +234,6 @@ void TestSearchBandAction() {
                     Check(action == SearchBandAction::Reattach,
                           "重建/parent失效且带可用 -> Reattach");
                 }
-                continue;
-            }
-            if (!in.alreadyAttached && in.bandAvailable) {
-                Check(action == SearchBandAction::Attach,
-                      "未挂载且带可用 -> Attach");
                 continue;
             }
             Check(action == SearchBandAction::FallbackTopLevel,
