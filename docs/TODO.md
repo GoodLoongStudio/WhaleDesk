@@ -334,6 +334,15 @@
 - **现场差异**：HelperProc 用 `if (message == WM_COPYDATA)` 而非 `case WM_COPYDATA:`（helper 是 if 链，hwnd_ 才是 switch），故新正则兼容两种写法，但"异步排队 + 立即 ACK + 绝不同步构造"三条判据全部保留。
 - **验证**：本机有 Node，在远端 HEAD 源码镜像上真跑 `node tests/content-creator-modes.mjs` 与 `node tests/creator-open-stability.mjs`，两者均 **exit 0**（输出 PASS）；用未修改的旧契约跑同一镜像，两者均 **exit 1**，证明新断言不是空断言。测试 commit 见看板第 6 行。
 
+### SEARCH-03 附 7：T05 跨进程通知三处迁移（2026-12-01）
+
+- **故障**：搜索框挂带后成为 Explorer 带父窗口的子窗口,`FindWindowW(kSearchWindowClass)` 只枚举顶层 → 三处跨进程通知静默失效:API profile 变更无法通知 reload、NativeTools 的设置中心命令送不到、沙盒预览通知收不到 ACK。
+- **三处客户端改动**：`ApiProfileNotifications.h` 的 `NotifyRuntimeConsumers` 改找 `search_band::kSearchBandHelperClass` 后 PostMessage 注册消息（include `WhaleSearchBandPolicy.h`,纯数据无 Windows 头污染）;`NativeTools.cpp` 的 `OpenSettingsCenter` 改找 helper 发 `WM_COMMAND(102, BN_CLICKED)`,失败文案改"没有找到正在运行的鲸鱼宿主窗口。";`GeneratedDesktopPreview.cpp` 的 `NotifyMainProcess` 改找 helper 发 TDPR `WM_COPYDATA`,`SendMessageTimeoutW` 仍要求 `result != 0`。三处旧 `kSearchWindowClass` 常量均删除。
+- **HelperProc 三类集中转发**（只有这一个跨进程入口）：① `api_profile_notifications::ChangedMessage()` 注册消息 → 原样 `PostMessageW(self->hwnd_, message, wParam, lParam)`,hwnd_ 既有的 `l3_.ReloadConfig()` 分支不改;② `WM_COMMAND` 且 `LOWORD==102`、`HIWORD==BN_CLICKED` → 同线程转交 hwnd_;③ 预览 tag（`preview::kCopyDataTag`=TDPR）的 WM_COPYDATA：发送方 `lpData` 指向其栈上 wstring,**先复制到 `std::wstring`**,再用新的栈上 `COPYDATASTRUCT` `SendMessageW` 到 hwnd_ —— 同线程直达 `SearchPreviewBridgeProc`,"轮次已结束则吞掉迟到预览"的门禁原样保留,长度上限 32768 与 `HandleGeneratedPreviewCopyData` 一致,随后回 TRUE 保证发送方 `result != 0`;创作 tag 分支不变,其他 COPYDATA 仍 FALSE。
+- **补上真实处理**：现场核实 WM_COMMAND 102 在 hwnd_ 此前**无人处理**（只有托盘 `kTraySettings=5102` 能打开设置中心），转发过去会是空操作 —— 在 `SearchWindow::HandleMessage` 的 `case WM_COMMAND` 增 `kNativeSettingsCommandId(102)/BN_CLICKED → OpenSettingsCenter()`,helper 只转发不重复业务。
+- **回归契约**：`tests/content-creator-modes.mjs` 新增三客户端"必找 helper、不得再用 `FindWindowW(kSearchWindowClass`"防回退断言、HelperProc 三类转发断言、预览 `SendMessageTimeoutW ... result != 0` 与设置命令真实落地断言（原 T04 断言全部保留）。本机 Node 真跑 `content-creator-modes.mjs` 与 `creator-open-stability.mjs` 均 **exit 0**；把 T05 源码回退到旧版后新契约 **exit 1**，证明断言不是空判据。
+- **验证**：本机无 C++ 编译器，C++ 侧靠 CI；契约脚本在远端 HEAD 源码镜像上真跑（本地工作树 HEAD 陈旧，镜像按 API 拉取）。实现 commit 见看板第 6 行。
+
 ### VIS-01 统一玻璃视觉与交互状态
 
 - [ ] 完成本项；负责人：待领取；证据：待补。
