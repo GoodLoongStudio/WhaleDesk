@@ -771,7 +771,11 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：原语矩阵、跨比例样例、像素/渲染回归、能力卡和 AI 配方。
 - **验收**：横屏/超宽/竖屏主体不误裁、透明边正确；预览/桌面一致；组合效果符合资源预算。
 - **验证环境**：核心自动检查+Windows 后端/视觉。
-- **证据记录**：待领取；负责人、目标 SHA、实现提交、自动检查、真机/作品证据、限制、下一步均待回填。
+- **证据记录**（2026-12-01，负责人=wall01-impl）：目标 SHA=`5c2c9f2b`（领取时远端 main HEAD）；实现提交=`2192e69187ff4a7341c0ba958dc7d29978c199a7`；实现=WALL-01 最小切片——
+  ① **锚点**：`src/include/whaledesk/WhaleAnchorPolicy.h`（header-only，禁 Windows 头）提供 `NormalizeAnchor`（非有限/越界 [0,1] 逐分量回退默认 (0.5,0.5)）与 `AnchorOffset`（支点=size\*0.5+偏移=size\*anchor，默认锚点偏移恒为零）；D2D `WhaleSceneD2DRenderer.cpp` 的 `LocalTransformMatrix` 与 D3D11 `WhaleSceneD3D11Renderer.cpp` 的 `BuildLocalWorld` 各自接线 transform 组件可选 `anchor`（vec2）属性，支点从写死的 size\*0.5 改为 size\*anchor；**默认零差异**用双分支保证——无显式 anchor（或显式 (0.5,0.5)）时走改动前的原表达式（D2D 逐位一致；D3D11 平移列保持原式，锚点路径平移列=C+RS\*(T−C)，C=(2ax−1, 1−2ay)，与像素支点 (ax\*w, ay\*h) 对应）；`WhaleSceneModel::Validate` 新增锚点静态类型门（transform 声明 anchor 必须 vec2；值域不锁、由 NormalizeAnchor 宽容回退，与自由属性风格一致）；新示例包 `examples/content/AnchorPivot.mdwall`（anchor=(0,0) 转 35°、anchor=(1,1) 转 -20°、第三个缺省 anchor 对照，走 ExamplePackagesLoad 真实加载链，未新增 capability 条目）。
+  ② **裁切矩形几何（纯逻辑完整交付，不动渲染器）**：`src/include/whaledesk/WhaleClipGeometry.h` 的 `ResolveClipRect`——节点局部归一化 clipRect(x,y,w,h) → 平移+绕画布中心缩放的四角变换（仿 ResolveNodeTransform 语义，不含旋转）→ 与画布 [0,w]×[0,h] 求交；完全不相交/零尺寸/非法画布/非有限输入返回 false（=该节点不画）。渲染器接线（D2D PushLayer / D3D11 scissor）是后续切片；场景声明 clipRect 而当前渲染器忽略它，与自由属性"声明了未消费"的宽容行为一致。
+  ③ **新测试** `src/tests/ScenePrimitivePolicyTest.cpp`（target `WhaleDesKScenePrimitivePolicyTest`，注册 7 处：CMakeLists 的 add_executable/foreach 目标清单/compile_options/link_libraries 四处 + workflow 的 --target 列表与 $targets 数组两处 + run-pure-logic-tests.sh 目标列表一处），81 处 Check/CheckNear 调用 + 反空洞自检（坏输入必拒/好输入必绿）：NormalizeAnchor 全组合（合法/越界/NaN/Inf 逐分量回退）、AnchorOffset 默认恒零与四角偏移、16:9 / 21:9 / 9:16 三比例 × 锚点四角 × cover(scale=max) 复算的支点性质组合（支点在绕自身旋转与缩放下不动、对角距离刚体不变/按倍数缩放）、裁切的包含/不相交/部分交叠/零尺寸/越出画布/缩放平移变换后交叠/负缩放/缩放为 0/非有限守卫。
+  自动检查=CI（本机无 C++ 编译器，验证靠 MSVC 编译运行 + run-pure-logic-tests.sh）；真机/作品证据=无；限制=anchor 的双后端视觉一致性未做真机取证、clipRect 尚未接进任何渲染器；下一步=渲染器接线切片与跨比例视觉验收。
 
 ### WALL-02 — 深度视差与局部动态
 
