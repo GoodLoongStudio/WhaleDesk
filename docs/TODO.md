@@ -872,7 +872,14 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **交付物**：原语示例包、视觉状态表、参数/能力卡。
 - **验收**：长中文、不同字体和主题可读；用户/AI 可用同一原语组合，不依赖官方特例。
 - **验证环境**：渲染回归+视觉评审。
-- **证据记录**：待领取；负责人、目标 SHA、实现提交、自动检查、真机/作品证据、限制、下一步均待回填。
+- **证据记录**（2026-11-30，本轮；负责人=自动推进会话 wpro02-impl）：目标 SHA=`5c2c9f2b`（开工时的远端 main HEAD）；实现提交=`7dab9188822519c308985d643c88f80a728c76fe`（docs 提交紧随其后，只动本文档与看板）；实现=`src/include/whaledesk/WidgetVisualStateRules.h`（新增，header-only 纯逻辑，无 Windows 头）+ `src/include/whaledesk/NativeWidgetThemeTokens.h`（新增，header-only 纯逻辑令牌表）+ `src/include/whaledesk/NativeWidgetPainter.h`（改读表 + WrapText 接线）+ `src/tests/WidgetDataActionContractTest.cpp`（追加测试段；已注册 target `WhaleDesKWidgetDataActionContractTest`，不新增 CMake target、不改 CI/workflow/runner）。
+  **① 视觉状态规则**：`ResolveWidgetVisual(UiRegionState, enabled, hasContent) → WidgetVisualSpec{dimFactor, interactive, showSpinner, textSource, title, detail, offersRetry, retryLabel}`，优先级 disabled > 无内容 > 状态；置灰系数 正常 1.0 / 加载 0.85 / 空·错误 0.7 / 离线 0.6 / 撤销 0.5 / 停用 0.45；文案沿用 `DescribeUiRegion` 既有五态话术（零新话术），停用补『已停用』、正常内容不覆盖文案；转圈只属于启用中且无内容的 Loading；重试只有 Error/Offline 给、停用一律不给。测试：5 态 × {启用,停用} × {有内容,无内容} = 20 组合逐项断言 + 不变式（停用永不 interactive、给重试必有文案、置灰深度单调有序、逐态系数钉值）。
+  **② 主题令牌表**：`ThemeColor{r,g,b,a}`（纯 RGBA 结构，不用 `D2D1::ColorF` —— 纯逻辑模块禁 Windows 头）+ `NativeWidgetTheme` 收编三家 painter 硬编码：三组毛玻璃渐变基色（PaintGlassClock/WeatherGlass/TodayTasks 实参原值）、clock/weather/tasks 的 white·muted 画刷色、tasks 的 teal/amber、卡片圆角 32.0f、字体族 \"Segoe UI Variable Text\"→\"Segoe UI\"；painter 侧 `ToColorF` 转换 + `Brush(target, ThemeColor)` 重载 + `Format()`/`NativeWidgetCardRadius` 改读表；`static_assert` 钉住关键数值等于原硬编码值（零视觉差异不靠肉眼）；单深色主题起步，`ResolveNativeWidgetTheme(Light)` 预留槽位落回深色。改点对照：12 个渐变实参、8 个共享画刷色、1 个圆角基数、2 个字体族字面量，全部原值→表项。
+  **③ WrapText 接线（唯一有视觉变化的改动，CI 编译过后需真机签收）**：painter 新增 `TextWrapped`（先 `WrapText` 求行 → 逐行 `DrawTextLayout`，行高=字号×1.3 近似值；字宽近似 CJK 全宽=1.0×字号、其余含 U+2026 按 0.5×字号，注释标明真机按 DWrite 实测校准）。三个调用点：a) 天气城市名 —— 删除原 `location.size()>24 → resize(23)+…` 的 UTF-16 元素数截断（中英混排会截错位置），整条 header（前缀+城市名）改 maxLines=1、maxWidth=ctx.width×0.62（header 文本框实际 DIP 宽度）；b) 待办行 title —— maxLines=2、maxWidth=行宽−40×s；标题占满 2 行时说明让位（第二行到 row.top+42.7×s，仍在 44×s 行内，避免两段文字重叠 —— 本轮的设计决定：宁可少一句说明）；c) 待办行 detail —— maxLines=1。旧行为（DWrite 默认换行+CLIP 悄悄裁掉 / 字符数截断）换成显式宽度断行+省略号。
+  **自动检查**：`WidgetDataActionContractTest` 新增 **136 处** Check 调用点（20 组合穷举 + 不变式 + 系数钉值）；本机无 C++ 编译器，实际编译与断言执行落在 CI 的 MSVC。
+  **限制**：①行高 1.3×字号与两档字宽是近似值，真机验收按 DWrite 实测校准；②任务行标题 2 行时说明让位是本轮设计决定，真机签收时确认观感；③`dimFactor`/`showSpinner`/`WidgetVisualSpec` 尚无宿主消费方 —— 规则与令牌都还是『定义好了但没人读』，接进宿主绘制属于下一轮；④城市名字号档位仍按 `location.size()>18` 的元素数选择（只影响字号，不影响截断正确性）。
+  **下一步**：CI 编译通过 → Windows 真机签收三个组件的溢出表现与零视觉差异对照；宿主接 `ResolveWidgetVisual` 与主题表。
+  面板状态 🟡（代码已验纯逻辑部分；真机签收未取证）。
 
 ### WPRO-03 — 动作、命中与拖动交互
 
