@@ -144,11 +144,11 @@
   - **错在哪、真实情况是什么**：机制不在 `SearchWindow.cpp` 里。`InputImeAnchorBridge` 在静态初始化阶段就对本线程装好了 `WH_CALLWNDPROC` + `WH_CALLWNDPROCRET`，而 `SearchWindow.h` include 了 `InputImeAnchor.h`——WhaleDesK.exe 的 UI 线程一直带着它。`HandleSearchEditMessageAfter` 对 `WM_SETFOCUS / WM_KEYUP / WM_CHAR / WM_IME_STARTCOMPOSITION / WM_IME_COMPOSITION / WM_IME_ENDCOMPOSITION / WM_INPUTLANGCHANGE` 一律 `HideCaret` + `RequestSearchImeAnchor`；`WM_WINDOWPOSCHANGED` 还会先 `EnsureSearchImeGeometry` 再按条件锚定。**所以 `WINDOWS_CUSTOM_INPUT_IME.md` §4 是对的，搜索框的中文组合/候选定位本来就接好了，该节不需要改。**
   - **我犯错的形状（比结论本身重要）**：只在 `SearchWindow.cpp` 里 grep `ImmSet*` / `WM_IME_*` / `SetCaretPos`，零命中就断言"全仓 Search surface 的 IME 处理量为 0"。我甚至**根本没有**跑过"全仓"范围的 grep——被 grep 的文件只有一个。当实现方式是线程钩子、宏或模板基类时，"调用方文件里没有符号"这个推断完全不成立。这也正是同一轮里我在 `WallpaperLibraryWindowV2` / `ModelCredentialGuard` 上躲过的那类坑，却在 Search 上踩了。
   - 我已经把这条假限制写进了 `docs/RC_KNOWN_LIMITATIONS.md`（现已删除）。把没发生的限制记成"已知"，和漏记真限制一样会误导验收——RC 文档的职责就是把产品缺陷和"待签字的证据"分开，两者混起来就失效了。
-  - **这条里唯一真实的部分**：§2 禁止的 1×1 proxy 确实存在（`SearchWindow.cpp:319` 创建处仍是 `(kEditLeft, kInputProxyY, 1, 1)`），且 `WM_SIZE` 里那条本来还在反复把它塞回去——那一半已修，见下。因为它被钩子在首个 `WM_WINDOWPOSCHANGED` 时纠正回真实矩形，所以是瞬时的，不是持续故障；创建处为何不动，理由见下。
+  - **这条里唯一真实的部分**：§2 禁止的 1×1 proxy 确实存在（`SearchWindow.cpp:325` 创建处仍是 `(kEditLeft, kInputProxyY, 1, 1)`），且 `WM_SIZE` 里那条本来还在反复把它塞回去——那一半已修，见下。因为它被钩子在首个 `WM_WINDOWPOSCHANGED` 时纠正回真实矩形，所以是瞬时的，不是持续故障；创建处为何不动，理由见下。
 
 - **本轮已修（2026-09-27，八项；后六项其实不小：整套"壁纸自动化"、整个 AI 创作窗、待办编辑窗、包管理器与 Skill 浏览窗此前键盘上都用不了（Tab 无效或 Esc 是死的）；自绘控件走到了也看不见焦点；而 API 配置页的 Tab 序与版面序是两套，一页来回折返三次）**：
   1. **LAY-2-1 的 WM_SIZE 那条已修**：`SearchWindow` 的 `WM_SIZE` 里 `MoveWindow(edit_, kEditLeft, kInputProxyY, 1, 1, FALSE)` 换成 `input_ime_detail::EnsureSearchImeGeometry(edit_)`。原写法不只是违反 §2——它自己打自己：`MoveWindow` 会发 `WM_WINDOWPOSCHANGED`，而 `WH_CALLWNDPROCRET` 钩子对每个 `WM_WINDOWPOSCHANGED` 都会用同一个 `EnsureSearchImeGeometry` 把真实矩形装回去，于是每次展开/收起和每次按键触发的 resize 都白抖一轮，中间还夹着一个候选框锚在 1×1 上的窗口。
-  - **未动创建处**：创建时该 EDIT 仍用 `kInputProxyY` + 1×1 起步（`SearchWindow.cpp:319`，同样被钩子纠正）。那是初始化路径，改它无法验证自绘是否被遮，留到能上真机那轮跟 IME 一起收口。
+  - **未动创建处**：创建时该 EDIT 仍用 `kInputProxyY` + 1×1 起步（`SearchWindow.cpp:325`，同样被钩子纠正）。那是初始化路径，改它无法验证自绘是否被遮，留到能上真机那轮跟 IME 一起收口。
   2. **LAY-2-3 已修**：组件设置对话框的弹窗循环本来就调 `IsDialogMessageW`，而它按 `VK_ESCAPE` 找 id 为 `IDCANCEL` 的控件、找不到就 beep。原对话框只有 kCloseId，所以 Esc 什么都做不了（另外还得靠 Alt+F4）。已加 `case IDCANCEL:` 复用同一个关闭动作。
   3. **LAY-2-4 已修：自动化窗与规则窗此前一个字段都到不了，Esc 也关不掉。** `WallpaperAutomationWindow`（Profile / Playlist / Schedule 三组 + 7 个"星期"复选）和内嵌的 `WallpaperApplicationRulesWindow`（EXE、触发、动作、优先级）都是 `WS_OVERLAPPED*` + 满窗 `WS_TABSTOP` 控件，但它们不是 `WallpaperEngine::Run()` 服务的那一个窗口——那个泵只把 `IsDialogMessageW` 给了库窗口，所以这两个窗的 Tab 毫无作用，纯键盘用户在**两组设置**里都进不去。而它们连 Esc 都没处理过（无 `WM_KEYDOWN`、无 `IDCANCEL`），关窗只剩"关闭"按钮和 Alt+F4。
   - 修法：泵改成遍历三个界面（库 + 自动化 + 规则），各自用 `IsWindow` 兜住再交给对话框管理器；给两个窗补 `VK_ESCAPE` 与 `IDCANCEL` 两条命令路径。`WallpaperAutomationWindow` 还加了 `RulesWindow()` 供泵使用。
@@ -316,6 +316,16 @@
 - **范围**：仅壁纸进程侧文件（`DesktopShellHost.cpp` / `DesktopShellHost.h` / `docs/SEARCH_BAR_BAND_DESIGN.md`）。① `InferRole` 接入 `WhaleSearchBandPolicy::IsSearchBandSurfaceName`（类名 `WhaleDesK.Native.SearchWindow` 精确匹配），Search 归属判定排在 Widget 之前；② `RepairRoleOrder` 收纳 Search 表面进 knownSurface，隐藏搜索框沿用 `role != Widget && !IsWindowVisible` 过滤（T01 契约：唤出前不触发全带重排），对 Search **绝不调用 `PrepareSurface`**（不加壁纸的 WS_EX_TRANSPARENT 点击穿透、不压底，样式由搜索进程自管），raised 分支 Search 插到 widgets 之前、legacy 分支 Search 最后落 HWND_TOP —— 带内最顶层；③ `Refresh` 消重改调共享发现层 `RefreshDesktopBandSnapshot`，删除宿主私有 Progman/WorkerW 枚举与 `ExplorerProcessId`，0x052C 孵化保留在宿主（探 Progman → 孵化 → 第二遍发现收最终形态，与旧顺序一致）；④ `DesktopSurfaceRole` 增 `Search` 成员，`RoleKey`/`SelfTest` 同步。宿主快照保留 `generation` 宿主私有记账（发现层无此字段）。
 - **未动文件**：`SearchWindow.*`、`WhaleDesKtopBandOrder.*`、`WhaleSearchBandPolicy.h`、`WhaleDesktopBandDiscovery.*` 均未改（T03 并行做搜索框侧接线）。
 - **验证**：本机无 C++ 编译器，验证靠 CI（mingw 语法门 + 纯逻辑门；带序纯判定已在 T01 `DesktopBandOrderTest` 覆盖 Search 规则，宿主只做"窗口→事实"形态转换）。真机首验项（layered ULW 子窗在 Win11 raised 父窗下的合成可见性）与降级/回退路径记录在 `docs/SEARCH_BAR_BAND_DESIGN.md`。实现 commit 见看板第 6 行。
+
+### SEARCH-03 附 5：T04 IPC 与激活迁移到 helper 顶层窗（2026-12-01）
+
+- **故障与根因**：挂带后搜索框成为 Explorer 带父窗口的子窗口,`FindWindowW(kSearchWindowClass)` 只枚举顶层 → E2E 门 "End-to-end creator IPC open failed for wallpaper: exit=9";T01-only 时绿。
+- **消息协议迁移**：`WhaleSearchBandPolicy.h` 增 `kSearchBandHelperClass`(`WhaleDesK.Native.SearchHelper`)与 `kSearchBandActivateMessageName` 共享常量,SearchWindow/main/ContentCreatorBridge 三处同源。两个自定义消息均为 `RegisterWindowMessageW`:**OpenRequest**(`WhaleDesK.ContentCreator.OpenRequest.v2`,请求打开创作窗;回 `kContentCreatorOpenAck` 后由发送方轮询状态)与 **OpenStatus**(`WhaleDesK.ContentCreator.OpenStatus.v2`,查询创作窗 Ready/Visible,不创建窗口)。旧版兼容 `WM_COPYDATA`(tag `MDCR`)也一并迁到 helper。三处 `FindWindowW` 全部改找 helper。
+- **HelperProc 最终消息表**：`WM_NCCREATE` → USERDATA 存 `SearchWindow*`;OpenStatus → Ready/Visible 状态;OpenRequest → `PostMessageW(kDeferredOpenCreatorMessage)` 到 hwnd_ 异步创建 + ACK;`WM_COPYDATA` 创作 tag → 同本地队列异步执行,其他 COPYDATA 返回 FALSE(gozd 文件搜索结果仍定向发 hwnd_,不动);注册消息 Activate → `ShowAndFocus()`(带/fallback 分支自分流);`WM_ACTIVATE(WA_INACTIVE)` 与 edit 的 `WM_KILLFOCUS` → `CollapseOnDeactivate` → `ShouldCollapseOnDeactivate` 纯逻辑未改。hwnd_ 删除上述双入口,仅保留本地延迟队列消费与其余 UI 消息。
+- **激活新链路**：main.cpp `ActivateExistingSearchWindow` 找 helper → `RegisterWindowMessageW(kSearchBandActivateMessageName)` → `PostMessageW` → 运行实例 HelperProc 调 `ShowAndFocus`;不再跨进程 `SetForegroundWindow` 带子窗口。
+- **核实结论**：`InputImeAnchor.h` 的 `HasWindowClass` 是对给定 HWND 直接 `GetClassNameW`,`IsWhaleDesKSearchEdit` 用 `GetParent(edit)` 拿搜索窗(挂带后仍是 edit 的直接父窗),全文件无 `FindWindowW`,**无需改**;`RegisterHotKey` 绑在 hwnd_,WM_HOTKEY 是系统向注册 HWND 定向投递,子窗口可收,**保留不动**;托盘 `kTrayMessage` 回调同样是向 hwnd_ 定向投递,**保留不动**。
+- **文档行号修复**：`docs/AI_GENERATED_DESKTOP_SANDBOX.md` 的 `SearchWindow.cpp:433` → `SearchWindow.cpp:715`(OpenContentCreator 定义);本文件两处 `SearchWindow.cpp:319` → `SearchWindow.cpp:325`(1×1 EDIT 创建调用实际所在行,`kInputProxyY` 定义在 63)。
+- **验证**：本机无 C++ 编译器,靠 CI(mingw 语法门 + 纯逻辑门 + E2E creator IPC 门复绿)。实现 commit 见看板第 6 行。
 
 ### VIS-01 统一玻璃视觉与交互状态
 
