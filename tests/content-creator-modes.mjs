@@ -183,6 +183,35 @@ assert.doesNotMatch(bridge, /FindWindowW\(kSearchWindowClass/,
   "a band child window cannot be found by FindWindowW; the old class name must not return");
 assert.doesNotMatch(search, /OpenContentCreator[sS]{0,800}ShowConversationPanel/);
 
+// T05:另外三处跨进程通知也不能再找带子窗口 —— helper 是唯一接触点;
+// 三类消息(注册消息 / WM_COMMAND 102 / 预览 COPYDATA)都在 HelperProc 集中转发。
+const apiNotifications = read("src/include/whaledesk/ApiProfileNotifications.h").replace(/\r\n/g, "\n");
+const nativeTools = read("src/ai/tools/NativeTools.cpp").replace(/\r\n/g, "\n");
+const generatedPreview = read("src/desktop/preview/GeneratedDesktopPreview.cpp").replace(/\r\n/g, "\n");
+for (const [name, text] of [
+  ["ApiProfileNotifications.h", apiNotifications],
+  ["NativeTools.cpp", nativeTools],
+  ["GeneratedDesktopPreview.cpp", generatedPreview],
+]) {
+  assert.match(text, /FindWindowW\(search_band::kSearchBandHelperClass, nullptr\)/,
+    `${name} must find the helper top-level window`);
+  assert.doesNotMatch(text, /FindWindowW\(kSearchWindowClass/,
+    `${name} must not fall back to a band child window that FindWindowW cannot see`);
+}
+assert.match(helperProc,
+  /api_profile_notifications::ChangedMessage\(\)[\s\S]*PostMessageW\(self->hwnd_, message, wParam, lParam\)/,
+  "API profile changes must be relayed through the helper to the search window");
+assert.match(helperProc,
+  /message == WM_COMMAND && LOWORD\(wParam\) == kNativeSettingsCommandId &&[\s\S]*HIWORD\(wParam\) == BN_CLICKED[\s\S]*PostMessageW\(self->hwnd_, message, wParam, lParam\)/,
+  "the settings WM_COMMAND from NativeTools must be relayed through the helper");
+assert.match(search, /case WM_COMMAND:[\s\S]*LOWORD\(wParam\) == kNativeSettingsCommandId[\s\S]*OpenSettingsCenter\(\)/,
+  "the relayed settings command must have a real handler, not become a no-op");
+assert.match(helperProc,
+  /data->dwData == preview::kCopyDataTag[\s\S]*std::wstring copied[\s\S]*SendMessageW\(self->hwnd_, WM_COPYDATA[\s\S]*return TRUE;/,
+  "preview COPYDATA must copy the payload, forward it on the same thread, and ACK");
+assert.match(generatedPreview, /SendMessageTimeoutW\(target, WM_COPYDATA[\s\S]*result != 0/,
+  "the preview sender must still require a real receiver ACK");
+
 assert.match(library, /✨ AI 制作壁纸/);
 assert.match(library, /✨ AI 制作组件/);
 assert.ok(library.includes("place(creatorButton, creatorLeft, S(10), creatorW, S(38))"));

@@ -1,5 +1,6 @@
 #include "whaledesk/SearchWindow.h"
 #include "whaledesk/ContentCreatorDialog.h"
+#include "whaledesk/GeneratedDesktopPreview.h"
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/DesktopControlService.h"
 #include "whaledesk/L3CliWindow.h"
@@ -30,6 +31,8 @@ namespace {
 
 constexpr int kHotkeyId = 1;
 constexpr int kSearchEditId = 100;
+// T05:NativeTools 跨进程发给 helper 的"打开设置中心"命令 id(与 NativeTools.cpp 同值)。
+constexpr int kNativeSettingsCommandId = 102;
 constexpr int kCaretTimerId = 2;
 constexpr int kFirstRunTimerId = 3;
 // 任务栏重建后托盘图标的延迟重试。见 WhaleSearchIsolationPolicy。
@@ -460,13 +463,28 @@ LRESULT CALLBACK SearchWindow::HelperProc(HWND hwnd, UINT message,
         return creator::kContentCreatorOpenAck;
     }
 
+    // T05:API profile 变更注册消息 —— helper 收到后原样转给搜索窗,
+    // 那里已有 ChangedMessage 分支做 l3_.ReloadConfig(),不重复实现。
+    static const UINT profilesChanged = api_profile_notifications::ChangedMessage();
+    if (profilesChanged != 0 && message == profilesChanged) {
+        PostMessageW(self->hwnd_, message, wParam, lParam);
+        return 0;
+    }
+
+    // T05:NativeTools 的"打开设置中心"WM_COMMAND 也走 helper 转交。
+    if (message == WM_COMMAND && LOWORD(wParam) == kNativeSettingsCommandId &&
+        HIWORD(wParam) == BN_CLICKED) {
+        PostMessageW(self->hwnd_, message, wParam, lParam);
+        return 0;
+    }
+
     // 旧宿主兼容路径:WM_COPYDATA 创作请求同样经 helper 转本地队列。
     // 文件搜索结果的 COPYDATA 仍定向发给搜索窗本身(gozd 回复窗口是 hwnd_),
     // 不在这里处理,也不交 DefWindowProc 误判。
     if (message == WM_COPYDATA) {
+        const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
         creator::ContentCreatorKind creatorKind{};
-        if (creator::DecodeCopyData(
-                reinterpret_cast<const COPYDATASTRUCT*>(lParam), &creatorKind)) {
+        if (creator::DecodeCopyData(data, &creatorKind)) {
             if (!PostMessageW(self->hwnd_, kDeferredOpenCreatorMessage,
                               static_cast<WPARAM>(creatorKind), 0)) {
                 log::Error(L"CreatorIPC",
@@ -475,6 +493,26 @@ LRESULT CALLBACK SearchWindow::HelperProc(HWND hwnd, UINT message,
                 return FALSE;
             }
             log::Info(L"CreatorIPC", L"旧版 WM_COPYDATA AI 创作请求已转为异步执行。");
+            return TRUE;
+        }
+
+        // T05:沙盒预览目录(TDPR tag)。发送方的 lpData 指向它的栈上 wstring ——
+        // 绝不能把这个指针 PostMessage 给 hwnd_(异步时指针已失效)。同线程
+        // SendMessage 前先复制字符串,用新的栈上 COPYDATASTRUCT 转交给 hwnd_
+        // 的 SearchPreviewBridgeProc:它的"轮次已结束则吞掉迟到预览"门禁因此
+        // 原样保留。长度上限与 HandleGeneratedPreviewCopyData 的判据一致。
+        if (data && data->dwData == preview::kCopyDataTag && data->lpData &&
+            data->cbData >= sizeof(wchar_t) && data->cbData <= 32768 * sizeof(wchar_t)) {
+            const auto* text = static_cast<const wchar_t*>(data->lpData);
+            const std::size_t count = data->cbData / sizeof(wchar_t);
+            const std::wstring copied(text, count);
+            COPYDATASTRUCT forwarded{};
+            forwarded.dwData = preview::kCopyDataTag;
+            forwarded.cbData = static_cast<DWORD>(copied.size() * sizeof(wchar_t));
+            forwarded.lpData = const_cast<wchar_t*>(copied.data());
+            SendMessageW(self->hwnd_, WM_COPYDATA, wParam,
+                         reinterpret_cast<LPARAM>(&forwarded));
+            // ACK = helper 已接收并同线程转交;预览窗是否弹出由预览桥裁决。
             return TRUE;
         }
         return FALSE;
@@ -1284,6 +1322,14 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         return 0;
 
     case WM_COMMAND:
+        // T05:NativeTools 经 helper 转交的设置中心命令。此前 WM_COMMAND 102
+        // 无人处理(只有托盘 kTraySettings=5102 能打开),转发过去也是空操作 ——
+        // 这里补上真正的行为,helper 只负责转发、不重复业务逻辑。
+        if (LOWORD(wParam) == kNativeSettingsCommandId &&
+            HIWORD(wParam) == BN_CLICKED) {
+            OpenSettingsCenter();
+            return 0;
+        }
         if (LOWORD(wParam) == kSearchEditId && HIWORD(wParam) == EN_CHANGE) {
             OnQueryChanged();
             return 0;

@@ -1,6 +1,7 @@
 #include "whaledesk/NativeTools.h"
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/WallpaperPackage.h"
+#include "whaledesk/WhaleSearchBandPolicy.h"  // T05:helper 类名
 #include <windows.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -509,11 +510,12 @@ NativeToolResult OpenFile(std::string_view arguments) {
 }
 
 NativeToolResult OpenSettingsCenter(std::string_view) {
-    constexpr wchar_t kSearchWindowClass[] = L"WhaleDesK.Native.SearchWindow";
+    // T05:搜索框挂带后是子窗口,FindWindowW 只枚举顶层 —— 发给 helper,
+    // HelperProc 再把 WM_COMMAND 转给搜索窗(同线程)。
     constexpr int kSettingsButtonId = 102;
-    const HWND search = FindWindowW(kSearchWindowClass, nullptr);
-    if (!search) return {false, L"没有找到正在运行的鲸鱼主窗口。"};
-    if (!PostMessageW(search, WM_COMMAND, MAKEWPARAM(kSettingsButtonId, BN_CLICKED), 0))
+    const HWND helper = FindWindowW(search_band::kSearchBandHelperClass, nullptr);
+    if (!helper) return {false, L"没有找到正在运行的鲸鱼宿主窗口。"};
+    if (!PostMessageW(helper, WM_COMMAND, MAKEWPARAM(kSettingsButtonId, BN_CLICKED), 0))
         return {false, L"无法向鲸鱼发送打开设置中心命令。"};
     return {true, L"已打开鲸鱼设置中心。"};
 }

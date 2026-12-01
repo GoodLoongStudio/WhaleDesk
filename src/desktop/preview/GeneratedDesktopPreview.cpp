@@ -3,6 +3,7 @@
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/DesktopControlService.h"
 #include "whaledesk/WallpaperPackage.h"
+#include "whaledesk/WhaleSearchBandPolicy.h"  // T05:helper 类名
 
 #include <windows.h>
 #include <objbase.h>
@@ -33,7 +34,6 @@ using Microsoft::WRL::ComPtr;
 namespace whaledesk::preview {
 namespace {
 
-constexpr wchar_t kSearchWindowClass[] = L"WhaleDesK.Native.SearchWindow";
 constexpr wchar_t kPreviewWindowClass[] = L"WhaleDesK.GeneratedDesktopPreview";
 constexpr int kApplyButtonId = 7101;
 constexpr int kRejectButtonId = 7102;
@@ -175,7 +175,9 @@ bool CopyLocalAssetIntoPreview(const fs::path& source, const fs::path& previewDi
 }
 
 bool NotifyMainProcess(const fs::path& previewDir) {
-    const HWND target = FindWindowW(kSearchWindowClass, nullptr);
+    // T05:搜索框挂带后不是顶层,发给 helper;HelperProc 复制字符串后
+    // 同线程转交 hwnd_ 的预览桥(SearchPreviewBridgeProc)。
+    const HWND target = FindWindowW(search_band::kSearchBandHelperClass, nullptr);
     if (!target) return false;
     const std::wstring value = previewDir.wstring();
     COPYDATASTRUCT data{};
