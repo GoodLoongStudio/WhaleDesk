@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>  // MSVC: braced-init-list range-for 需要显式包含(级联报错 C3312/C2653)
 
 using namespace whaledesk::search_isolation;
 
