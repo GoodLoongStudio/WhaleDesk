@@ -295,6 +295,13 @@
 - **证据登记**：实现 commit 见看板第 6 行；本机无编译器，验证靠 CI（mingw 语法门 + 纯逻辑目标真跑）。
 - **现场说明**：TODO.md 此前没有 T01/T02/T03 的 z-order 证据段（本轮核实 0 命中），本节为首个记录；`docs/SEARCH_Z_ORDER_DESIGN.md` 在仓库中不存在（递归 tree 核实），设计修订记录以本节与看板为准。
 
+### SEARCH-03 附 2：T01 搜索带契约与发现共享层（2026-12-01）
+
+- **范围**：带契约扩展（`DesktopBandRole::Search` 加入枚举首位，带内层级 4 层 搜索框→组件→图标→壁纸；判定优先级同步更新）+ `DesktopBandOrderSatisfied` 搜索规则（必须非 transparent 可点击、恒 layered 不随模式翻转、排在所有组件/图标/壁纸之前、隐藏搜索框跳过判定）+ 跨进程共享发现层 `WhaleDesktopBandDiscovery`（`WhaleDesKCore`，两个 EXE 零冲突：`RefreshDesktopBandSnapshot`/`DesktopBandParent`/`MapDesktopRectToBandParent`/`PrepareSearchBandSurface`，从 `DesktopShellHost::Refresh` 提取发现段，**不含 0x052C 孵化**——搜索进程不能凭空造 WorkerW）+ 纯逻辑策略 `WhaleSearchBandPolicy.h`（header-only 禁 Windows 头：`DecideSearchBandAction` 4 态有界重试上限 12 超限降级 FallbackTopLevel、`DecideSearchFocusRoute` 热键/点击+失败/未知 三路由、`IsSearchBandSurfaceName` 类名精确匹配、反空洞常量）。
+- **测试**：`DesktopBandOrderTest` 追加搜索带用例（healthy 4 层 + 非 child/transparent/非 layered/排在组件后/排在壁纸后 5 个变红用例 + 幂等 ×2 + 隐藏跳过 + legacy 模式隔离 2 条）；`SearchIsolationPolicyTest` 追加 `DecideSearchBandAction` 16 掩码 × 3 重试档全组合穷举、`DecideSearchFocusRoute` 路由表 7 case、`IsSearchBandSurfaceName` 7 case、反空洞 8 断言。
+- **接线边界**：本 commit 仅 T01 地基；搜索窗口跨进程 SetParent 的接线与真机验收属 T02/T03，`SearchWindow.cpp` 本轮未动。
+- **验证**：本机无编译器，靠 CI（mingw 语法门 + `WhaleDesKDesktopBandOrderTest`/`WhaleDesKSearchIsolationPolicyTest` 纯逻辑目标真跑）。实现 commit 见看板第 6 行。
+
 ### VIS-01 统一玻璃视觉与交互状态
 
 - [ ] 完成本项；负责人：待领取；证据：待补。
