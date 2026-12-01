@@ -311,6 +311,12 @@
 - **测试**：`SearchIsolationPolicyTest` 追加 `TestSearchBandModeBoundaries` **11 条**（Noop/TaskbarCreated→Reattach/parent 失效→Reattach/带不可用→Fallback/重试超限/未达上限 6 条状态机边界 + "锚定裁决域不因带模式扩大"4 组合穷举 1 条 + FocusRoute 2 条）。说明：`DecideSearchZAnchor` 无 bandMode 输入，"带模式恒 Untouched"的等效形式落在宿主 `IsBandMode` 守卫，纯逻辑层钉"裁决域不扩大"。
 - **验证**：本机无编译器，靠 CI（mingw 语法门 + 纯逻辑目标真跑）与真机复测（T02 壁纸进程接纳完成后端到端）。实现 commit 见看板第 6 行。
 
+### SEARCH-03 附 4：T02 壁纸进程侧接纳搜索框（2026-12-01）
+
+- **范围**：仅壁纸进程侧文件（`DesktopShellHost.cpp` / `DesktopShellHost.h` / `docs/SEARCH_BAR_BAND_DESIGN.md`）。① `InferRole` 接入 `WhaleSearchBandPolicy::IsSearchBandSurfaceName`（类名 `WhaleDesK.Native.SearchWindow` 精确匹配），Search 归属判定排在 Widget 之前；② `RepairRoleOrder` 收纳 Search 表面进 knownSurface，隐藏搜索框沿用 `role != Widget && !IsWindowVisible` 过滤（T01 契约：唤出前不触发全带重排），对 Search **绝不调用 `PrepareSurface`**（不加壁纸的 WS_EX_TRANSPARENT 点击穿透、不压底，样式由搜索进程自管），raised 分支 Search 插到 widgets 之前、legacy 分支 Search 最后落 HWND_TOP —— 带内最顶层；③ `Refresh` 消重改调共享发现层 `RefreshDesktopBandSnapshot`，删除宿主私有 Progman/WorkerW 枚举与 `ExplorerProcessId`，0x052C 孵化保留在宿主（探 Progman → 孵化 → 第二遍发现收最终形态，与旧顺序一致）；④ `DesktopSurfaceRole` 增 `Search` 成员，`RoleKey`/`SelfTest` 同步。宿主快照保留 `generation` 宿主私有记账（发现层无此字段）。
+- **未动文件**：`SearchWindow.*`、`WhaleDesKtopBandOrder.*`、`WhaleSearchBandPolicy.h`、`WhaleDesktopBandDiscovery.*` 均未改（T03 并行做搜索框侧接线）。
+- **验证**：本机无 C++ 编译器，验证靠 CI（mingw 语法门 + 纯逻辑门；带序纯判定已在 T01 `DesktopBandOrderTest` 覆盖 Search 规则，宿主只做"窗口→事实"形态转换）。真机首验项（layered ULW 子窗在 Win11 raised 父窗下的合成可见性）与降级/回退路径记录在 `docs/SEARCH_BAR_BAND_DESIGN.md`。实现 commit 见看板第 6 行。
+
 ### VIS-01 统一玻璃视觉与交互状态
 
 - [ ] 完成本项；负责人：待领取；证据：待补。
