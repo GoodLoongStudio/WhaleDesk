@@ -16,6 +16,13 @@ enum class DesktopShellMode {
 enum class DesktopSurfaceRole {
     Wallpaper,
     Widget,
+    // T02「搜索框加入桌面带」:搜索带表面(类名 WhaleDesK.Native.SearchWindow,
+    // 由 WhaleSearchBandPolicy::IsSearchBandSurfaceName 判定)。它由 RepairRoleOrder
+    // 经 InferRole 识别并只参与带内 z-order 修复(排在组件之前、带内最顶层);
+    // 样式完全由搜索进程自管(WhaleDesktopBandDiscovery::PrepareSearchBandSurface),
+    // 壁纸进程对它绝不调用 PrepareSurface,AttachSurface 也不接受该角色 ——
+    // 跨进程 SetParent 的接线在搜索进程一侧(T03)。
+    Search,
 };
 
 struct DesktopShellSnapshot {
@@ -117,7 +124,6 @@ private:
     static HWND LastChild(HWND parent) noexcept;
     static bool TrySetParent(HWND child, HWND parent) noexcept;
     static RECT MapDesktopRectToParent(HWND parent, const RECT& desktopBounds) noexcept;
-    static DWORD ExplorerProcessId(HWND progman) noexcept;
 
     void RequestWallpaperLayer() const noexcept;
     void RepairRaisedDesktopWorkerOrder() const noexcept;

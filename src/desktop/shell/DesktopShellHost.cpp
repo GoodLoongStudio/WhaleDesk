@@ -1,6 +1,13 @@
 #include "whaledesk/DesktopShellHost.h"
 #include "whaledesk/WhaleDesKtopBandOrder.h"
 
+// T01/T02「搜索框加入桌面带」:发现与判定的唯一权威住在 WhaleDesKCore ——
+// 壁纸进程宿主与搜索进程链接同一份,谁都不许私有复制 Progman/WorkerW 枚举。
+// 搜索带类名判定是 header-only 纯逻辑(WhaleSearchBandPolicy),归属优先级在
+// 组件判定之前。
+#include "whaledesk/WhaleDesktopBandDiscovery.h"
+#include "whaledesk/WhaleSearchBandPolicy.h"
+
 #include <algorithm>
 #include <array>
 #include <cwchar>
@@ -10,8 +17,6 @@
 namespace whaledesk::wallpaper {
 namespace {
 
-constexpr wchar_t kProgmanClass[] = L"Progman";
-constexpr wchar_t kWorkerWClass[] = L"WorkerW";
 constexpr wchar_t kDefViewClass[] = L"SHELLDLL_DefView";
 constexpr wchar_t kWallpaperHostClass[] = L"WhaleDesK.Native.WallpaperHost";
 constexpr wchar_t kWebHostClass[] = L"WhaleDesK.Native.WebWallpaperHost";
@@ -57,7 +62,12 @@ const wchar_t* DesktopShellHost::ModeKey(DesktopShellMode mode) noexcept {
 }
 
 const wchar_t* DesktopShellHost::RoleKey(DesktopSurfaceRole role) noexcept {
-    return role == DesktopSurfaceRole::Widget ? L"widget" : L"wallpaper";
+    switch (role) {
+    case DesktopSurfaceRole::Search: return L"search";
+    case DesktopSurfaceRole::Widget: return L"widget";
+    case DesktopSurfaceRole::Wallpaper: break;
+    }
+    return L"wallpaper";
 }
 
 bool DesktopShellHost::IsWindowClass(HWND window, const wchar_t* expected) noexcept {
@@ -75,6 +85,15 @@ bool DesktopShellHost::IsWidgetNativeSurface(HWND window) noexcept {
 }
 
 DesktopSurfaceRole DesktopShellHost::InferRole(HWND window) noexcept {
+    // T01 起带内成员按 DesktopBandRole 的判定优先级识别:先搜索框、再组件、
+    // 再图标层、其余记壁纸。Search 由类名精确匹配(WhaleSearchBandPolicy 纯逻辑),
+    // 必须排在 Widget 判定之前 —— 归属判断的顺序本身就是契约。
+    wchar_t className[160]{};
+    if (window && IsWindow(window) &&
+        GetClassNameW(window, className, static_cast<int>(std::size(className))) > 0 &&
+        search_band::IsSearchBandSurfaceName(className)) {
+        return DesktopSurfaceRole::Search;
+    }
     return IsWidgetNativeSurface(window) ? DesktopSurfaceRole::Widget : DesktopSurfaceRole::Wallpaper;
 }
 
@@ -101,12 +120,6 @@ RECT DesktopShellHost::MapDesktopRectToParent(HWND parent, const RECT& desktopBo
     return RECT{points[0].x, points[0].y, points[1].x, points[1].y};
 }
 
-DWORD DesktopShellHost::ExplorerProcessId(HWND progman) noexcept {
-    DWORD processId = 0;
-    if (progman && IsWindow(progman)) GetWindowThreadProcessId(progman, &processId);
-    return processId;
-}
-
 void DesktopShellHost::RequestWallpaperLayer() const noexcept {
     if (!snapshot_.progman || !IsWindow(snapshot_.progman)) return;
     DWORD_PTR ignored = 0;
@@ -119,49 +132,60 @@ void DesktopShellHost::RequestWallpaperLayer() const noexcept {
 }
 
 bool DesktopShellHost::Refresh(std::wstring* error) {
-    DesktopShellSnapshot next;
-    next.progman = FindWindowW(kProgmanClass, nullptr);
-    if (!next.progman) {
-        if (error) *error = L"DesktopShellHost: Progman not found";
+    const DesktopShellSnapshot previous = snapshot_;
+
+    // 发现逻辑自此只有一份:T01 把 Progman 查找、raised/legacy/ProgmanFallback
+    // 判定与 WorkerW 枚举抽进了 WhaleDesKCore 的 RefreshDesktopBandSnapshot,
+    // 壁纸进程与搜索进程对"带在哪"必须看到同一份事实。宿主快照里 generation
+    // 是发现层没有的宿主私有记账,保留在 DesktopShellHost 一侧。
+    DesktopBandSnapshot probed;
+    if (!RefreshDesktopBandSnapshot(probed, error)) {
+        snapshot_ = {};
+        return false;
+    }
+
+    // 0x052C 孵化是壁纸进程专属职责(共享发现层刻意不含它:搜索进程不能凭空造
+    // WorkerW)。先让 Progman 孵出 WorkerW,再跑第二遍发现收最终形态 —— 与旧实现
+    // "找到 Progman → 孵化 → 枚举 WorkerW"的顺序一致;Refresh 只在代际失效时才
+    // 进这里,双遍枚举可接受。
+    snapshot_ = {};
+    snapshot_.progman = probed.progman;
+    RequestWallpaperLayer();
+
+    DesktopBandSnapshot next;
+    if (!RefreshDesktopBandSnapshot(next, error)) {
         snapshot_ = {};
         return false;
     }
 
     snapshot_.progman = next.progman;
-    RequestWallpaperLayer();
-
-    const bool raised = HasExtendedStyle(next.progman, kRaisedDesktopFlag);
-    if (raised) {
-        next.shellDefView = FindWindowExW(next.progman, nullptr, kDefViewClass, nullptr);
-        next.workerW = FindWindowExW(next.progman, nullptr, kWorkerWClass, nullptr);
+    snapshot_.shellDefView = next.shellDefView;
+    snapshot_.legacyDefViewParent = next.legacyDefViewParent;
+    snapshot_.workerW = next.workerW;
+    snapshot_.explorerPid = next.explorerPid;
+    switch (next.mode) {
+    case DesktopBandDiscoveryMode::Raised:
+        snapshot_.mode = DesktopShellMode::RaisedDesktop;
+        break;
+    case DesktopBandDiscoveryMode::LegacyWorkerW:
+        snapshot_.mode = DesktopShellMode::LegacyWorkerW;
+        break;
+    case DesktopBandDiscoveryMode::ProgmanFallback:
+        snapshot_.mode = DesktopShellMode::ProgmanFallback;
+        break;
+    case DesktopBandDiscoveryMode::None:
+        snapshot_.mode = DesktopShellMode::None;
+        break;
     }
 
-    struct LegacySearch { HWND defView{}; HWND parent{}; HWND worker{}; } legacy;
-    EnumWindows([](HWND top, LPARAM raw) -> BOOL {
-        auto* result = reinterpret_cast<LegacySearch*>(raw);
-        const HWND defView = FindWindowExW(top, nullptr, kDefViewClass, nullptr);
-        if (!defView) return TRUE;
-        result->defView = defView;
-        result->parent = top;
-        result->worker = FindWindowExW(nullptr, top, kWorkerWClass, nullptr);
-        return result->worker ? FALSE : TRUE;
-    }, reinterpret_cast<LPARAM>(&legacy));
-
-    if (!next.shellDefView) next.shellDefView = legacy.defView;
-    next.legacyDefViewParent = legacy.parent;
-    if (!next.workerW) next.workerW = legacy.worker;
-    next.explorerPid = ExplorerProcessId(next.progman);
-
-    if (raised && next.shellDefView) next.mode = DesktopShellMode::RaisedDesktop;
-    else if (next.workerW) next.mode = DesktopShellMode::LegacyWorkerW;
-    else next.mode = DesktopShellMode::ProgmanFallback;
-
-    const bool generationChanged = snapshot_.progman != next.progman || snapshot_.workerW != next.workerW ||
-                                   snapshot_.shellDefView != next.shellDefView || snapshot_.explorerPid != next.explorerPid ||
-                                   snapshot_.mode != next.mode;
+    // 与旧实现对齐:Progman 自身的 HWND 变化不计入 generation(旧实现在比较前
+    // 已把 snapshot_.progman 覆写成新值,该项恒为假);其余身份变化才换代。
+    const bool generationChanged = previous.workerW != snapshot_.workerW ||
+                                   previous.shellDefView != snapshot_.shellDefView ||
+                                   previous.explorerPid != snapshot_.explorerPid ||
+                                   previous.mode != snapshot_.mode;
     if (generationChanged) ++generation_;
-    next.generation = generation_;
-    snapshot_ = next;
+    snapshot_.generation = generation_;
 
     RepairRaisedDesktopWorkerOrder();
     RepairKnownWhaleDesKSurfaces();
@@ -246,8 +270,12 @@ void DesktopShellHost::RepairRoleOrder(HWND parent) const noexcept {
         if (!IsWindow(child)) continue;
         const DesktopSurfaceRole role = InferRole(child);
         const bool knownSurface = IsWindowClass(child, kWallpaperHostClass) || IsWindowClass(child, kWebHostClass) ||
-                                  role == DesktopSurfaceRole::Widget;
+                                  role == DesktopSurfaceRole::Widget || role == DesktopSurfaceRole::Search;
         if (!knownSurface) continue;
+        // T01 契约:隐藏中的壁纸层与搜索框层都不参与判定 —— 唤出前的隐藏搜索框
+        // 不该让整条带被判"需要修",否则每次隐藏/显示都触发全带 z-order 重排。
+        // 组件没有这条豁免。识别阶段不看可见性,隐藏过滤集中在这一个检查里,
+        // 与 WhaleDesKtopBandOrder.h 头注释一一对应。
         if (role != DesktopSurfaceRole::Widget && IsWindowVisible(child) == FALSE) continue;
         known.push_back({child, role});
     }
@@ -272,6 +300,9 @@ void DesktopShellHost::RepairRoleOrder(HWND parent) const noexcept {
         const LONG_PTR exStyle = GetWindowLongPtrW(surface.window, GWL_EXSTYLE);
         DesktopBandSurface facts;
         switch (surface.role) {
+            case DesktopSurfaceRole::Search:
+                facts.role = DesktopBandRole::Search;
+                break;
             case DesktopSurfaceRole::Widget:
                 facts.role = DesktopBandRole::Widget;
                 break;
@@ -293,18 +324,32 @@ void DesktopShellHost::RepairRoleOrder(HWND parent) const noexcept {
 
     std::vector<HWND> wallpapers;
     std::vector<HWND> widgets;
+    std::vector<HWND> searches;
     for (const auto& surface : known) {
+        if (surface.role == DesktopSurfaceRole::Search) {
+            // 搜索框样式完全由搜索进程自管(PrepareSearchBandSurface:WS_CHILD 化
+            // + 保留 LAYERED + NOACTIVATE、绝不加 TRANSPARENT)。壁纸进程对 Search
+            // 只修 z-order —— 走 PrepareSurface 会把壁纸的 WS_EX_TRANSPARENT 点击
+            // 穿透压上去,搜索框就再也点不到了。
+            searches.push_back(surface.window);
+            continue;
+        }
         PrepareSurface(surface.window, surface.role != DesktopSurfaceRole::Widget, nullptr);
         (surface.role == DesktopSurfaceRole::Widget ? widgets : wallpapers).push_back(surface.window);
     }
 
     if (raised) {
-        // Top -> bottom: widgets (interactive) -> desktop icons -> wallpapers -> WorkerW.
+        // Top -> bottom: search (topmost) -> widgets (interactive) -> desktop icons -> wallpapers -> WorkerW.
         for (HWND window : wallpapers) {
             SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
         RepairRaisedDesktopWorkerOrder();
         HWND insertAfter = HWND_TOP;
+        // 搜索框插在组件之前:带内最顶层(搜索框 → 组件 → 图标 → 壁纸)。
+        for (HWND window : searches) {
+            SetWindowPos(window, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            insertAfter = window;
+        }
         for (HWND window : widgets) {
             SetWindowPos(window, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             insertAfter = window;
@@ -316,6 +361,10 @@ void DesktopShellHost::RepairRoleOrder(HWND parent) const noexcept {
             insertAfter = window;
         }
         for (HWND window : widgets) {
+            SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+        // legacy 分支同理:搜索框最后落到 HWND_TOP,压在组件之上 —— 带内最顶层。
+        for (HWND window : searches) {
             SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
     }
@@ -406,7 +455,8 @@ bool DesktopShellHost::SelfTest() noexcept {
     return _wcsicmp(ModeKey(DesktopShellMode::RaisedDesktop), L"raised-desktop") == 0 &&
            _wcsicmp(ModeKey(DesktopShellMode::LegacyWorkerW), L"legacy-workerw") == 0 &&
            _wcsicmp(RoleKey(DesktopSurfaceRole::Wallpaper), L"wallpaper") == 0 &&
-           _wcsicmp(RoleKey(DesktopSurfaceRole::Widget), L"widget") == 0;
+           _wcsicmp(RoleKey(DesktopSurfaceRole::Widget), L"widget") == 0 &&
+           _wcsicmp(RoleKey(DesktopSurfaceRole::Search), L"search") == 0;
 }
 
 } // namespace whaledesk::wallpaper
