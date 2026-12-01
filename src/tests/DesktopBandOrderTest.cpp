@@ -42,6 +42,17 @@ std::vector<DesktopBandSurface> LegacyHealthy() {
     return v;
 }
 
+// 带契约扩展(T01,2026-12-01 用户决策):搜索框加入桌面带,带内 4 层
+// 搜索框 → 组件 → 图标 → 壁纸。Search 表面恒 layered、非 transparent。
+std::vector<DesktopBandSurface> SearchBandHealthy() {
+    std::vector<DesktopBandSurface> v(4);
+    v[0] = {DesktopBandRole::Search, true, true, false, true};
+    v[1] = {DesktopBandRole::Widget, true, false, false, true};
+    v[2] = {DesktopBandRole::IconLayer, true, false, false, true};
+    v[3] = {DesktopBandRole::Wallpaper, true, true, true, true};
+    return v;
+}
+
 // 反空洞自检。两个方向各喂一个:一个明知该修(壁纸被改坏了),
 // 一个明知不该修(healthy 的带子)。恒 true 会让修复永远不跑,
 // 恒 false 会让 DWM 每秒重组整条带子。
@@ -183,6 +194,54 @@ int wmain() {
             Check(!DesktopBandOrderSatisfied(s, DesktopBandMode::Raised),
                   std::string("单独改坏 ") + c.first + " 就必须从有序变需要修");
         }
+    }
+
+    // ---- 7. 搜索带(T01,2026-12-01 用户决策):搜索框加入桌面带,带内最高层 ----
+    {
+        Check(DesktopBandOrderSatisfied(SearchBandHealthy(), DesktopBandMode::Raised),
+              "搜索带 4 层(搜索框→组件→图标→壁纸)在 raised 下有序");
+        // 单独改坏 4 个事实,逐一变红:非 child / transparent / 非 layered /
+        // 排在组件之后。一个被邻条掩护的规则等于没有规则。
+        auto s = SearchBandHealthy(); s[0].isChild = false;
+        Check(!DesktopBandOrderSatisfied(s, DesktopBandMode::Raised),
+              "搜索框不是 WS_CHILD → 需要修(它压根不在桌面上)");
+        s = SearchBandHealthy(); s[0].isTransparent = true;
+        Check(!DesktopBandOrderSatisfied(s, DesktopBandMode::Raised),
+              "搜索框 transparent → 需要修(点击会穿透,搜索框必须可点)");
+        s = SearchBandHealthy(); s[0].isLayered = false;
+        Check(!DesktopBandOrderSatisfied(s, DesktopBandMode::Raised),
+              "搜索框非 layered → 需要修(ULW 契约恒 layered)");
+        s = SearchBandHealthy(); std::swap(s[0], s[1]);
+        Check(!DesktopBandOrderSatisfied(s, DesktopBandMode::Raised),
+              "搜索框排在组件之后 → 需要修(组件不得遮挡搜索框)");
+        // 搜索框排在壁纸之后同样必须红:带内最高层的层级语义是完整的,
+        // 不是只对组件生效。
+        s = SearchBandHealthy(); std::swap(s[0], s[3]);
+        Check(!DesktopBandOrderSatisfied(s, DesktopBandMode::Raised),
+              "搜索框排在壁纸之后 → 需要修(搜索框是带内最高层)");
+        // 幂等:重跑两次同结果,否则宿主会陷入修了还说没修好的循环。
+        for (int i = 0; i < 2; ++i) {
+            Check(DesktopBandOrderSatisfied(SearchBandHealthy(), DesktopBandMode::Raised),
+                  "搜索带反复判定结论稳定(幂等)");
+        }
+        // 隐藏的搜索框跳过判定:唤出前它是隐藏的,不该让整条带被判"需要修"
+        // 触发全带重排 —— 哪怕它样式是坏的。
+        auto h = SearchBandHealthy();
+        h[0].isVisible = false;
+        h[0].isTransparent = true;
+        Check(DesktopBandOrderSatisfied(h, DesktopBandMode::Raised),
+              "隐藏的搜索框跳过判定(防每次唤出前触发全带重排)");
+        // legacy 模式:组件 layered 的同时,搜索框契约原样生效 —— Search 分支
+        // 按角色隔离,不参与组件那条"按模式翻转 layered"规则。
+        std::vector<DesktopBandSurface> legacyWithSearch(3);
+        legacyWithSearch[0] = {DesktopBandRole::Search, true, true, false, true};
+        legacyWithSearch[1] = {DesktopBandRole::Widget, true, true, true, true};
+        legacyWithSearch[2] = {DesktopBandRole::Wallpaper, true, true, true, true};
+        Check(DesktopBandOrderSatisfied(legacyWithSearch, DesktopBandMode::Legacy),
+              "legacy + 搜索框 + layered 组件 → 有序(Search 契约与模式无关)");
+        auto l2 = legacyWithSearch; l2[0].isLayered = false;
+        Check(!DesktopBandOrderSatisfied(l2, DesktopBandMode::Legacy),
+              "legacy 下搜索框非 layered 仍要修(Search 的 layered 契约不随模式翻转)");
     }
 
     if (g_failures != 0) {

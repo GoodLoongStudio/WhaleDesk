@@ -4,6 +4,7 @@
 //   · 幂等:已在册且无广播时不重复 NIM_ADD
 //   · 重试有界:达到上限后放弃,不无限排帧
 //   · 组件拖动/内部交接导致的失活不折叠搜索框
+#include "whaledesk/WhaleSearchBandPolicy.h"
 #include "whaledesk/WhaleSearchIsolationPolicy.h"
 
 #include <cstdio>
@@ -199,6 +200,123 @@ void TestNeverUpgradesTopmost() {
     }
 }
 
+// ---- T01 搜索带策略(2026-12-01):挂载动作 / 焦点路由 / 类名契约 ----
+
+void TestSearchBandAction() {
+    using namespace whaledesk::search_band;
+    // 全输入组合穷举:4 个布尔字段(2^4=16) × 重试计数三档(0 / 上限-1 / 上限),
+    // 每一格恰好落在规则表的一条上 —— 用独立实现重算期望,防测试复制实现。
+    for (unsigned mask = 0; mask < 16u; ++mask) {
+        SearchBandActionInput in;
+        in.bandAvailable = (mask & 1u) != 0u;
+        in.parentValid = (mask & 2u) != 0u;
+        in.alreadyAttached = (mask & 4u) != 0u;
+        in.taskbarCreated = (mask & 8u) != 0u;
+        for (int retries : {0, kSearchBandAttachRetryLimit - 1, kSearchBandAttachRetryLimit}) {
+            in.attachRetryCount = retries;
+            const SearchBandAction action = DecideSearchBandAction(in);
+            if (in.alreadyAttached && in.parentValid && !in.taskbarCreated) {
+                Check(action == SearchBandAction::Noop,
+                      "已挂载+parent有效+无广播 -> Noop(防每跳重挂)");
+                continue;
+            }
+            if ((in.taskbarCreated || !in.parentValid) && in.bandAvailable) {
+                if (retries >= kSearchBandAttachRetryLimit) {
+                    Check(action == SearchBandAction::FallbackTopLevel,
+                          "重试超限 -> FallbackTopLevel(有界,不无限重挂)");
+                } else {
+                    Check(action == SearchBandAction::Reattach,
+                          "重建/parent失效且带可用 -> Reattach");
+                }
+                continue;
+            }
+            if (!in.alreadyAttached && in.bandAvailable) {
+                Check(action == SearchBandAction::Attach,
+                      "未挂载且带可用 -> Attach");
+                continue;
+            }
+            Check(action == SearchBandAction::FallbackTopLevel,
+                  "带不可用/无路可走 -> FallbackTopLevel(功能不丢)");
+        }
+    }
+}
+
+void TestSearchFocusRoute() {
+    using namespace whaledesk::search_band;
+    struct Case {
+        const char* what;
+        SearchFocusRouteInput in;
+        SearchFocusRoute expected;
+    };
+    const Case cases[] = {
+        {"热键唤出 -> HelperForeground",
+         {true, false, false, false}, SearchFocusRoute::HelperForeground},
+        {"热键唤出即便此前 focus 失败仍走 HelperForeground(热键语义独立)",
+         {true, false, false, true}, SearchFocusRoute::HelperForeground},
+        {"点击激活 -> HelperForeground",
+         {false, true, false, false}, SearchFocusRoute::HelperForeground},
+        {"点击且 SetForegroundWindow 失败 -> AttachThreadInput(跨进程前台交换)",
+         {false, true, false, true}, SearchFocusRoute::AttachThreadInput},
+        {"远端转发 -> HelperForeground",
+         {false, false, true, false}, SearchFocusRoute::HelperForeground},
+        {"远端转发且焦点设置失败 -> AttachThreadInput",
+         {false, false, true, true}, SearchFocusRoute::AttachThreadInput},
+        {"来源无法判定 -> Skip(不猜,乱抢前台比不抢更糟)",
+         {false, false, false, false}, SearchFocusRoute::Skip},
+    };
+    for (const auto& c : cases) {
+        Check(DecideSearchFocusRoute(c.in) == c.expected, c.what);
+    }
+}
+
+void TestSearchBandSurfaceName() {
+    using namespace whaledesk::search_band;
+    Check(IsSearchBandSurfaceName(L"WhaleDesK.Native.SearchWindow"), "类名精确匹配");
+    Check(!IsSearchBandSurfaceName(L"WhaleDesK.Native.SearchWindow2"), "前缀相同但多尾巴 -> 不匹配");
+    Check(!IsSearchBandSurfaceName(L"WhaleDesK.Native.SearchWind"), "前缀截断 -> 不匹配");
+    Check(!IsSearchBandSurfaceName(L"whaledesk.native.searchwindow"), "大小写不同 -> 不匹配(精确契约)");
+    Check(!IsSearchBandSurfaceName(L"WhaleDesK.Native.WallpaperHost"), "壁纸宿主类名 -> 不匹配");
+    Check(!IsSearchBandSurfaceName(nullptr), "空指针 -> 不匹配");
+    Check(!IsSearchBandSurfaceName(L""), "空串 -> 不匹配");
+}
+
+void TestSearchBandAntiHollow() {
+    using namespace whaledesk::search_band;
+    // 若重试上限被改成 0,失败一次就降级 —— 有界语义消失。
+    Check(kSearchBandAttachRetryLimit > 0, "反空洞:重试上限必须为正");
+    // 若类名常量漂移,发现层与契约就脱钩。
+    Check(IsSearchBandSurfaceName(kSearchBandSurfaceClass), "反空洞:类名常量自匹配");
+    // 反空洞:DecideSearchBandAction 恒 Fallback 会让 Attach/Reattach 全死。
+    {
+        SearchBandActionInput fresh;
+        fresh.bandAvailable = true;
+        Check(DecideSearchBandAction(fresh) == SearchBandAction::Attach,
+              "反空洞:未挂载且带可用必须 Attach");
+        SearchBandActionInput rebuild;
+        rebuild.bandAvailable = true;
+        rebuild.alreadyAttached = true;
+        rebuild.taskbarCreated = true;
+        Check(DecideSearchBandAction(rebuild) == SearchBandAction::Reattach,
+              "反空洞:重建必须 Reattach");
+        SearchBandActionInput idle;
+        idle.bandAvailable = true;
+        idle.parentValid = true;
+        idle.alreadyAttached = true;
+        Check(DecideSearchBandAction(idle) == SearchBandAction::Noop,
+              "反空洞:健康挂载必须 Noop(防每跳重挂)");
+    }
+    // 反空洞:FocusRoute 恒 Skip 会让点击路径死掉;来源未知必须 Skip。
+    {
+        SearchFocusRouteInput hotkey;
+        hotkey.viaHotkey = true;
+        Check(DecideSearchFocusRoute(hotkey) == SearchFocusRoute::HelperForeground,
+              "反空洞:热键必须路由");
+        SearchFocusRouteInput unknown;
+        Check(DecideSearchFocusRoute(unknown) == SearchFocusRoute::Skip,
+              "反空洞:来源未知必须 Skip");
+    }
+}
+
 // 反空洞自检:如果实现被替换成常量,下面这些必须失败。
 void TestAntiHollow() {
     // 若 DecideTrayRestore 恒返回全 false,TaskbarCreated 路径会失败。
@@ -254,6 +372,10 @@ int wmain() {
     TestShowDesktopSignature();
     TestSearchZAnchor();
     TestNeverUpgradesTopmost();
+    TestSearchBandSurfaceName();
+    TestSearchBandAction();
+    TestSearchFocusRoute();
+    TestSearchBandAntiHollow();
     TestAntiHollow();
 
     std::printf("SearchIsolationPolicyTest: %d checks, %d failures\n",

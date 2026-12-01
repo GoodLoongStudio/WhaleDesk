@@ -219,6 +219,13 @@ set(WHALEDESK_CORE_SOURCES
     search/WhaleSearchHandoff.cpp
     ai/pi/WhaleTurnReplyScope.cpp
     desktop/shell/WhaleDesKtopBandOrder.cpp
+    # T01「搜索框加入桌面带」:跨进程共享的桌面带发现(Progman 查找 + raised/
+    # legacy/ProgmanFallback 判定 + WorkerW 枚举)。从 DesktopShellHost::Refresh
+    # 提取 —— DesktopShellHost 只在壁纸进程 target,而搜索进程也要发现带父窗口,
+    # 共享层必须进 Core。不含 0x052C 孵化:搜索进程不能凭空造 WorkerW。
+    # 含 Windows 依赖,会被纯逻辑门排除出本机链接集;纯判定都在
+    # WhaleSearchBandPolicy.h(header-only)。
+    desktop/shell/WhaleDesktopBandDiscovery.cpp
     content/package/WhaleLibraryRestoreMerge.cpp
     desktop/widgets/WhaleWidgetRowAdmission.cpp
     ai/agent/WhaleIniReadLimit.cpp
