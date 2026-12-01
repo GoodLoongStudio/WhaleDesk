@@ -360,12 +360,12 @@ void TestSearchBandModeBoundaries() {
     // 穷举域仍只有 4 组合,结果仍只落 NormalTop/Untouched。
     {
         for (unsigned mask = 0; mask < 4u; ++mask) {
-            search_isolation::SearchZAnchorInput in;
+            SearchZAnchorInput in;
             in.appExiting = (mask & 1u) != 0u;
             in.hasAnchorEvent = (mask & 2u) != 0u;
-            const auto target = search_isolation::DecideSearchZAnchor(in);
-            Check(target == search_isolation::SearchZTarget::NormalTop ||
-                      target == search_isolation::SearchZTarget::Untouched,
+            const auto target = DecideSearchZAnchor(in);
+            Check(target == SearchZTarget::NormalTop ||
+                      target == SearchZTarget::Untouched,
                   "带模式宿主约定:锚定裁决域不因带模式扩大(仍只 NormalTop/Untouched)");
         }
     }
