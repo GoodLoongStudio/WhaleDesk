@@ -302,6 +302,15 @@
 - **接线边界**：本 commit 仅 T01 地基；搜索窗口跨进程 SetParent 的接线与真机验收属 T02/T03，`SearchWindow.cpp` 本轮未动。
 - **验证**：本机无编译器，靠 CI（mingw 语法门 + `WhaleDesKDesktopBandOrderTest`/`WhaleDesKSearchIsolationPolicyTest` 纯逻辑目标真跑）。实现 commit 见看板第 6 行。
 
+### SEARCH-03 附 3：T03 搜索框带模式核心（2026-12-01）
+
+- **范围**：搜索框侧真正挂进桌面带并在带模式下正确处理焦点/定位/生命周期。`SearchWindow` 新增隐形 helper 顶层窗（`WhaleDesK.Native.SearchHelper`，同线程不显示，带模式下承接前台——带子窗口跨进程 SetParent 后直接 `SetForegroundWindow` 语义不可靠）、`EnsureBandMembership()` 状态机（`RefreshDesktopBandSnapshot` → `DecideSearchBandAction` → Attach/Reattach：`PrepareSearchBandSurface` 契约样式（绝不 transparent）→ SetParent 进带 → 工作区矩形经 `MapDesktopRectToBandParent` 重映射定位；Noop 不动；Fallback 还原顶层；重试计数只在**真实挂载尝试失败**时 +1，累计 12 次由有界语义永久降级，带不可用不算挂载失败——探针在带恢复后自然再试）、`IsBandMode()`。
+- **焦点路径**：`ShowAndFocus` 带模式分支：`SetForegroundWindow(helperHwnd_)` → `SetFocus(edit_)`（同线程合法）→ 失败时按 `DecideSearchFocusRoute`（focusSetFailed=true）走 `AttachThreadInput` 前台线程交换后重试；跳过 HWND_TOP 锚定——带子窗口 z-order 由壁纸进程 `RepairRoleOrder` 按带序契约（搜索框是带内最高层）全权维护，`ReanchorZOrder` 内部另有 `IsBandMode` 守卫。fallback 模式原路径一行未动。
+- **探针频率选择**：复用 kCaretTimerId（530ms），**每 4 个 tick（约 2.1s）**轻探一次而非每 tick 全量 `RefreshDesktopBandSnapshot`——探针只读判断 `GetParent(hwnd_)` 是否仍有效且与记录一致（`FindWindow` 开销小但 `EnumWindows` legacy 全枚举不是），失效才触发 `EnsureBandMembership`（内部才做 snapshot 刷新与重挂），健康时不空转、不写操作。未开独立 bandProbeTimerId：探针粒度 2.1s 与 caret timer 同源即可，独立 timer 只增加 WM_DESTROY/KillTimer 的生命周期管理面。
+- **fallback 短路点清单**：`RestoreVisibilityAfterShowDesktop` 入口（Win+D 最小化所有顶层窗口根本不会动带子窗口；WM_SIZE/WM_SHOWWINDOW 调用点经此一处守卫全覆盖）、`ReanchorZOrder` 入口、`PositionWindow`/`SetExpanded` 的坐标映射分支（子窗口 SetWindowPos 用父客户区坐标，不映射就跳位——SetExpanded 超出原清单但同属带模式定位正确性，已一并处理）。`TaskbarCreated` 追加 `EnsureBandMembership()`；`WM_DESTROY` 先 `SetParent(nullptr)` 脱离带父窗口再走原销毁，helper 同步清理（析构函数兜底）。
+- **测试**：`SearchIsolationPolicyTest` 追加 `TestSearchBandModeBoundaries` **11 条**（Noop/TaskbarCreated→Reattach/parent 失效→Reattach/带不可用→Fallback/重试超限/未达上限 6 条状态机边界 + "锚定裁决域不因带模式扩大"4 组合穷举 1 条 + FocusRoute 2 条）。说明：`DecideSearchZAnchor` 无 bandMode 输入，"带模式恒 Untouched"的等效形式落在宿主 `IsBandMode` 守卫，纯逻辑层钉"裁决域不扩大"。
+- **验证**：本机无编译器，靠 CI（mingw 语法门 + 纯逻辑目标真跑）与真机复测（T02 壁纸进程接纳完成后端到端）。实现 commit 见看板第 6 行。
+
 ### VIS-01 统一玻璃视觉与交互状态
 
 - [ ] 完成本项；负责人：待领取；证据：待补。
