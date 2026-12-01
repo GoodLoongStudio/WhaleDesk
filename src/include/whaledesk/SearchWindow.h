@@ -64,6 +64,11 @@ private:
     bool HitVoiceButton(POINT point) const;
     bool HitAiButton(POINT point) const;
     void ReanchorZOrder();
+    // T03 搜索带(2026-12-01):跨进程挂载/焦点/探针。
+    void EnsureBandMembership();
+    void EnsureBandHelperWindow();
+    static LRESULT CALLBACK HelperProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+    bool IsBandMode() const noexcept;
 
     HINSTANCE instance_{};
     HWND hwnd_{};
@@ -90,6 +95,14 @@ private:
     bool editFocused_{false};
     bool hovered_{false};
     bool caretVisible_{true};
+    // ---- T03 搜索带(2026-12-01) ----
+    // 隐形 helper 顶层窗:同线程、不显示,仅在带模式下承接前台 —— 带子窗口
+    // 跨进程 SetParent 后直接对它 SetForegroundWindow 语义不可靠。
+    HWND helperHwnd_{nullptr};
+    bool bandAttached_{false};
+    HWND bandParentHwnd_{nullptr};
+    int bandAttachRetries_{0};
+    unsigned bandProbeTicks_{0};
     bool hotkeyRegistered_{false};
     int savedX_{0};
     int savedY_{0};

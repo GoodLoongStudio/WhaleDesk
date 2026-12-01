@@ -5,6 +5,8 @@
 #include "whaledesk/L3CliWindow.h"
 #include "whaledesk/WhaleFileSearchNotice.h"
 #include "whaledesk/WhaleGozRecovery.h"
+#include "whaledesk/WhaleSearchBandPolicy.h"
+#include "whaledesk/WhaleDesktopBandDiscovery.h"
 #include "whaledesk/WhaleSearchIsolationPolicy.h"
 #include "whaledesk/WallpaperPerformancePolicy.h"
 #include "whaledesk/RuntimeLogger.h"
@@ -32,6 +34,11 @@ constexpr int kCaretTimerId = 2;
 constexpr int kFirstRunTimerId = 3;
 // 任务栏重建后托盘图标的延迟重试。见 WhaleSearchIsolationPolicy。
 constexpr int kTrayRestoreTimerId = 4;
+// T03 搜索带:隐形 helper 顶层窗类名(带模式下承接前台,见 ShowAndFocus)。
+constexpr wchar_t kSearchHelperClass[] = L"WhaleDesK.Native.SearchHelper";
+// 带探针:每 4 个 caret tick(约 2.1s)轻探一次,避免每个 530ms tick 做
+// legacy WorkerW 全枚举(FindWindow 开销小,EnumWindows 不是)。
+constexpr unsigned kBandProbeTickInterval = 4;
 // 本产品的其它顶层窗口类名。设置中心/壁纸库在另一个进程里,WM_ACTIVATE 时
 // 不能用 GetCurrentProcessId 认出它们 —— 但用户只是从搜索切到自己的设置页,
 // 不是"离开产品",不该折叠结果面板。见 ShouldCollapseOnDeactivate。
@@ -211,6 +218,8 @@ SearchWindow::~SearchWindow() {
         KillTimer(hwnd_, kCaretTimerId);
         if (hotkeyRegistered_) UnregisterHotKey(hwnd_, kHotkeyId);
     }
+    if (helperHwnd_ && IsWindow(helperHwnd_)) DestroyWindow(helperHwnd_);
+    helperHwnd_ = nullptr;
     ReleaseLayerSurface();
     if (uiFont_) DeleteObject(uiFont_);
     if (smallFont_) DeleteObject(smallFont_);
@@ -326,6 +335,9 @@ bool SearchWindow::Create(bool showOnLaunch) {
     SendMessageW(edit_, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont_), TRUE);
     SendMessageW(edit_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(0, 0));
 
+    // T03:隐形 helper 顶层窗 —— 带模式下承接前台(见 ShowAndFocus)。
+    EnsureBandHelperWindow();
+
     ChangeWindowMessageFilterEx(hwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
     std::wstring hotkeyNotice;
     hotkeyRegistered_ = RegisterHotKey(
@@ -354,6 +366,9 @@ bool SearchWindow::Create(bool showOnLaunch) {
     fileSearchAvailable_ = files_.Available();
     LoadPosition();
     PositionWindow();
+    // T03:进带挂载(ini [Window] BandAttach 默认 1 可关)。挂载成功后本函数
+    // 内部会把工作区矩形重新映射到带父客户区坐标。
+    EnsureBandMembership();
 
     if (showOnLaunch) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     Draw();
@@ -390,6 +405,124 @@ bool SearchWindow::SelfTest() {
            ShellIconSelfTest() && inputProxyWorks && pixelAlphaWindow;
 }
 
+// ---- T03 搜索带(2026-12-01):跨进程 SetParent 进桌面带 ----
+
+LRESULT CALLBACK SearchWindow::HelperProc(HWND hwnd, UINT message,
+                                          WPARAM wParam, LPARAM lParam) {
+    // 隐形 helper 不承载任何逻辑:仅作为同线程前台承接点(见 ShowAndFocus)。
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+void SearchWindow::EnsureBandHelperWindow() {
+    if (helperHwnd_ && IsWindow(helperHwnd_)) return;
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = instance_;
+    wc.lpfnWndProc = &SearchWindow::HelperProc;
+    wc.lpszClassName = kSearchHelperClass;
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        log::Warn(L"SearchWindow",
+                  L"搜索带 helper 窗口类注册失败, Win32=" + std::to_wstring(GetLastError()));
+        return;
+    }
+    // 绝不 ShowWindow:helper 仅承接前台与消息泵,无视觉、不可激活。
+    helperHwnd_ = CreateWindowExW(
+        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, kSearchHelperClass,
+        L"鲸鱼搜索助手", WS_POPUP, 0, 0, 0, 0,
+        nullptr, nullptr, instance_, this);
+    if (!helperHwnd_) {
+        log::Warn(L"SearchWindow",
+                  L"搜索带 helper 窗口创建失败, Win32=" + std::to_wstring(GetLastError()));
+    }
+}
+
+bool SearchWindow::IsBandMode() const noexcept {
+    return bandAttached_ && bandParentHwnd_ != nullptr &&
+           IsWindow(bandParentHwnd_) != FALSE;
+}
+
+// 带挂载状态机:发现 -> DecideSearchBandAction -> 按 action 执行。
+//   Attach/Reattach:样式契约(PrepareSearchBandSurface,绝不 transparent) ->
+//   SetParent 进带 -> 工作区矩形映射到父客户区重新定位;成功即清零重试计数。
+//   FallbackTopLevel:还原顶层(bandAttached_ 时)并重新按屏幕定位;重试计数
+//   只在**真实挂载尝试失败**(parent 无效/样式失败/SetParent 失败)时 +1 ——
+//   带根本不可用不算挂载失败,探针在带恢复后自然再试;累计 12 次真实失败后
+//   由 DecideSearchBandAction 的有界语义永久降级,不再无限折腾 SetParent。
+//   Noop:健康挂载,不动。
+void SearchWindow::EnsureBandMembership() {
+    if (!hwnd_ || !IsWindow(hwnd_) || exiting_) return;
+    const fs::path ini = SearchIniPath();
+    if (!ini.empty() &&
+        GetPrivateProfileIntW(L"Window", L"BandAttach", 1, ini.c_str()) == 0) {
+        return;  // 用户显式关闭带模式(默认开)。
+    }
+
+    wallpaper::DesktopBandSnapshot snapshot;
+    std::wstring discoveryError;
+    const bool bandAvailable =
+        wallpaper::RefreshDesktopBandSnapshot(snapshot, &discoveryError);
+
+    const search_band::SearchBandActionInput input{
+        .bandAvailable = bandAvailable,
+        .parentValid = bandAttached_ && bandParentHwnd_ != nullptr &&
+                       IsWindow(bandParentHwnd_) != FALSE,
+        .alreadyAttached = bandAttached_,
+        .taskbarCreated = false,
+        .attachRetryCount = bandAttachRetries_,
+    };
+    const search_band::SearchBandAction action =
+        search_band::DecideSearchBandAction(input);
+
+    switch (action) {
+    case search_band::SearchBandAction::Noop:
+        return;
+
+    case search_band::SearchBandAction::Attach:
+    case search_band::SearchBandAction::Reattach: {
+        const HWND parent = wallpaper::DesktopBandParent(snapshot);
+        if (!parent || !IsWindow(parent)) {
+            ++bandAttachRetries_;
+            return;
+        }
+        if (!wallpaper::PrepareSearchBandSurface(hwnd_, &discoveryError)) {
+            log::Warn(L"SearchWindow", L"搜索带表面样式设置失败: " + discoveryError);
+            ++bandAttachRetries_;
+            return;
+        }
+        SetLastError(ERROR_SUCCESS);
+        const HWND previous = SetParent(hwnd_, parent);
+        if (previous == nullptr && GetLastError() != ERROR_SUCCESS) {
+            log::Warn(L"SearchWindow",
+                      L"搜索框 SetParent 进带失败, Win32=" + std::to_wstring(GetLastError()));
+            ++bandAttachRetries_;
+            return;
+        }
+        bandParentHwnd_ = parent;
+        bandAttached_ = true;
+        bandAttachRetries_ = 0;
+        // 挂载后重定位:当前矩形映射到带父客户区坐标(子窗口的 SetWindowPos
+        // 用父客户区坐标,不再吃屏幕坐标)。
+        RECT rect{};
+        GetWindowRect(hwnd_, &rect);
+        const RECT mapped = wallpaper::MapDesktopRectToBandParent(parent, rect);
+        SetWindowPos(hwnd_, nullptr, mapped.left, mapped.top, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        log::Info(L"SearchWindow", L"搜索框已挂载桌面带(结构性免疫 Win+D)。");
+        return;
+    }
+
+    case search_band::SearchBandAction::FallbackTopLevel:
+        if (bandAttached_) {
+            // 还原顶层:功能不丢,回到 fallback 模式的原有行为域。
+            SetParent(hwnd_, nullptr);
+            bandAttached_ = false;
+            bandParentHwnd_ = nullptr;
+            PositionWindow();
+        }
+        return;
+    }
+}
+
 // 搜索框 z-order 重锚(2026-12-01 用户决策:TOPMOST 方案撤销)。搜索框永远是
 // 普通顶层窗口 —— 高于壁纸、低于 web 等应用窗口;"不被 Win+D 影响"由
 // RestoreVisibilityAfterShowDesktop 恢复机制保证,而不是 TOPMOST。全屏让位、
@@ -398,6 +531,9 @@ bool SearchWindow::SelfTest() {
 // DecideSearchZAnchor 统一裁决为 Untouched。
 void SearchWindow::ReanchorZOrder() {
     if (!hwnd_ || !IsWindow(hwnd_)) return;
+    // T03:带模式下搜索框是带子窗口,z-order 由壁纸进程 RepairRoleOrder 按
+    // 带序契约(搜索框是带内最高层)维护 —— 顶层锚定不适用,一律不动。
+    if (IsBandMode()) return;
 
     const search_isolation::SearchZAnchorInput input{
         .appExiting = exiting_,
@@ -420,6 +556,39 @@ void SearchWindow::ShowAndFocus() {
     // coordinates / monitor changes cannot leave it stuck off-centre.
     PositionWindow();
     ShowWindow(hwnd_, SW_SHOWNORMAL);
+    // T03 带模式(2026-12-01):搜索框是 Explorer 进程带父窗口的子窗口,直接对它
+    // SetForegroundWindow 语义不可靠 —— 前台交给隐形 helper(同线程),再把焦点
+    // 落回 edit_(同线程窗口,合法)。带子窗口的 z-order 由壁纸进程 RepairRoleOrder
+    // 按带序契约全权维护,跳过 HWND_TOP 锚定(ReanchorZOrder 内部也有 IsBandMode
+    // 守卫)。
+    if (IsBandMode()) {
+        if (helperHwnd_ && IsWindow(helperHwnd_)) SetForegroundWindow(helperHwnd_);
+        if (!SetFocus(edit_)) {
+            // 焦点设置失败:路由由纯逻辑裁决。能走到这里说明 HelperForeground
+            // 已不奏效(focusSetFailed=true),按 DecideSearchFocusRoute 应做
+            // 跨进程前台交换(AttachThreadInput)后重试。
+            const search_band::SearchFocusRoute route = search_band::DecideSearchFocusRoute(
+                search_band::SearchFocusRouteInput{.viaHotkey = false,
+                                                   .viaClick = true,
+                                                   .viaRemote = false,
+                                                   .focusSetFailed = true});
+            if (route == search_band::SearchFocusRoute::AttachThreadInput) {
+                const HWND foreground = GetForegroundWindow();
+                const DWORD foregroundThread =
+                    foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+                const DWORD currentThread = GetCurrentThreadId();
+                if (foregroundThread != 0 && foregroundThread != currentThread &&
+                    AttachThreadInput(foregroundThread, currentThread) != FALSE) {
+                    SetFocus(edit_);
+                    AttachThreadInput(foregroundThread, currentThread);
+                }
+            }
+        }
+        SendMessageW(edit_, EM_SETSEL, 0, -1);
+        caretVisible_ = true;
+        Draw();
+        return;
+    }
     SetForegroundWindow(hwnd_);
     // 2026-12-01 用户决策:唤出只钉普通顶层(高于壁纸、低于 web 等应用窗口),
     // 不再升 TOPMOST;"不被 Win+D 影响"由 RestoreVisibilityAfterShowDesktop 保证。
@@ -503,7 +672,16 @@ void SearchWindow::SetExpanded(bool expanded) {
     RECT rect{};
     GetWindowRect(hwnd_, &rect);
     const int height = expanded_ ? kExpandedHeight : kCollapsedHeight;
-    SetWindowPos(hwnd_, nullptr, rect.left, rect.top, kWindowWidth, height,
+    int nx = rect.left;
+    int ny = rect.top;
+    if (IsBandMode()) {
+        // T03:子窗口的 SetWindowPos 用父客户区坐标 —— 先映射再动,否则
+        // 展开/收起一次就跳位。
+        const RECT mapped = wallpaper::MapDesktopRectToBandParent(bandParentHwnd_, rect);
+        nx = mapped.left;
+        ny = mapped.top;
+    }
+    SetWindowPos(hwnd_, nullptr, nx, ny, kWindowWidth, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     Draw();
 }
@@ -566,6 +744,24 @@ void SearchWindow::PositionWindow() {
     savedY_ = y;
     positionLoaded_ = false;
 
+    // T03 带模式:搜索框是带父窗口(Explorer 进程)的子窗口,SetWindowPos 用
+    // 父客户区坐标 —— 工作区矩形先映射过去;fallback 保持屏幕坐标原样。
+    if (IsBandMode()) {
+        const RECT desktopRect{
+            std::clamp(x, left, std::max(left, right - kWindowWidth)),
+            std::clamp(y, top, std::max(top, bottom - kCollapsedHeight)),
+            0, 0};
+        desktopRect.right = desktopRect.left + kWindowWidth;
+        desktopRect.bottom = desktopRect.top +
+                             (expanded_ ? kExpandedHeight : kCollapsedHeight);
+        const RECT mapped = wallpaper::MapDesktopRectToBandParent(
+            bandParentHwnd_, desktopRect);
+        SetWindowPos(hwnd_, nullptr, mapped.left, mapped.top, kWindowWidth,
+                     expanded_ ? kExpandedHeight : kCollapsedHeight,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        return;
+    }
+
     SetWindowPos(hwnd_, nullptr,
                  std::clamp(x, left, std::max(left, right - kWindowWidth)),
                  std::clamp(y, top, std::max(top, bottom - kCollapsedHeight)),
@@ -600,6 +796,11 @@ bool SearchWindow::AddTray() {
 // 若 SetForegroundWindow 抢焦点会打断用户,反而糟糕。
 void SearchWindow::RestoreVisibilityAfterShowDesktop() {
     if (!hwnd_ || !IsWindow(hwnd_)) return;
+    // T03 带模式:搜索框是带(Explorer 进程的 WorkerW/Progman)的子窗口,Win+D
+    // 的"最小化所有顶层窗口"根本不会动它 —— 恢复机制是 fallback 顶层模式的
+    // 专属路径,带模式下入口直接短路(fallback 逻辑一行不动)。WM_SIZE/
+    // WM_SHOWWINDOW 的调用点经此一处守卫即全部覆盖。
+    if (IsBandMode()) return;
 
     const HWND desktop = FindWindowW(L"Progman", nullptr);
     bool desktopForeground = false;
@@ -875,7 +1076,11 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         trayRestoreFailures_ = 0;
         taskbarRebuildPending_ = true;
         RestoreTrayAfterTaskbarRebuild();
-        // Explorer 重建会重排顶层窗口;托盘恢复后顺带重钉普通顶层。
+        // T03:Explorer 重建同时可能重建桌面带(Progman/WorkerW 代际变化),
+        // 托盘恢复后顺带重验带挂载(内部 DecideSearchBandAction 会给 Reattach)。
+        EnsureBandMembership();
+        // Explorer 重建会重排顶层窗口;fallback 模式下托盘恢复后顺带重钉普通
+        // 顶层(带模式下 ReanchorZOrder 有 IsBandMode 守卫,自动跳过)。
         ReanchorZOrder();
         return 0;
     }
@@ -995,8 +1200,19 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             return 0;
         }
         if (wParam == kCaretTimerId) {
-            // 530ms timer 恢复为纯光标闪烁职责:z-order 轮询与全屏迟滞随
-            // TOPMOST 方案一并撤销(2026-12-01 用户决策),锚定只在离散事件上。
+            // T03 带探针:每 4 个 tick(约 2.1s)只读判断一次 —— parent 是否仍
+            // 有效且与记录一致。失效才调 EnsureBandMembership(内部
+            // DecideSearchBandAction 会给 Reattach);健康时不做任何写操作,
+            // 不空转,也不每 tick 做全量 snapshot 刷新。
+            ++bandProbeTicks_;
+            if (bandAttached_ &&
+                (bandProbeTicks_ % kBandProbeTickInterval) == 0u) {
+                const HWND currentParent = GetParent(hwnd_);
+                if (!currentParent || !IsWindow(currentParent) ||
+                    currentParent != bandParentHwnd_) {
+                    EnsureBandMembership();
+                }
+            }
             if (editFocused_) {
                 caretVisible_ = !caretVisible_;
                 Draw();
@@ -1128,6 +1344,17 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         return 0;
 
     case WM_DESTROY:
+        // T03:销毁前先脱离 Explorer 进程的带父窗口,并清掉 helper —— 跨进程
+        // 父子关系在销毁期会与壁纸进程的带维护竞争。
+        if (bandAttached_) {
+            SetParent(hwnd_, nullptr);
+            bandAttached_ = false;
+            bandParentHwnd_ = nullptr;
+        }
+        if (helperHwnd_ && IsWindow(helperHwnd_)) {
+            DestroyWindow(helperHwnd_);
+            helperHwnd_ = nullptr;
+        }
         KillTimer(hwnd_, kCaretTimerId);
         KillTimer(hwnd_, kTrayRestoreTimerId);
         l3_.Stop();

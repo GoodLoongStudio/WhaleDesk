@@ -317,6 +317,73 @@ void TestSearchBandAntiHollow() {
     }
 }
 
+// ---- T03 带模式核心回归钉(2026-12-01) ----
+
+void TestSearchBandModeBoundaries() {
+    using namespace whaledesk::search_band;
+    // 已挂载 + parent 有效是"健康带挂载":无广播 -> Noop(防每跳重挂);
+    // 收到 TaskbarCreated 意味着 Explorer 重建、parent 即将失效,
+    // 必须从 Noop 边界走出去走 Reattach —— 否则重建后搜索框留在坏 parent 上。
+    {
+        SearchBandActionInput healthy;
+        healthy.bandAvailable = true;
+        healthy.parentValid = true;
+        healthy.alreadyAttached = true;
+        Check(DecideSearchBandAction(healthy) == SearchBandAction::Noop,
+              "带模式边界:已挂载+parent有效+无广播 -> Noop");
+        SearchBandActionInput rebuilt = healthy;
+        rebuilt.taskbarCreated = true;
+        Check(DecideSearchBandAction(rebuilt) == SearchBandAction::Reattach,
+              "带模式边界:健康挂载收到 TaskbarCreated -> Reattach(重建要重挂)");
+        SearchBandActionInput parentGone = healthy;
+        parentGone.parentValid = false;
+        Check(DecideSearchBandAction(parentGone) == SearchBandAction::Reattach,
+              "带模式边界:parent 失效 -> Reattach(探针触发重挂)");
+        SearchBandActionInput parentGoneNoBand = parentGone;
+        parentGoneNoBand.bandAvailable = false;
+        Check(DecideSearchBandAction(parentGoneNoBand) == SearchBandAction::FallbackTopLevel,
+              "带模式边界:parent 失效且带不可用 -> FallbackTopLevel(还原顶层)");
+        SearchBandActionInput exhausted = rebuilt;
+        exhausted.attachRetryCount = kSearchBandAttachRetryLimit;
+        Check(DecideSearchBandAction(exhausted) == SearchBandAction::FallbackTopLevel,
+              "带模式边界:重建但重试超限 -> FallbackTopLevel(有界)");
+        SearchBandActionInput lastTry = rebuilt;
+        lastTry.attachRetryCount = kSearchBandAttachRetryLimit - 1;
+        Check(DecideSearchBandAction(lastTry) == SearchBandAction::Reattach,
+              "带模式边界:重建且重试未达上限 -> Reattach(最后一次机会)");
+    }
+    // 带模式宿主约定:搜索框挂进带后 z-order 由壁纸进程按带序契约维护,宿主
+    // 不再调用 DecideSearchZAnchor 做顶层锚定(SearchWindow::ReanchorZOrder 的
+    // IsBandMode 守卫)。纯函数没有 bandMode 输入 —— "带模式恒 Untouched" 的
+    // 等效形式落在宿主侧;这里钉住该约定的可测一半:裁决域不因带模式扩大,
+    // 穷举域仍只有 4 组合,结果仍只落 NormalTop/Untouched。
+    {
+        for (unsigned mask = 0; mask < 4u; ++mask) {
+            search_isolation::SearchZAnchorInput in;
+            in.appExiting = (mask & 1u) != 0u;
+            in.hasAnchorEvent = (mask & 2u) != 0u;
+            const auto target = search_isolation::DecideSearchZAnchor(in);
+            Check(target == search_isolation::SearchZTarget::NormalTop ||
+                      target == search_isolation::SearchZTarget::Untouched,
+                  "带模式宿主约定:锚定裁决域不因带模式扩大(仍只 NormalTop/Untouched)");
+        }
+    }
+    // 焦点路由边界:focusSetFailed=true 时点击/转发必须路由到 AttachThreadInput
+    // (宿主 AttachThreadInput+SetFocus 重试的依据);热键语义独立,失败不换路。
+    {
+        SearchFocusRouteInput clickFailed;
+        clickFailed.viaClick = true;
+        clickFailed.focusSetFailed = true;
+        Check(DecideSearchFocusRoute(clickFailed) == SearchFocusRoute::AttachThreadInput,
+              "带模式边界:点击且焦点失败 -> AttachThreadInput(宿主重试依据)");
+        SearchFocusRouteInput hotkeyFailed;
+        hotkeyFailed.viaHotkey = true;
+        hotkeyFailed.focusSetFailed = true;
+        Check(DecideSearchFocusRoute(hotkeyFailed) == SearchFocusRoute::HelperForeground,
+              "带模式边界:热键即使焦点失败仍 HelperForeground");
+    }
+}
+
 // 反空洞自检:如果实现被替换成常量,下面这些必须失败。
 void TestAntiHollow() {
     // 若 DecideTrayRestore 恒返回全 false,TaskbarCreated 路径会失败。
@@ -376,6 +443,7 @@ int wmain() {
     TestSearchBandAction();
     TestSearchFocusRoute();
     TestSearchBandAntiHollow();
+    TestSearchBandModeBoundaries();
     TestAntiHollow();
 
     std::printf("SearchIsolationPolicyTest: %d checks, %d failures\n",
