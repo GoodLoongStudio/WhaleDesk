@@ -577,10 +577,12 @@ void SearchWindow::ShowAndFocus() {
                 const DWORD foregroundThread =
                     foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
                 const DWORD currentThread = GetCurrentThreadId();
+                // Win32 AttachThreadInput 是三参:第三参 fAttach=TRUE 附加、
+                // FALSE 分离 —— 重试 SetFocus 后必须解绑,不能占着前台线程。
                 if (foregroundThread != 0 && foregroundThread != currentThread &&
-                    AttachThreadInput(foregroundThread, currentThread) != FALSE) {
+                    AttachThreadInput(foregroundThread, currentThread, TRUE) != FALSE) {
                     SetFocus(edit_);
-                    AttachThreadInput(foregroundThread, currentThread);
+                    AttachThreadInput(foregroundThread, currentThread, FALSE);
                 }
             }
         }
@@ -747,13 +749,12 @@ void SearchWindow::PositionWindow() {
     // T03 带模式:搜索框是带父窗口(Explorer 进程)的子窗口,SetWindowPos 用
     // 父客户区坐标 —— 工作区矩形先映射过去;fallback 保持屏幕坐标原样。
     if (IsBandMode()) {
-        const RECT desktopRect{
-            std::clamp(x, left, std::max(left, right - kWindowWidth)),
-            std::clamp(y, top, std::max(top, bottom - kCollapsedHeight)),
-            0, 0};
-        desktopRect.right = desktopRect.left + kWindowWidth;
-        desktopRect.bottom = desktopRect.top +
-                             (expanded_ ? kExpandedHeight : kCollapsedHeight);
+        // 矩形一次成型:先算好左上角,聚合初始化直接给出 right/bottom ——
+        // 不修改 const 对象(MSVC C3490)。
+        const int nx = std::clamp(x, left, std::max(left, right - kWindowWidth));
+        const int ny = std::clamp(y, top, std::max(top, bottom - kCollapsedHeight));
+        const RECT desktopRect{nx, ny, nx + kWindowWidth,
+                               ny + (expanded_ ? kExpandedHeight : kCollapsedHeight)};
         const RECT mapped = wallpaper::MapDesktopRectToBandParent(
             bandParentHwnd_, desktopRect);
         SetWindowPos(hwnd_, nullptr, mapped.left, mapped.top, kWindowWidth,
