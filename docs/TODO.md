@@ -327,6 +327,13 @@
 - **文档行号修复**：`docs/AI_GENERATED_DESKTOP_SANDBOX.md` 的 `SearchWindow.cpp:433` → `SearchWindow.cpp:715`(OpenContentCreator 定义);本文件两处 `SearchWindow.cpp:319` → `SearchWindow.cpp:325`(1×1 EDIT 创建调用实际所在行,`kInputProxyY` 定义在 63)。
 - **验证**：本机无 C++ 编译器,靠 CI(mingw 语法门 + 纯逻辑门 + E2E creator IPC 门复绿)。实现 commit 见看板第 6 行。
 
+### SEARCH-03 附 6：T04 Node 契约更新（2026-12-01）
+
+- **故障**：T04 把创作请求的 WM_COPYDATA 处理从 hwnd_ 的 switch 搬到 HelperProc（搜索窗挂带后成为 Explorer 带父窗口的子窗口，`FindWindowW` 不可达），Repo Hygiene 的 "Verify dedicated content creator modes" 步骤红：`tests/content-creator-modes.mjs` 旧断言找不到 `case WM_COPYDATA: ... PostMessageW(kDeferredOpenCreatorMessage) return TRUE;`，`tests/creator-open-stability.mjs` 的 `copyAt` 也定位到 hwnd_ 里仅剩的 gozd COPYDATA。
+- **契约更新（强度不降）**：`content-creator-modes.mjs` 先切出 `HelperProc` 函数体（到下一个 `LRESULT CALLBACK`/`void SearchWindow::`/`WNDCLASSEXW`/`bool SearchWindow::` 边界），在其中验证创作 WM_COPYDATA 必须 `PostMessageW` 异步排队 `kDeferredOpenCreatorMessage` 并立即 `return TRUE`，且该片段不得出现 `OpenContentCreator(` / `ShowContentCreatorDialog(`；原 `kDeferredOpenCreatorMessage` 本地消费断言保留。`FindWindowW` 断言改为 `search_band::kSearchBandHelperClass`，并新增两条防回退：bridge 必含 `kSearchBandHelperClass`、不得再出现 `FindWindowW(kSearchWindowClass`。`creator-open-stability.mjs` 把 `copyAt` 移到 helper 片段内定位，原"创作 IPC 不同步构造窗口"两条断言语义不变。两文件读源码处加 `\r\n → \n` 归一化。
+- **现场差异**：HelperProc 用 `if (message == WM_COPYDATA)` 而非 `case WM_COPYDATA:`（helper 是 if 链，hwnd_ 才是 switch），故新正则兼容两种写法，但"异步排队 + 立即 ACK + 绝不同步构造"三条判据全部保留。
+- **验证**：本机有 Node，在远端 HEAD 源码镜像上真跑 `node tests/content-creator-modes.mjs` 与 `node tests/creator-open-stability.mjs`，两者均 **exit 0**（输出 PASS）；用未修改的旧契约跑同一镜像，两者均 **exit 1**，证明新断言不是空断言。测试 commit 见看板第 6 行。
+
 ### VIS-01 统一玻璃视觉与交互状态
 
 - [ ] 完成本项；负责人：待领取；证据：待补。
