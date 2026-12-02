@@ -21,6 +21,7 @@
 #include "whaledesk/StoreDemoExperience.h"
 #include "whaledesk/UiRegionState.h"
 #include <shellapi.h>
+#include <wincodec.h>  // IWICImagingFactory::CreateBitmapFromHICON for B-real icons
 #include <windowsx.h>
 #include <algorithm>
 #include <climits>
@@ -2233,14 +2234,23 @@ void SearchWindow::Draw() {
             const float rowHeight = result.kind == ResultKind::Status ? 64.0f : 56.0f;
             if (IsLaunchable(result.kind)) {
                 if (HICON icon = ResolveShellIcon(result)) {
-                    Microsoft::WRL::ComPtr<ID2D1Bitmap> iconBitmap;
-                    // CreateBitmapFromHICON is ID2D1DeviceContext-only;
-                    // renderTarget_ is stored as the ID2D1RenderTarget base.
-                    if (deviceContext_ && SUCCEEDED(deviceContext_->CreateBitmapFromHICON(
-                            icon, iconBitmap.GetAddressOf()))) {
-                        renderTarget_->DrawBitmap(
-                            iconBitmap.Get(), D2D1::RectF(22.0f, iconY + 9.0f,
-                                                          50.0f, iconY + 37.0f));
+                    // D2D has no CreateBitmapFromHICON. Convert via WIC:
+                    // IWICImagingFactory::CreateBitmapFromHICON -> IWICBitmap ->
+                    // ID2D1RenderTarget::CreateBitmapFromWicBitmap.
+                    Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+                    if (SUCCEEDED(CoCreateInstance(
+                            CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                            IID_PPV_ARGS(wic.GetAddressOf())))) {
+                        Microsoft::WRL::ComPtr<IWICBitmap> wicBitmap;
+                        if (SUCCEEDED(wic->CreateBitmapFromHICON(icon, wicBitmap.GetAddressOf()))) {
+                            Microsoft::WRL::ComPtr<ID2D1Bitmap> iconBitmap;
+                            if (SUCCEEDED(renderTarget_->CreateBitmapFromWicBitmap(
+                                    wicBitmap.Get(), nullptr, iconBitmap.GetAddressOf()))) {
+                                renderTarget_->DrawBitmap(
+                                    iconBitmap.Get(), D2D1::RectF(22.0f, iconY + 9.0f,
+                                                                  50.0f, iconY + 37.0f));
+                            }
+                        }
                     }
                     DestroyIcon(icon);
                 }
