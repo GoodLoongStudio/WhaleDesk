@@ -683,17 +683,10 @@ void SearchWindow::EnsureBandMembership() {
         bandAttachRetries_ = 0;
         // 换父窗口后旧 swapchain 指向的是挂载前的呈现目标,必须丢掉重画。
         ReleaseLayerSurface();
-        // 挂载后重定位:当前矩形映射到带父客户区坐标(子窗口的 SetWindowPos
-        // 用父客户区坐标,不再吃屏幕坐标)。HWND_TOP 让它立刻压在壁纸之上,
-        // 不等壁纸进程下一轮修带序。
-        RECT rect{};
-        GetWindowRect(hwnd_, &rect);
-        const RECT mapped = wallpaper::MapDesktopRectToBandParent(parent, rect);
-        SetWindowPos(hwnd_, HWND_TOP, mapped.left, mapped.top, 0, 0,
-                     SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        // SetParent 之后父窗口(Explorer 进程)的 ClientToScreen 可能在头几帧
-        // 仍返回未就绪值(实测启动后 y=64 被算成 64 -> 屏幕 -680),
-        // 用一次性 timer 等父窗口稳定后重定位一次。
+        // 不要用挂载前的矩形做一次映射就结束。这台机器上 Progman 的
+        // ClientToScreen 原点是 (0,-744)，映射没生效时主屏 y=64 会落到
+        // 屏幕 y=-680，搜索框在壁纸上方的空白里，用户完全看不到。
+        PositionWindow();
         SetTimer(hwnd_, kBandRepositionTimerId, 150, nullptr);
         log::Info(L"SearchWindow", L"搜索框已挂载桌面带(结构性免疫 Win+D)。");
         return;
@@ -862,16 +855,13 @@ void SearchWindow::SetExpanded(bool expanded) {
     RECT rect{};
     GetWindowRect(hwnd_, &rect);
     const int height = expanded_ ? kExpandedHeight : kCollapsedHeight;
-    int nx = rect.left;
-    int ny = rect.top;
     if (IsBandMode()) {
-        // T03:子窗口的 SetWindowPos 用父客户区坐标 —— 先映射再动,否则
-        // 展开/收起一次就跳位。
-        const RECT mapped = wallpaper::MapDesktopRectToBandParent(bandParentHwnd_, rect);
-        nx = mapped.left;
-        ny = mapped.top;
+        // 展开时保持屏幕位置。直接把 GetWindowRect 当父客户区用，会再跳一次。
+        PlaceBandChild(rect.left, rect.top, kWindowWidth, height);
+        Draw();
+        return;
     }
-    SetWindowPos(hwnd_, nullptr, nx, ny, kWindowWidth, height,
+    SetWindowPos(hwnd_, nullptr, rect.left, rect.top, kWindowWidth, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     ApplySearchWindowRegion();
     Draw();
@@ -907,6 +897,26 @@ void SearchWindow::SavePosition() {
     WritePrivateProfileStringW(L"Window", L"Y", y.c_str(), ini.c_str());
 }
 
+void SearchWindow::PlaceBandChild(int screenX, int screenY, int width, int height) {
+    if (!hwnd_ || !bandParentHwnd_) return;
+    const RECT desired{screenX, screenY, screenX + width, screenY + height};
+    RECT guess = wallpaper::MapDesktopRectToBandParent(bandParentHwnd_, desired);
+    // 最多修正三次。第一次映射可能把屏幕坐标原样送进父客户区，读回的屏幕
+    // 位置会差一个虚拟桌面原点（这台机器是 744）。用差值把父坐标补回去。
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        SetWindowPos(hwnd_, HWND_TOP, guess.left, guess.top, width, height,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        RECT actual{};
+        if (!GetWindowRect(hwnd_, &actual)) break;
+        const int dx = desired.left - actual.left;
+        const int dy = desired.top - actual.top;
+        if (dx == 0 && dy == 0) break;
+        guess.left += dx;
+        guess.top += dy;
+    }
+    ApplySearchWindowRegion();
+}
+
 void SearchWindow::PositionWindow() {
     POINT cursor{};
     HMONITOR monitor = nullptr;
@@ -935,21 +945,13 @@ void SearchWindow::PositionWindow() {
     savedY_ = y;
     positionLoaded_ = false;
 
-    // T03 带模式:搜索框是带父窗口(Explorer 进程)的子窗口,SetWindowPos 用
-    // 父客户区坐标 —— 工作区矩形先映射过去;fallback 保持屏幕坐标原样。
+    // 带模式不能把屏幕坐标直接交给 SetWindowPos。父窗口是跨显示器的
+    // Progman，客户区原点不在主屏 (0,0)。放完必须读回屏幕矩形，对掉偏差。
     if (IsBandMode()) {
-        // 矩形一次成型:先算好左上角,聚合初始化直接给出 right/bottom ——
-        // 不修改 const 对象(MSVC C3490)。
         const int nx = std::clamp(x, left, std::max(left, right - kWindowWidth));
         const int ny = std::clamp(y, top, std::max(top, bottom - kCollapsedHeight));
-        const RECT desktopRect{nx, ny, nx + kWindowWidth,
-                               ny + (expanded_ ? kExpandedHeight : kCollapsedHeight)};
-        const RECT mapped = wallpaper::MapDesktopRectToBandParent(
-            bandParentHwnd_, desktopRect);
-        SetWindowPos(hwnd_, nullptr, mapped.left, mapped.top, kWindowWidth,
-                     expanded_ ? kExpandedHeight : kCollapsedHeight,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-        ApplySearchWindowRegion();
+        PlaceBandChild(nx, ny, kWindowWidth,
+                       expanded_ ? kExpandedHeight : kCollapsedHeight);
         return;
     }
 

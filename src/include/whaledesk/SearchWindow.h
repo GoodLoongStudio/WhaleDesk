@@ -64,6 +64,9 @@ private:
     bool PresentLayerSurface(UINT width, UINT height);
     void ResizeRenderTarget(UINT width, UINT height);
     void PositionWindow();
+    // 带内子窗的 SetWindowPos 吃父客户区坐标。ClientToScreen 在挂载后头几帧
+    // 会返回未就绪值，一次映射会把主屏顶部算到屏幕外。放完读回屏幕坐标再修正。
+    void PlaceBandChild(int screenX, int screenY, int width, int height);
     void LoadPosition();
     void SavePosition();
     void SetStatus(std::wstring title, std::wstring subtitle = {});
