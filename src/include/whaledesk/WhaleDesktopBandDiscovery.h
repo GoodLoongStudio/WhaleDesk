@@ -52,8 +52,12 @@ HWND DesktopBandParent(const DesktopBandSnapshot& snapshot) noexcept;
 RECT MapDesktopRectToBandParent(HWND parent, const RECT& desktopBounds) noexcept;
 
 // 搜索带表面样式(Search 专用,镜像 PrepareSurface 但绝不加 WS_EX_TRANSPARENT):
-// WS_CHILD 化 + 保留 WS_EX_LAYERED(ULW 契约) + WS_EX_NOACTIVATE。
-// 搜索框必须可点击 —— 契约里 Search 层非 transparent。
-bool PrepareSearchBandSurface(HWND surface, std::wstring* error = nullptr);
+// WS_CHILD 化 + WS_EX_NOACTIVATE。搜索框必须可点击 —— 契约里 Search 层非
+// transparent。
+// layered 默认 true(ULW 原路径,保持 T01 契约);B-real 的 DComp premultiplied
+// swapchain 模式传 false —— alpha 由 swapchain 提供,留 layered 会继续走失效的
+// ULW/GDI 重定向面。无论何值都不调用 SetLayeredWindowAttributes。
+bool PrepareSearchBandSurface(HWND surface, std::wstring* error = nullptr,
+                              bool layered = true);
 
 } // namespace whaledesk::wallpaper 

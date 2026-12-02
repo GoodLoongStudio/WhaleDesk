@@ -315,7 +315,14 @@ void DesktopShellHost::RepairRoleOrder(HWND parent) const noexcept {
                 break;
         }
         facts.isChild = (style & WS_CHILD) != 0;
-        facts.isLayered = (exStyle & WS_EX_LAYERED) != 0;
+        // B-real(mode 1):搜索框的 alpha 由 DComp premultiplied swapchain 提供,
+        // 刻意去掉 WS_EX_LAYERED并带 WS_EX_NOREDIRECTIONBITMAP。纯契约里的
+        // "Search 必须 layered"是 ULW 时代的事实判据 —— 这里在**形态转换处**
+        // 如实把 DComp 路径映射为"layered 契约已满足",不改纯逻辑、不放宽测试,
+        // 也避免每个 sync tick 误判带序被破坏而反复重发 z-order。
+        facts.isLayered = (exStyle & WS_EX_LAYERED) != 0 ||
+                          (surface.role == DesktopSurfaceRole::Search &&
+                           (exStyle & WS_EX_NOREDIRECTIONBITMAP) != 0);
         facts.isTransparent = (exStyle & WS_EX_TRANSPARENT) != 0;
         facts.isVisible = IsWindowVisible(surface.window) != FALSE;
         band.push_back(std::move(facts));

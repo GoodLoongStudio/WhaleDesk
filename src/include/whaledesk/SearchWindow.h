@@ -12,10 +12,23 @@
 #include <CommCtrl.h>
 #include <shellapi.h>
 #include <d2d1.h>
+#include <d2d1_1.h>
 #include <dwrite.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <dxgi1_2.h>
+#include <dcomp.h>
 #include <wrl/client.h>
 #include <string>
 #include <vector>
+
+// 搜索框渲染模式(search.ini [Window] RenderMode,缺省用本宏):
+//  0 = 顶层 WS_EX_LAYERED + DCRenderTarget + UpdateLayeredWindow(保底)
+//  1 = 桌面带 + DComposition premultiplied swapchain(B-real,默认)
+//  2 = 桌面带 + ForHwnd IGNORE swapchain + SetWindowRgn(预备回退,暂未实现)
+#ifndef WHALEDESK_SEARCH_RENDER_MODE_DEFAULT
+#define WHALEDESK_SEARCH_RENDER_MODE_DEFAULT 1
+#endif
 
 namespace whaledesk {
 
@@ -44,6 +57,8 @@ private:
     void StartWindowsVoiceTyping();
     void OpenSettingsCenter();
     void Draw();
+    // mode 1:B-real —— CreateSwapChainForComposition(PREMULTIPLIED) + DComp。
+    bool EnsureCompositionSurface(UINT width, UINT height);
     bool EnsureLayerSurface(UINT width, UINT height);
     void ReleaseLayerSurface();
     bool PresentLayerSurface(UINT width, UINT height);
@@ -124,14 +139,28 @@ private:
     HFONT uiFont_{};
     HFONT smallFont_{};
 
+    int renderMode_{WHALEDESK_SEARCH_RENDER_MODE_DEFAULT};
     Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory_;
-    Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> renderTarget_;
+    // mode 0 指向 ID2D1DCRenderTarget,mode 1 指向 ID2D1DeviceContext ——
+    // 两者都派生自 ID2D1RenderTarget,Draw 的全部绘制指令共用这一支。
+    Microsoft::WRL::ComPtr<ID2D1RenderTarget> renderTarget_;
     HDC layerDc_{};
     HBITMAP layerBitmap_{};
     HGDIOBJ layerOldBitmap_{};
     void* layerBits_{};
     UINT layerWidth_{};
     UINT layerHeight_{};
+
+    // ---- B-real(mode 1):DWM 直接合成 premultiplied swapchain ----
+    Microsoft::WRL::ComPtr<ID3D11Device> d3dDevice_;
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice_;
+    Microsoft::WRL::ComPtr<ID2D1Device> d2dDevice_;
+    Microsoft::WRL::ComPtr<ID2D1DeviceContext> deviceContext_;
+    Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain_;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1> targetBitmap_;
+    Microsoft::WRL::ComPtr<IDCompositionDevice> dcompDevice_;
+    Microsoft::WRL::ComPtr<IDCompositionTarget> dcompTarget_;
+    Microsoft::WRL::ComPtr<IDCompositionVisual> dcompVisual_;
 
     Microsoft::WRL::ComPtr<IDWriteFactory> writeFactory_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> inputFormat_;

@@ -728,6 +728,9 @@ target_link_libraries(WhaleDesK PRIVATE
     advapi32
     comctl32
     d2d1
+    d3d11
+    dxgi
+    dcomp
     dwrite
     dwmapi
     winhttp

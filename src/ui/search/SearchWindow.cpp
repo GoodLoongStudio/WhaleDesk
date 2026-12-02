@@ -1,6 +1,10 @@
 #include "whaledesk/SearchWindow.h"
 #include "whaledesk/ContentCreatorDialog.h"
 #include "whaledesk/GeneratedDesktopPreview.h"
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <dcomp.h>
+#include <d2d1_1.h>
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/DesktopControlService.h"
 #include "whaledesk/L3CliWindow.h"
@@ -300,8 +304,28 @@ bool SearchWindow::Create(bool showOnLaunch) {
     if (titleFormat_) titleFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     if (subtitleFormat_) subtitleFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
+    // B-real 渲染模式必须在建窗之前定下来:mode 1 不要 WS_EX_LAYERED(alpha 由
+    // premultiplied swapchain 提供),并加 WS_EX_NOREDIRECTIONBITMAP(DComp 官方
+    // 搭配,避开 GDI 重定向面)。DPI-unaware 进程不做 GetDpiForWindow,位图和
+    // swapchain 固定 96 DPI。
+    const fs::path renderIni = SearchIniPath();
+    const int configuredMode = renderIni.empty()
+                                   ? WHALEDESK_SEARCH_RENDER_MODE_DEFAULT
+                                   : static_cast<int>(GetPrivateProfileIntW(
+                                         L"Window", L"RenderMode",
+                                         WHALEDESK_SEARCH_RENDER_MODE_DEFAULT,
+                                         renderIni.c_str()));
+    renderMode_ = configuredMode == 1 ? 1 : 0;  // mode 2 暂降级为 mode 0
+    if (configuredMode == 2) {
+        log::Warn(L"SearchWindow",
+                  L"RenderMode=2 (ForHwnd IGNORE + SetWindowRgn) 尚未实现，falling back to mode 0");
+    }
+    const LONG_PTR windowExStyle = renderMode_ == 1
+                                       ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+                                          WS_EX_NOREDIRECTIONBITMAP)
+                                       : (WS_EX_TOOLWINDOW | WS_EX_LAYERED);
     hwnd_ = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"鲸鱼", WS_POPUP,
+        windowExStyle, wc.lpszClassName, L"鲸鱼", WS_POPUP,
         CW_USEDEFAULT, CW_USEDEFAULT, kWindowWidth, kCollapsedHeight,
         nullptr, nullptr, instance_, this);
     if (!hwnd_) {
@@ -402,11 +426,16 @@ bool SearchWindow::SelfTest() {
         SetWindowTextW(edit_, L"");
     }
 
-    const bool pixelAlphaWindow =
-        hwnd_ && ((GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_LAYERED) != 0);
+    // mode 0 检查 ULW 的 layered 前提;mode 1/2 检查 B-real 设备链已建,
+    // 不能再检查 WS_EX_LAYERED —— DComp 模式刻意没有这一位。
+    const bool renderSurfaceReady = renderMode_ == 0
+                                        ? (hwnd_ && (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) &
+                                                     WS_EX_LAYERED) != 0)
+                                        : (d3dDevice_ && swapChain_ && deviceContext_ &&
+                                           targetBitmap_ && dcompVisual_);
 
     return apps_.Count() >= 5 && files_.SelfTest() && local && !reply.empty() && !secret &&
-           ShellIconSelfTest() && inputProxyWorks && pixelAlphaWindow;
+           ShellIconSelfTest() && inputProxyWorks && renderSurfaceReady;
 }
 
 // ---- T03 搜索带(2026-12-01):跨进程 SetParent 进桌面带 ----
@@ -601,6 +630,8 @@ bool SearchWindow::IsBandMode() const noexcept {
 //   Noop:健康挂载,不动。
 void SearchWindow::EnsureBandMembership() {
     if (!hwnd_ || !IsWindow(hwnd_) || exiting_) return;
+    // mode 0(含暂降级的 mode 2)是保底顶层路径:不 reparent、保持 WS_EX_LAYERED。
+    if (renderMode_ == 0) return;
     const fs::path ini = SearchIniPath();
     if (!ini.empty() &&
         GetPrivateProfileIntW(L"Window", L"BandAttach", 1, ini.c_str()) == 0) {
@@ -634,7 +665,8 @@ void SearchWindow::EnsureBandMembership() {
             ++bandAttachRetries_;
             return;
         }
-        if (!wallpaper::PrepareSearchBandSurface(hwnd_, &discoveryError)) {
+        // B-real 子窗不能带 WS_EX_LAYERED(会继续走失效的 ULW/GDI 面)。
+        if (!wallpaper::PrepareSearchBandSurface(hwnd_, &discoveryError, false)) {
             log::Warn(L"SearchWindow", L"搜索带表面样式设置失败: " + discoveryError);
             ++bandAttachRetries_;
             return;
@@ -1638,13 +1670,135 @@ void SearchWindow::SetStatus(std::wstring title, std::wstring subtitle) {
     Draw();
 }
 
+// B-real(mode 1):CreateSwapChainForComposition(PREMULTIPLIED) + DirectComposition。
+// 路径 B 的字面写法 CreateSwapChainForHwnd + PREMULTIPLIED 对任何 HWND 都返回
+// DXGI_ERROR_INVALID_CALL —— premultiplied 必须由 composition swapchain 提供。
+// DWM 直接合成 visual,不走父窗 Progman 的 GDI 重定向面,于是 ULW 像素被吞的问题
+// 从根上消失。所有资源都放成员,重建时统一 ReleaseLayerSurface 逆序释放。
+bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
+    if (width == 0 || height == 0) return false;
+    if (swapChain_ && deviceContext_ && targetBitmap_ && dcompVisual_ &&
+        layerWidth_ == width && layerHeight_ == height) {
+        return true;
+    }
+    ReleaseLayerSurface();
+
+    constexpr UINT kDeviceFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    D3D_FEATURE_LEVEL featureLevel{};
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3dContext;
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                   kDeviceFlags, nullptr, 0, D3D11_SDK_VERSION,
+                                   d3dDevice_.GetAddressOf(), &featureLevel,
+                                   d3dContext.GetAddressOf());
+    if (FAILED(hr)) {
+        // WARP 回退保留但没有保证:composition swapchain 在纯软件设备上可能
+        // 仍失败,失败就如实报错,让 mode 0 保底路径接管。
+        log::Warn(L"SearchWindow", L"D3D11 硬件设备失败,尝试 WARP, HRESULT=" +
+                                       std::to_wstring(static_cast<long>(hr)));
+        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
+                               kDeviceFlags, nullptr, 0, D3D11_SDK_VERSION,
+                               d3dDevice_.GetAddressOf(), &featureLevel,
+                               d3dContext.GetAddressOf());
+    }
+    if (FAILED(hr)) {
+        log::Error(L"SearchWindow", L"D3D11CreateDevice 失败, HRESULT=" +
+                                        std::to_wstring(static_cast<long>(hr)));
+        ReleaseLayerSurface();
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    Microsoft::WRL::ComPtr<IDXGIFactory2> factory;
+    if (FAILED(d3dDevice_.As(&dxgiDevice_)) ||
+        FAILED(dxgiDevice_->GetAdapter(adapter.GetAddressOf())) ||
+        FAILED(adapter->GetParent(__uuidof(IDXGIFactory2),
+                                  reinterpret_cast<void**>(factory.GetAddressOf())))) {
+        log::Error(L"SearchWindow", L"DXGI device -> adapter -> factory2 链不可用");
+        ReleaseLayerSurface();
+        return false;
+    }
+
+    DXGI_SWAP_CHAIN_DESC1 descriptor{};
+    descriptor.Width = width;
+    descriptor.Height = height;
+    descriptor.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    descriptor.SampleDesc.Count = 1;
+    descriptor.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    descriptor.BufferCount = 2;
+    descriptor.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    descriptor.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    hr = factory->CreateSwapChainForComposition(
+        d3dDevice_.Get(), &descriptor, nullptr, swapChain_.GetAddressOf());
+    if (FAILED(hr)) {
+        log::Error(L"SearchWindow",
+                   L"CreateSwapChainForComposition(PREMULTIPLIED) 失败, HRESULT=" +
+                       std::to_wstring(static_cast<long>(hr)));
+        ReleaseLayerSurface();
+        return false;
+    }
+
+    hr = DCompositionCreateDevice(
+        dxgiDevice_.Get(), __uuidof(IDCompositionDevice),
+        reinterpret_cast<void**>(dcompDevice_.GetAddressOf()));
+    if (FAILED(hr) ||
+        FAILED(dcompDevice_->CreateTargetForHwnd(hwnd_, TRUE, dcompTarget_.GetAddressOf())) ||
+        FAILED(dcompDevice_->CreateVisual(dcompVisual_.GetAddressOf())) ||
+        FAILED(dcompVisual_->SetContent(swapChain_.Get())) ||
+        FAILED(dcompTarget_->SetRoot(dcompVisual_.Get())) ||
+        FAILED(dcompDevice_->Commit())) {
+        log::Error(L"SearchWindow", L"DirectComposition 目标/可视树建立失败, HRESULT=" +
+                                        std::to_wstring(static_cast<long>(hr)));
+        ReleaseLayerSurface();
+        return false;
+    }
+
+    // d2dFactory_ 是 ID2D1Factory:优先 QI 到 ID2D1Factory1,老 SDK 上新建一份。
+    Microsoft::WRL::ComPtr<ID2D1Factory1> factory1;
+    if (FAILED(d2dFactory_.As(&factory1)) &&
+        FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                                 __uuidof(ID2D1Factory1), nullptr,
+                                 reinterpret_cast<void**>(factory1.GetAddressOf())))) {
+        log::Error(L"SearchWindow", L"ID2D1Factory1 不可用");
+        ReleaseLayerSurface();
+        return false;
+    }
+    if (FAILED(factory1->CreateDevice(dxgiDevice_.Get(), d2dDevice_.GetAddressOf())) ||
+        FAILED(d2dDevice_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                                               deviceContext_.GetAddressOf()))) {
+        log::Error(L"SearchWindow", L"D2D device/context 创建失败");
+        ReleaseLayerSurface();
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IDXGISurface> backBuffer;
+    const D2D1_BITMAP_PROPERTIES1 bitmapProperties = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_TARGET,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (FAILED(swapChain_->GetBuffer(0, IID_PPV_ARGS(backBuffer.GetAddressOf()))) ||
+        FAILED(deviceContext_->CreateBitmapFromDxgiSurface(
+            backBuffer.Get(), &bitmapProperties, targetBitmap_.GetAddressOf()))) {
+        log::Error(L"SearchWindow", L"swapchain 后台缓冲 -> D2D target bitmap 失败");
+        ReleaseLayerSurface();
+        return false;
+    }
+    // 不调 SetDpi:进程 DPI-unaware,位图与 D2D 默认 96 DPI 一致。
+    deviceContext_->SetTarget(targetBitmap_.Get());
+    renderTarget_ = deviceContext_;
+    layerWidth_ = width;
+    layerHeight_ = height;
+    return true;
+}
+
 bool SearchWindow::EnsureLayerSurface(UINT width, UINT height) {
     if (width == 0 || height == 0) return false;
+    if (renderMode_ == 1) return EnsureCompositionSurface(width, height);
 
+    Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> dcTarget;
     if (renderTarget_ && layerDc_ && layerBitmap_ && layerBits_ &&
         layerWidth_ == width && layerHeight_ == height) {
+        if (FAILED(renderTarget_.As(&dcTarget))) return false;
         RECT rect{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
-        return SUCCEEDED(renderTarget_->BindDC(layerDc_, &rect));
+        return SUCCEEDED(dcTarget->BindDC(layerDc_, &rect));
     }
 
     ReleaseLayerSurface();
@@ -1682,16 +1836,17 @@ bool SearchWindow::EnsureLayerSurface(UINT width, UINT height) {
         D2D1_FEATURE_LEVEL_DEFAULT);
 
     if (FAILED(d2dFactory_->CreateDCRenderTarget(
-            &props, renderTarget_.GetAddressOf()))) {
+            &props, dcTarget.GetAddressOf()))) {
         ReleaseLayerSurface();
         return false;
     }
 
     RECT rect{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
-    if (FAILED(renderTarget_->BindDC(layerDc_, &rect))) {
+    if (FAILED(dcTarget->BindDC(layerDc_, &rect))) {
         ReleaseLayerSurface();
         return false;
     }
+    renderTarget_ = dcTarget;
 
     layerWidth_ = width;
     layerHeight_ = height;
@@ -1699,6 +1854,17 @@ bool SearchWindow::EnsureLayerSurface(UINT width, UINT height) {
 }
 
 void SearchWindow::ReleaseLayerSurface() {
+    // 延迟销毁的 device context 会卡住下一次重建:先 Flush 再逆序释放。
+    if (renderMode_ == 1 && deviceContext_) deviceContext_->Flush();
+    targetBitmap_.Reset();
+    deviceContext_.Reset();
+    d2dDevice_.Reset();
+    dcompVisual_.Reset();
+    dcompTarget_.Reset();
+    dcompDevice_.Reset();
+    swapChain_.Reset();
+    dxgiDevice_.Reset();
+    d3dDevice_.Reset();
     renderTarget_.Reset();
 
     if (layerDc_ && layerOldBitmap_) {
@@ -1720,6 +1886,17 @@ void SearchWindow::ReleaseLayerSurface() {
 }
 
 bool SearchWindow::PresentLayerSurface(UINT width, UINT height) {
+    if (renderMode_ == 1) {
+        // DComp Commit 只在初始化/尺寸变化时做,不在每帧重复提交。
+        if (!swapChain_) return false;
+        const HRESULT present = swapChain_->Present(1, 0);
+        if (FAILED(present) && present != DXGI_STATUS_OCCLUDED) {
+            log::Warn(L"SearchWindow", L"Swapchain Present 失败, HRESULT=" +
+                                           std::to_wstring(static_cast<long>(present)));
+            return false;
+        }
+        return true;
+    }
     if (!hwnd_ || !layerDc_) return false;
 
     RECT windowRect{};
@@ -1746,6 +1923,36 @@ bool SearchWindow::PresentLayerSurface(UINT width, UINT height) {
 
 void SearchWindow::ResizeRenderTarget(UINT width, UINT height) {
     if (width == 0 || height == 0) return;
+    if (renderMode_ == 1) {
+        if (!swapChain_ || !deviceContext_) return;
+        if (layerWidth_ == width && layerHeight_ == height) return;
+        const HRESULT resized = swapChain_->ResizeBuffers(
+            0, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+        if (FAILED(resized)) {
+            log::Warn(L"SearchWindow", L"ResizeBuffers 失败, HRESULT=" +
+                                           std::to_wstring(static_cast<long>(resized)));
+            ReleaseLayerSurface();
+            return;
+        }
+        Microsoft::WRL::ComPtr<IDXGISurface> backBuffer;
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+        const D2D1_BITMAP_PROPERTIES1 bitmapProperties = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_TARGET,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(swapChain_->GetBuffer(0, IID_PPV_ARGS(backBuffer.GetAddressOf()))) ||
+            FAILED(deviceContext_->CreateBitmapFromDxgiSurface(
+                backBuffer.Get(), &bitmapProperties, bitmap.GetAddressOf()))) {
+            log::Warn(L"SearchWindow", L"重建 D2D target bitmap 失败");
+            ReleaseLayerSurface();
+            return;
+        }
+        targetBitmap_ = bitmap;
+        deviceContext_->SetTarget(targetBitmap_.Get());
+        if (dcompDevice_) dcompDevice_->Commit();
+        layerWidth_ = width;
+        layerHeight_ = height;
+        return;
+    }
     if (layerWidth_ != width || layerHeight_ != height)
         ReleaseLayerSurface();
 }
@@ -1759,12 +1966,17 @@ void SearchWindow::Draw() {
     const UINT heightPx = static_cast<UINT>(std::max<LONG>(0, client.bottom - client.top));
     if (!EnsureLayerSurface(widthPx, heightPx)) return;
 
-    std::memset(layerBits_, 0,
-                static_cast<std::size_t>(widthPx) *
-                static_cast<std::size_t>(heightPx) * 4u);
-
-    RECT bindRect{0, 0, static_cast<LONG>(widthPx), static_cast<LONG>(heightPx)};
-    if (FAILED(renderTarget_->BindDC(layerDc_, &bindRect))) return;
+    // mode 0 的 DIB 是复用缓冲区,必须自己清零并重新 BindDC;mode 1 的
+    // swapchain 后台缓冲由 BeginDraw/Clear 接管,没有 DC 也没有 layerBits_。
+    if (renderMode_ == 0) {
+        std::memset(layerBits_, 0,
+                    static_cast<std::size_t>(widthPx) *
+                    static_cast<std::size_t>(heightPx) * 4u);
+        RECT bindRect{0, 0, static_cast<LONG>(widthPx), static_cast<LONG>(heightPx)};
+        Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> dcTarget;
+        if (FAILED(renderTarget_.As(&dcTarget)) ||
+            FAILED(dcTarget->BindDC(layerDc_, &bindRect))) return;
+    }
 
     renderTarget_->BeginDraw();
     renderTarget_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -2013,6 +2225,29 @@ void SearchWindow::Draw() {
         }
     }
 
+    // B-real 没有 GDI 面:图标走 D2D 位图,必须在 EndDraw 之前提交到 device
+    // context。绘制内容与 mode 0 的 DrawIconEx(22, iconY+9, 28x28)一致。
+    if (renderMode_ == 1 && expanded_) {
+        float iconY = 70.0f;
+        for (const auto& result : results_) {
+            const float rowHeight = result.kind == ResultKind::Status ? 64.0f : 56.0f;
+            if (IsLaunchable(result.kind)) {
+                if (HICON icon = ResolveShellIcon(result)) {
+                    Microsoft::WRL::ComPtr<ID2D1Bitmap> iconBitmap;
+                    if (SUCCEEDED(renderTarget_->CreateBitmapFromHICON(
+                            icon, iconBitmap.GetAddressOf()))) {
+                        renderTarget_->DrawBitmap(
+                            iconBitmap.Get(), D2D1::RectF(22.0f, iconY + 9.0f,
+                                                          50.0f, iconY + 37.0f));
+                    }
+                    DestroyIcon(icon);
+                }
+            }
+            iconY += rowHeight;
+            if (iconY > height - 24) break;
+        }
+    }
+
     const HRESULT drawResult = renderTarget_->EndDraw();
     if (drawResult == D2DERR_RECREATE_TARGET) {
         ReleaseLayerSurface();
@@ -2020,7 +2255,8 @@ void SearchWindow::Draw() {
     }
     if (FAILED(drawResult)) return;
 
-    if (expanded_) {
+    // mode 0 才有 layerDc_:原 GDI 图标叠加路径原样保留。
+    if (renderMode_ == 0 && expanded_) {
         float iconY = 70.0f;
         for (const auto& result : results_) {
             const float rowHeight = result.kind == ResultKind::Status ? 64.0f : 56.0f;

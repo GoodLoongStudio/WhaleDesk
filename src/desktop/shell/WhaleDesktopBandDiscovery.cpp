@@ -90,7 +90,7 @@ RECT MapDesktopRectToBandParent(HWND parent, const RECT& desktopBounds) noexcept
                 desktopBounds.bottom - origin.y};
 }
 
-bool PrepareSearchBandSurface(HWND surface, std::wstring* error) {
+bool PrepareSearchBandSurface(HWND surface, std::wstring* error, bool layered) {
     if (!surface || !IsWindow(surface)) {
         if (error) *error = L"WhaleDesktopBandDiscovery: invalid search surface HWND";
         return false;
@@ -105,11 +105,14 @@ bool PrepareSearchBandSurface(HWND surface, std::wstring* error) {
         return false;
     }
 
-    // 搜索带契约(2026-12-01):保留 WS_EX_LAYERED(ULW 表面,恒 layered,不随
-    // 模式翻转),加 WS_EX_NOACTIVATE;**绝不加 WS_EX_TRANSPARENT** —— 搜索框
-    // 必须可点击,契约里 Search 层非 transparent。
+    // 搜索带契约(2026-12-01):加 WS_EX_NOACTIVATE;**绝不加 WS_EX_TRANSPARENT**
+    // —— 搜索框必须可点击,契约里 Search 层非 transparent。
+    // layered=true 保留 WS_EX_LAYERED(ULW 原路径);B-real 的 DComp swapchain
+    // 模式传 false,显式清掉 layered,alpha 由 swapchain 提供。
     LONG_PTR exStyle = GetWindowLongPtrW(surface, GWL_EXSTYLE);
-    exStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+    exStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    if (layered) exStyle |= WS_EX_LAYERED;
+    else exStyle &= ~static_cast<LONG_PTR>(WS_EX_LAYERED);
     exStyle &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
     SetLastError(ERROR_SUCCESS);
     if (!SetWindowLongPtrW(surface, GWL_EXSTYLE, exStyle) && GetLastError() != ERROR_SUCCESS) {
