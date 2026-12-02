@@ -2234,7 +2234,9 @@ void SearchWindow::Draw() {
             if (IsLaunchable(result.kind)) {
                 if (HICON icon = ResolveShellIcon(result)) {
                     Microsoft::WRL::ComPtr<ID2D1Bitmap> iconBitmap;
-                    if (SUCCEEDED(renderTarget_->CreateBitmapFromHICON(
+                    // CreateBitmapFromHICON is ID2D1DeviceContext-only;
+                    // renderTarget_ is stored as the ID2D1RenderTarget base.
+                    if (deviceContext_ && SUCCEEDED(deviceContext_->CreateBitmapFromHICON(
                             icon, iconBitmap.GetAddressOf()))) {
                         renderTarget_->DrawBitmap(
                             iconBitmap.Get(), D2D1::RectF(22.0f, iconY + 9.0f,
