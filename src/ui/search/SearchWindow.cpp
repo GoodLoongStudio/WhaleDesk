@@ -37,6 +37,7 @@ constexpr int kCaretTimerId = 2;
 constexpr int kFirstRunTimerId = 3;
 // 任务栏重建后托盘图标的延迟重试。见 WhaleSearchIsolationPolicy。
 constexpr int kTrayRestoreTimerId = 4;
+constexpr int kBandRepositionTimerId = 5;  // one-shot: re-position after SetParent settles
 // T03 搜索带:隐形 helper 顶层窗类名由 WhaleSearchBandPolicy 共享(T04 起它
 // 还是跨进程 IPC/激活的唯一接触点,ContentCreatorBridge 与 main.cpp 同用)。
 // 带探针:每 4 个 caret tick(约 2.1s)轻探一次,避免每个 530ms tick 做
@@ -656,6 +657,10 @@ void SearchWindow::EnsureBandMembership() {
         const RECT mapped = wallpaper::MapDesktopRectToBandParent(parent, rect);
         SetWindowPos(hwnd_, nullptr, mapped.left, mapped.top, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        // SetParent 之后父窗口(Explorer 进程)的 ClientToScreen 可能在头几帧
+        // 仍返回未就绪值(实测启动后 y=64 被算成 64 -> 屏幕 -680),
+        // 用一次性 timer 等父窗口稳定后重定位一次。
+        SetTimer(hwnd_, kBandRepositionTimerId, 150, nullptr);
         log::Info(L"SearchWindow", L"搜索框已挂载桌面带(结构性免疫 Win+D)。");
         return;
     }
@@ -1293,6 +1298,11 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         }
         if (wParam == kTrayRestoreTimerId) {
             RestoreTrayAfterTaskbarRebuild();
+            return 0;
+        }
+        if (wParam == kBandRepositionTimerId) {
+            KillTimer(hwnd_, kBandRepositionTimerId);
+            PositionWindow();
             return 0;
         }
         if (wParam == kCaretTimerId) {
