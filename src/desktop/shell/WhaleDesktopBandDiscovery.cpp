@@ -80,7 +80,20 @@ RECT MapDesktopRectToBandParent(HWND parent, const RECT& desktopBounds) noexcept
                        {desktopBounds.right, desktopBounds.bottom}};
     SetLastError(ERROR_SUCCESS);
     const int mapped = MapWindowPoints(HWND_DESKTOP, parent, points, 2);
-    if (mapped == 0 && GetLastError() != ERROR_SUCCESS) return desktopBounds;
+    if (mapped == 0) {
+        // Cross-process parent (Explorer's Progman/WorkerW):
+        // MapWindowPoints can fail; GetWindowRect is read-only and safe
+        // across processes, so derive the client-origin offset from it.
+        // Without this the raw screen coordinate is passed to SetWindowPos
+        // as a child coordinate and the search bar lands off-screen
+        // (observed: desired y=64 -> actual y=-680 on a -744 origin Progman).
+        RECT parentRect{};
+        if (!GetWindowRect(parent, &parentRect)) return desktopBounds;
+        return RECT{desktopBounds.left - parentRect.left,
+                    desktopBounds.top - parentRect.top,
+                    desktopBounds.right - parentRect.left,
+                    desktopBounds.bottom - parentRect.top};
+    }
     return RECT{points[0].x, points[0].y, points[1].x, points[1].y};
 }
 
