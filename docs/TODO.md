@@ -343,6 +343,16 @@
 - **回归契约**：`tests/content-creator-modes.mjs` 新增三客户端"必找 helper、不得再用 `FindWindowW(kSearchWindowClass`"防回退断言、HelperProc 三类转发断言、预览 `SendMessageTimeoutW ... result != 0` 与设置命令真实落地断言（原 T04 断言全部保留）。本机 Node 真跑 `content-creator-modes.mjs` 与 `creator-open-stability.mjs` 均 **exit 0**；把 T05 源码回退到旧版后新契约 **exit 1**，证明断言不是空判据。
 - **验证**：本机无 C++ 编译器，C++ 侧靠 CI；契约脚本在远端 HEAD 源码镜像上真跑（本地工作树 HEAD 陈旧，镜像按 API 拉取）。实现 commit 见看板第 6 行。
 
+### SEARCH-03 附 8：B-real DComp premultiplied swapchain 渲染（2026-12-02）
+
+- **问题与方案**：搜索框进桌面带后 ULW 像素不上屏（父窗 Progman 带 `WS_EX_NOREDIRECTIONBITMAP`，DWM 吞掉 layered 子窗的 GDI 重定向面）。路径 B 字面写法 `CreateSwapChainForHwnd + DXGI_ALPHA_MODE_PREMULTIPLIED` 对任何 HWND 都返回 `DXGI_ERROR_INVALID_CALL(0x887a0001)`；B-real = `CreateSwapChainForComposition(PREMULTIPLIED)` + DirectComposition，由 DWM 直接合成 visual，`CreateTargetForHwnd` 要求窗口属于调用进程（搜索框是自家 CreateWindowEx 创建的，满足）。
+- **RenderMode 开关**：`search.ini [Window] RenderMode`,缺省 `WHALEDESK_SEARCH_RENDER_MODE_DEFAULT=1`（头文件编译期兜底），在 `Create()` 建窗前读取。0 = 原路径（顶层 `WS_EX_LAYERED` + DCRenderTarget/ULW，跳过带 reparent，保底）；1 = 带模式 + DComp premultiplied swapchain（默认，本次实现）；2 = 带模式 + ForHwnd IGNORE + SetWindowRgn 的预备回退，本次仅搭框架：log `mode 2 not yet implemented, falling back to mode 0` 并按 mode 0 运行。`SelfTest()` 按模式分支：mode 0 检查 `WS_EX_LAYERED`，mode 1/2 检查 D3D device/swapchain/target bitmap/dcomp visual 已建。
+- **mode 1 初始化关键步骤**（`EnsureCompositionSurface`）：`D3D11CreateDevice(HARDWARE, BGRA_SUPPORT)` → 失败回退 `WARP` 并告警 → `IDXGIDevice → IDXGIAdapter → IDXGIFactory2` → `CreateSwapChainForComposition`（`BufferCount=2`、`B8G8R8A8_UNORM`、`FLIP_SEQUENTIAL`、`ALPHA_MODE_PREMULTIPLIED`）→ `DCompositionCreateDevice(dxgiDevice)` → `CreateTargetForHwnd(hwnd_, TRUE)` → `CreateVisual` → `SetContent(swapChain)` → `SetRoot(visual)` → `Commit()` → `ID2D1Factory1::CreateDevice(dxgiDevice)` → `CreateDeviceContext` → `GetBuffer(0)` → `CreateBitmapFromDxgiSurface(D2D1_BITMAP_OPTIONS_TARGET, PREMULTIPLIED)` → `SetTarget`。建窗 exStyle 去 `WS_EX_LAYERED`，改 `TOOLWINDOW|NOACTIVATE|NOREDIRECTIONBITMAP`；`PrepareSearchBandSurface` 增 `layered` 参数（默认 true 保持 T01 调用语义），mode 1 传 false 清 layered。DPI-unaware 进程不做 GetDpiForWindow，96 DPI 固定。
+- **逐帧与重建**：`PresentLayerSurface` mode 1 走 `swapChain_->Present(1,0)`，`DXGI_STATUS_OCCLUDED` 不算失败，DComp Commit 只在初始化/尺寸变化时做；`ReleaseLayerSurface` 先 `deviceContext_->Flush()` 再逆序 Reset 全部 COM 资源；`ResizeRenderTarget` mode 1 用 `ResizeBuffers` 后重建 target bitmap、SetTarget、Commit；Draw 的 `memset(layerBits_)`、`BindDC`、GDI `DrawIconEx` 只在 mode 0 执行，mode 1 的图标用 `CreateBitmapFromHICON` + `DrawBitmap` 在 `EndDraw()` 前提交，brush/文本/几何绘制指令全部原样共用 `ID2D1RenderTarget`。
+- **跨进程契约适配**：壁纸进程 `DesktopShellHost::RepairRoleOrder` 的事实转换处把 `Search + WS_EX_NOREDIRECTIONBITMAP` 映射为“layered 契约已满足”；T01 纯逻辑 `WhaleDesKtopBandOrder` 与测试一字未改，避免 mode 1 每 tick 被误判为带序破坏而重发 z-order。
+- **CMake**：`WhaleDesK` target 链接列表新增 `d3d11`、`dxgi`、`dcomp`（参照 `WhaleDesKWallpaper` 写法）。
+- **验证**：本机无 C++ 编译器，靠 CI `windows-x64-build`；真机首验项：swapchain 像素是否上屏、DComp target 在跨进程 SetParent 后的存活、WARP 回退可用性、壁纸进程带序不再抖动。实现 commit 见看板第 6 行。
+
 ### VIS-01 统一玻璃视觉与交互状态
 
 - [ ] 完成本项；负责人：待领取；证据：待补。
