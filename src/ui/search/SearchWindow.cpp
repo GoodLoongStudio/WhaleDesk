@@ -3,7 +3,6 @@
 #include "whaledesk/GeneratedDesktopPreview.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
-#include <dcomp.h>
 #include <d2d1_1.h>
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/DesktopControlService.h"
@@ -305,10 +304,8 @@ bool SearchWindow::Create(bool showOnLaunch) {
     if (titleFormat_) titleFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     if (subtitleFormat_) subtitleFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
-    // B-real 渲染模式必须在建窗之前定下来:mode 1 不要 WS_EX_LAYERED(alpha 由
-    // premultiplied swapchain 提供),并加 WS_EX_NOREDIRECTIONBITMAP(DComp 官方
-    // 搭配,避开 GDI 重定向面)。DPI-unaware 进程不做 GetDpiForWindow,位图和
-    // swapchain 固定 96 DPI。
+    // mode 1 挂进桌面带后用 HWND swapchain 直接呈现。不要 WS_EX_NOREDIRECTIONBITMAP:
+    // 那个标志在壁纸带子窗口上是一个洞,搜索框完全透明,点击穿透到壁纸。
     const fs::path renderIni = SearchIniPath();
     const int configuredMode = renderIni.empty()
                                    ? WHALEDESK_SEARCH_RENDER_MODE_DEFAULT
@@ -322,8 +319,7 @@ bool SearchWindow::Create(bool showOnLaunch) {
                   L"RenderMode=2 (ForHwnd IGNORE + SetWindowRgn) 尚未实现，falling back to mode 0");
     }
     const LONG_PTR windowExStyle = renderMode_ == 1
-                                       ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
-                                          WS_EX_NOREDIRECTIONBITMAP)
+                                       ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
                                        : (WS_EX_TOOLWINDOW | WS_EX_LAYERED);
     hwnd_ = CreateWindowExW(
         windowExStyle, wc.lpszClassName, L"鲸鱼", WS_POPUP,
@@ -427,13 +423,15 @@ bool SearchWindow::SelfTest() {
         SetWindowTextW(edit_, L"");
     }
 
-    // mode 0 检查 ULW 的 layered 前提;mode 1/2 检查 B-real 设备链已建,
-    // 不能再检查 WS_EX_LAYERED —— DComp 模式刻意没有这一位。
+    // mode 0 检查 ULW 的 layered 前提。mode 1 检查 HWND swapchain,并且不能
+    // 带上会在壁纸上挖洞的 NOREDIRECTIONBITMAP / 点击穿透。
+    const LONG_PTR exStyle = hwnd_ ? GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) : 0;
     const bool renderSurfaceReady = renderMode_ == 0
-                                        ? (hwnd_ && (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) &
-                                                     WS_EX_LAYERED) != 0)
+                                        ? (hwnd_ && (exStyle & WS_EX_LAYERED) != 0)
                                         : (d3dDevice_ && swapChain_ && deviceContext_ &&
-                                           targetBitmap_ && dcompVisual_);
+                                           targetBitmap_ &&
+                                           (exStyle & WS_EX_NOREDIRECTIONBITMAP) == 0 &&
+                                           (exStyle & WS_EX_TRANSPARENT) == 0);
 
     return apps_.Count() >= 5 && files_.SelfTest() && local && !reply.empty() && !secret &&
            ShellIconSelfTest() && inputProxyWorks && renderSurfaceReady;
@@ -683,13 +681,16 @@ void SearchWindow::EnsureBandMembership() {
         bandParentHwnd_ = parent;
         bandAttached_ = true;
         bandAttachRetries_ = 0;
+        // 换父窗口后旧 swapchain 指向的是挂载前的呈现目标,必须丢掉重画。
+        ReleaseLayerSurface();
         // 挂载后重定位:当前矩形映射到带父客户区坐标(子窗口的 SetWindowPos
-        // 用父客户区坐标,不再吃屏幕坐标)。
+        // 用父客户区坐标,不再吃屏幕坐标)。HWND_TOP 让它立刻压在壁纸之上,
+        // 不等壁纸进程下一轮修带序。
         RECT rect{};
         GetWindowRect(hwnd_, &rect);
         const RECT mapped = wallpaper::MapDesktopRectToBandParent(parent, rect);
-        SetWindowPos(hwnd_, nullptr, mapped.left, mapped.top, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hwnd_, HWND_TOP, mapped.left, mapped.top, 0, 0,
+                     SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         // SetParent 之后父窗口(Explorer 进程)的 ClientToScreen 可能在头几帧
         // 仍返回未就绪值(实测启动后 y=64 被算成 64 -> 屏幕 -680),
         // 用一次性 timer 等父窗口稳定后重定位一次。
@@ -872,6 +873,7 @@ void SearchWindow::SetExpanded(bool expanded) {
     }
     SetWindowPos(hwnd_, nullptr, nx, ny, kWindowWidth, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
+    ApplySearchWindowRegion();
     Draw();
 }
 
@@ -947,6 +949,7 @@ void SearchWindow::PositionWindow() {
         SetWindowPos(hwnd_, nullptr, mapped.left, mapped.top, kWindowWidth,
                      expanded_ ? kExpandedHeight : kCollapsedHeight,
                      SWP_NOZORDER | SWP_NOACTIVATE);
+        ApplySearchWindowRegion();
         return;
     }
 
@@ -955,6 +958,7 @@ void SearchWindow::PositionWindow() {
                  std::clamp(y, top, std::max(top, bottom - kCollapsedHeight)),
                  kWindowWidth, expanded_ ? kExpandedHeight : kCollapsedHeight,
                  SWP_NOZORDER | SWP_NOACTIVATE);
+    ApplySearchWindowRegion();
 }
 
 bool SearchWindow::AddTray() {
@@ -984,11 +988,8 @@ bool SearchWindow::AddTray() {
 // 若 SetForegroundWindow 抢焦点会打断用户,反而糟糕。
 void SearchWindow::RestoreVisibilityAfterShowDesktop() {
     if (!hwnd_ || !IsWindow(hwnd_)) return;
-    // T03 带模式:搜索框是带(Explorer 进程的 WorkerW/Progman)的子窗口,Win+D
-    // 的"最小化所有顶层窗口"根本不会动它 —— 恢复机制是 fallback 顶层模式的
-    // 专属路径,带模式下入口直接短路(fallback 逻辑一行不动)。WM_SIZE/
-    // WM_SHOWWINDOW 的调用点经此一处守卫即全部覆盖。
-    if (IsBandMode()) return;
+    // 带模式本应结构性免疫 Win+D。真机上显示桌面仍会把这扇窗收走,所以带模式
+    // 不再短路:被最小化或藏起来就立刻拉回来,不抢焦点。
 
     const HWND desktop = FindWindowW(L"Progman", nullptr);
     bool desktopForeground = false;
@@ -1417,6 +1418,18 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         ReanchorZOrder();
         return 0;
 
+    case WM_WINDOWPOSCHANGING: {
+        // Win+D / 显示桌面会给无任务栏按钮的工具窗发 SWP_HIDEWINDOW。用户要求
+        // 搜索框不要被这次操作藏起来,这里直接拒绝隐藏。退出时不拦。
+        auto* pos = reinterpret_cast<WINDOWPOS*>(lParam);
+        if (pos && hwnd_ && !exiting_ && IsWindowVisible(hwnd_) &&
+            (pos->flags & SWP_HIDEWINDOW) != 0) {
+            pos->flags &= ~static_cast<UINT>(SWP_HIDEWINDOW);
+            pos->flags |= SWP_SHOWWINDOW;
+        }
+        break;
+    }
+
     case WM_SIZE:
         // Win+D(显示桌面)会把无 owner 的 TOOLWINDOW 一起最小化。收到
         // SIZE_MINIMIZED 时判断是否为系统级显示桌面,是则自动恢复。
@@ -1671,18 +1684,40 @@ void SearchWindow::SetStatus(std::wstring title, std::wstring subtitle) {
     Draw();
 }
 
-// B-real(mode 1):CreateSwapChainForComposition(PREMULTIPLIED) + DirectComposition。
-// 路径 B 的字面写法 CreateSwapChainForHwnd + PREMULTIPLIED 对任何 HWND 都返回
-// DXGI_ERROR_INVALID_CALL —— premultiplied 必须由 composition swapchain 提供。
-// DWM 直接合成 visual,不走父窗 Progman 的 GDI 重定向面,于是 ULW 像素被吞的问题
-// 从根上消失。所有资源都放成员,重建时统一 ReleaseLayerSurface 逆序释放。
+void SearchWindow::ApplySearchWindowRegion() {
+    if (!hwnd_ || !IsWindow(hwnd_) || renderMode_ != 1) return;
+    RECT rc{};
+    if (!GetClientRect(hwnd_, &rc) || rc.right <= rc.left || rc.bottom <= rc.top) {
+        SetWindowRgn(hwnd_, nullptr, FALSE);
+        return;
+    }
+    // ALPHA_MODE_IGNORE 的交换链是不透明矩形。圆角区域把矩形四角还给壁纸,
+    // 点击也只落在搜索框上。直径是 56,对应绘制用的 28 圆角。
+    HRGN region = CreateRoundRectRgn(0, 0, rc.right + 1, rc.bottom + 1, 56, 56);
+    if (!region) return;
+    if (!SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+}
+
+// mode 1:和原生组件同一条桌面带子窗口路径。CreateSwapChainForHwnd +
+// ALPHA_MODE_IGNORE 能在 raised Progman 上真正画出像素。DComp +
+// NOREDIRECTIONBITMAP 在这台机器上是穿壁纸的透明洞,点击直接落到壁纸。
 bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     if (width == 0 || height == 0) return false;
-    if (swapChain_ && deviceContext_ && targetBitmap_ && dcompVisual_ &&
+    if (swapChain_ && deviceContext_ && targetBitmap_ &&
         layerWidth_ == width && layerHeight_ == height) {
+        ApplySearchWindowRegion();
         return true;
     }
     ReleaseLayerSurface();
+
+    LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    exStyle &= ~static_cast<LONG_PTR>(WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP |
+                                      WS_EX_TRANSPARENT);
+    exStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle);
+    SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                 SWP_FRAMECHANGED);
 
     constexpr UINT kDeviceFlags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     D3D_FEATURE_LEVEL featureLevel{};
@@ -1727,31 +1762,24 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     descriptor.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     descriptor.BufferCount = 2;
     descriptor.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    descriptor.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-    hr = factory->CreateSwapChainForComposition(
-        d3dDevice_.Get(), &descriptor, nullptr, swapChain_.GetAddressOf());
+    descriptor.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    hr = factory->CreateSwapChainForHwnd(
+        d3dDevice_.Get(), hwnd_, &descriptor, nullptr, nullptr, swapChain_.GetAddressOf());
+    if (FAILED(hr)) {
+        descriptor.BufferCount = 1;
+        descriptor.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        hr = factory->CreateSwapChainForHwnd(
+            d3dDevice_.Get(), hwnd_, &descriptor, nullptr, nullptr,
+            swapChain_.GetAddressOf());
+    }
     if (FAILED(hr)) {
         log::Error(L"SearchWindow",
-                   L"CreateSwapChainForComposition(PREMULTIPLIED) 失败, HRESULT=" +
+                   L"CreateSwapChainForHwnd 失败, HRESULT=" +
                        std::to_wstring(static_cast<long>(hr)));
         ReleaseLayerSurface();
         return false;
     }
-
-    hr = DCompositionCreateDevice(
-        dxgiDevice_.Get(), __uuidof(IDCompositionDevice),
-        reinterpret_cast<void**>(dcompDevice_.GetAddressOf()));
-    if (FAILED(hr) ||
-        FAILED(dcompDevice_->CreateTargetForHwnd(hwnd_, TRUE, dcompTarget_.GetAddressOf())) ||
-        FAILED(dcompDevice_->CreateVisual(dcompVisual_.GetAddressOf())) ||
-        FAILED(dcompVisual_->SetContent(swapChain_.Get())) ||
-        FAILED(dcompTarget_->SetRoot(dcompVisual_.Get())) ||
-        FAILED(dcompDevice_->Commit())) {
-        log::Error(L"SearchWindow", L"DirectComposition 目标/可视树建立失败, HRESULT=" +
-                                        std::to_wstring(static_cast<long>(hr)));
-        ReleaseLayerSurface();
-        return false;
-    }
+    factory->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_WINDOW_CHANGES);
 
     // d2dFactory_ 是 ID2D1Factory:优先 QI 到 ID2D1Factory1,老 SDK 上新建一份。
     Microsoft::WRL::ComPtr<ID2D1Factory1> factory1;
@@ -1787,12 +1815,32 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     renderTarget_ = deviceContext_;
     layerWidth_ = width;
     layerHeight_ = height;
+    ApplySearchWindowRegion();
     return true;
 }
 
 bool SearchWindow::EnsureLayerSurface(UINT width, UINT height) {
     if (width == 0 || height == 0) return false;
-    if (renderMode_ == 1) return EnsureCompositionSurface(width, height);
+    if (renderMode_ == 1) {
+        if (EnsureCompositionSurface(width, height)) return true;
+        log::Warn(L"SearchWindow",
+                  L"桌面带直接呈现失败,退回顶层分层窗口,避免穿壁纸的透明洞。");
+        renderMode_ = 0;
+        if (bandAttached_) {
+            SetParent(hwnd_, nullptr);
+            bandAttached_ = false;
+            bandParentHwnd_ = nullptr;
+        }
+        LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+        exStyle |= WS_EX_LAYERED;
+        exStyle &= ~static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT);
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle);
+        SetWindowRgn(hwnd_, nullptr, FALSE);
+        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                     SWP_FRAMECHANGED);
+        ReleaseLayerSurface();
+    }
 
     Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> dcTarget;
     if (renderTarget_ && layerDc_ && layerBitmap_ && layerBits_ &&
@@ -1860,9 +1908,6 @@ void SearchWindow::ReleaseLayerSurface() {
     targetBitmap_.Reset();
     deviceContext_.Reset();
     d2dDevice_.Reset();
-    dcompVisual_.Reset();
-    dcompTarget_.Reset();
-    dcompDevice_.Reset();
     swapChain_.Reset();
     dxgiDevice_.Reset();
     d3dDevice_.Reset();
@@ -1949,9 +1994,9 @@ void SearchWindow::ResizeRenderTarget(UINT width, UINT height) {
         }
         targetBitmap_ = bitmap;
         deviceContext_->SetTarget(targetBitmap_.Get());
-        if (dcompDevice_) dcompDevice_->Commit();
         layerWidth_ = width;
         layerHeight_ = height;
+        ApplySearchWindowRegion();
         return;
     }
     if (layerWidth_ != width || layerHeight_ != height)
@@ -1982,7 +2027,11 @@ void SearchWindow::Draw() {
     renderTarget_->BeginDraw();
     renderTarget_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     renderTarget_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    renderTarget_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+    // mode 1 的交换链忽略 alpha。清成透明黑会变成一条黑带;清成浅色,圆角区域
+    // 之外的壁纸不受影响。
+    renderTarget_->Clear(renderMode_ == 1
+                             ? D2D1::ColorF(0.96f, 0.97f, 0.99f, 1.0f)
+                             : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
 
     const float width = static_cast<float>(widthPx);
     const float height = static_cast<float>(heightPx);
@@ -2003,12 +2052,15 @@ void SearchWindow::Draw() {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> accentBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> dividerBrush;
 
+    // mode 1 忽略 alpha,半透明白会被合成成灰条。这里用实色,保证是一块能看见、
+    // 能点中的搜索框,而不是穿进壁纸的洞。
+    const float glass = renderMode_ == 1 ? 1.0f : 0.68f;
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, 0.68f), defaultFill.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, glass), defaultFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, 0.72f), hoverFill.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, renderMode_ == 1 ? 1.0f : 0.72f), hoverFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, 0.74f), focusFill.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, renderMode_ == 1 ? 1.0f : 0.74f), focusFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
         D2D1::ColorF(D2D1::ColorF::White, 0.78f), panelBrush.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(

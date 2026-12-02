@@ -113,6 +113,9 @@ bool PrepareSearchBandSurface(HWND surface, std::wstring* error, bool layered) {
     exStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
     if (layered) exStyle |= WS_EX_LAYERED;
     else exStyle &= ~static_cast<LONG_PTR>(WS_EX_LAYERED);
+    // NOREDIRECTIONBITMAP on a desktop-band child is a hole through the live
+    // wallpaper: no pixels, and clicks fall through to the wallpaper.
+    exStyle &= ~static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP);
     exStyle &= ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
     SetLastError(ERROR_SUCCESS);
     if (!SetWindowLongPtrW(surface, GWL_EXSTYLE, exStyle) && GetLastError() != ERROR_SUCCESS) {

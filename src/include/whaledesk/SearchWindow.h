@@ -17,15 +17,14 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <dxgi1_2.h>
-#include <dcomp.h>
 #include <wrl/client.h>
 #include <string>
 #include <vector>
 
 // 搜索框渲染模式(search.ini [Window] RenderMode,缺省用本宏):
 //  0 = 顶层 WS_EX_LAYERED + DCRenderTarget + UpdateLayeredWindow(保底)
-//  1 = 桌面带 + DComposition premultiplied swapchain(B-real,默认)
-//  2 = 桌面带 + ForHwnd IGNORE swapchain + SetWindowRgn(预备回退,暂未实现)
+//  1 = 桌面带 + CreateSwapChainForHwnd(ALPHA_MODE_IGNORE) + 圆角窗口区域(默认)
+//  2 = 尚未实现,运行时降为 mode 0
 #ifndef WHALEDESK_SEARCH_RENDER_MODE_DEFAULT
 #define WHALEDESK_SEARCH_RENDER_MODE_DEFAULT 1
 #endif
@@ -57,8 +56,9 @@ private:
     void StartWindowsVoiceTyping();
     void OpenSettingsCenter();
     void Draw();
-    // mode 1:B-real —— CreateSwapChainForComposition(PREMULTIPLIED) + DComp。
+    // mode 1:直接画到带内子窗,不要 NOREDIRECTIONBITMAP 空洞。
     bool EnsureCompositionSurface(UINT width, UINT height);
+    void ApplySearchWindowRegion();
     bool EnsureLayerSurface(UINT width, UINT height);
     void ReleaseLayerSurface();
     bool PresentLayerSurface(UINT width, UINT height);
@@ -158,9 +158,6 @@ private:
     Microsoft::WRL::ComPtr<ID2D1DeviceContext> deviceContext_;
     Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> targetBitmap_;
-    Microsoft::WRL::ComPtr<IDCompositionDevice> dcompDevice_;
-    Microsoft::WRL::ComPtr<IDCompositionTarget> dcompTarget_;
-    Microsoft::WRL::ComPtr<IDCompositionVisual> dcompVisual_;
 
     Microsoft::WRL::ComPtr<IDWriteFactory> writeFactory_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> inputFormat_;
