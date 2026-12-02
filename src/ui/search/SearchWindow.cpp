@@ -914,6 +914,22 @@ void SearchWindow::PlaceBandChild(int screenX, int screenY, int width, int heigh
         guess.left += dx;
         guess.top += dy;
     }
+    RECT placed{};
+    if (GetWindowRect(hwnd_, &placed) &&
+        (placed.left != screenX || placed.top != screenY) &&
+        bandPlaceRetries_ < 8) {
+        ++bandPlaceRetries_;
+        SetTimer(hwnd_, kBandRepositionTimerId, 200, nullptr);
+        log::Warn(L"SearchWindow",
+                  L"搜索框屏幕位置还没落到目标，将重试。实际=" +
+                      std::to_wstring(placed.left) + L"," + std::to_wstring(placed.top) +
+                      L" 目标=" + std::to_wstring(screenX) + L"," + std::to_wstring(screenY));
+    } else if (placed.left == screenX && placed.top == screenY) {
+        bandPlaceRetries_ = 0;
+        log::Info(L"SearchWindow",
+                  L"搜索框屏幕位置 " + std::to_wstring(placed.left) + L"," +
+                      std::to_wstring(placed.top));
+    }
     ApplySearchWindowRegion();
 }
 
@@ -1802,13 +1818,22 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     }
 
     Microsoft::WRL::ComPtr<IDXGISurface> backBuffer;
+    // 与能画出来的桌面组件同一套：DXGI 表面必须 CANNOT_DRAW，并显式 96 DPI。
+    // 只给 TARGET + 默认 DPI 时，这台机器上 CreateBitmapFromDxgiSurface 会失败。
     const D2D1_BITMAP_PROPERTIES1 bitmapProperties = D2D1::BitmapProperties1(
-        D2D1_BITMAP_OPTIONS_TARGET,
-        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    if (FAILED(swapChain_->GetBuffer(0, IID_PPV_ARGS(backBuffer.GetAddressOf()))) ||
-        FAILED(deviceContext_->CreateBitmapFromDxgiSurface(
-            backBuffer.Get(), &bitmapProperties, targetBitmap_.GetAddressOf()))) {
-        log::Error(L"SearchWindow", L"swapchain 后台缓冲 -> D2D target bitmap 失败");
+        D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);
+    const HRESULT bufferHr = swapChain_->GetBuffer(0, IID_PPV_ARGS(backBuffer.GetAddressOf()));
+    const HRESULT bitmapHr = SUCCEEDED(bufferHr)
+        ? deviceContext_->CreateBitmapFromDxgiSurface(
+              backBuffer.Get(), &bitmapProperties, targetBitmap_.GetAddressOf())
+        : bufferHr;
+    if (FAILED(bufferHr) || FAILED(bitmapHr)) {
+        log::Error(L"SearchWindow",
+                   L"swapchain 后台缓冲 -> D2D target bitmap 失败, buffer=" +
+                       std::to_wstring(static_cast<long>(bufferHr)) + L" bitmap=" +
+                       std::to_wstring(static_cast<long>(bitmapHr)));
         ReleaseLayerSurface();
         return false;
     }
@@ -1824,24 +1849,10 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
 bool SearchWindow::EnsureLayerSurface(UINT width, UINT height) {
     if (width == 0 || height == 0) return false;
     if (renderMode_ == 1) {
-        if (EnsureCompositionSurface(width, height)) return true;
-        log::Warn(L"SearchWindow",
-                  L"桌面带直接呈现失败,退回顶层分层窗口,避免穿壁纸的透明洞。");
-        renderMode_ = 0;
-        if (bandAttached_) {
-            SetParent(hwnd_, nullptr);
-            bandAttached_ = false;
-            bandParentHwnd_ = nullptr;
-        }
-        LONG_PTR exStyle = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
-        exStyle |= WS_EX_LAYERED;
-        exStyle &= ~static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT);
-        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, exStyle);
-        SetWindowRgn(hwnd_, nullptr, FALSE);
-        SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
-                     SWP_FRAMECHANGED);
-        ReleaseLayerSurface();
+        // 不要在失败时拆掉桌面带再改走 UpdateLayeredWindow。子窗口 ULW 会返回
+        // 87，而且一旦忘掉“自己还是子窗口”，随后用屏幕坐标 SetWindowPos 会把
+        // 搜索框送到主屏上方的空白里。留在带里，下一帧再试直接呈现。
+        return EnsureCompositionSurface(width, height);
     }
 
     Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> dcTarget;

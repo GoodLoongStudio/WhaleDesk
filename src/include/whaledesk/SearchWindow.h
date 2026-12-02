@@ -123,6 +123,7 @@ private:
     bool bandAttached_{false};
     HWND bandParentHwnd_{nullptr};
     int bandAttachRetries_{0};
+    int bandPlaceRetries_{0};
     unsigned bandProbeTicks_{0};
     bool hotkeyRegistered_{false};
     int savedX_{0};
