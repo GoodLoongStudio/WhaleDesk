@@ -1724,9 +1724,14 @@ bool SearchWindow::PresentLayerSurface(UINT width, UINT height) {
     blend.SourceConstantAlpha = 255;
     blend.AlphaFormat = AC_SRC_ALPHA;
 
-    return UpdateLayeredWindow(
+    const BOOL presented = UpdateLayeredWindow(
                hwnd_, nullptr, &destination, &size, layerDc_, &source,
-               0, &blend, ULW_ALPHA) != FALSE;
+               0, &blend, ULW_ALPHA);
+    if (!presented) {
+        log::Warn(L"SearchWindow", L"UpdateLayeredWindow failed, Win32=" +
+                                        std::to_wstring(GetLastError()));
+    }
+    return presented != FALSE;
 }
 
 void SearchWindow::ResizeRenderTarget(UINT width, UINT height) {

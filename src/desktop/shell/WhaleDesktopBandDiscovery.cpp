@@ -111,11 +111,11 @@ bool PrepareSearchBandSurface(HWND surface, std::wstring* error) {
                             std::to_wstring(GetLastError());
         return false;
     }
-    if (!SetLayeredWindowAttributes(surface, 0, 255, LWA_ALPHA)) {
-        if (error) *error = L"WhaleDesktopBandDiscovery: SetLayeredWindowAttributes failed, Win32=" +
-                            std::to_wstring(GetLastError());
-        return false;
-    }
+    // 搜索框是 ULW per-pixel alpha 表面:禁止对本 HWND 调用
+    // SetLayeredWindowAttributes —— 微软文档明确 SLWA 之后 ULW 会失败,
+    // 直到清除并重新设置 WS_EX_LAYERED 位。SLWA(alpha=255) 看似 no-op,
+    // 实际会把窗口切到常量 alpha/重定向绘制模式,ULW 再调用必失败,
+    // 表现为"窗口存在却没有任何像素上屏"。
     if (error) error->clear();
     return true;
 }
