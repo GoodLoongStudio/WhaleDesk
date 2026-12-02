@@ -76,25 +76,18 @@ HWND DesktopBandParent(const DesktopBandSnapshot& snapshot) noexcept {
 
 RECT MapDesktopRectToBandParent(HWND parent, const RECT& desktopBounds) noexcept {
     if (!parent || !IsWindow(parent)) return desktopBounds;
-    POINT points[2] = {{desktopBounds.left, desktopBounds.top},
-                       {desktopBounds.right, desktopBounds.bottom}};
-    SetLastError(ERROR_SUCCESS);
-    const int mapped = MapWindowPoints(HWND_DESKTOP, parent, points, 2);
-    if (mapped == 0) {
-        // Cross-process parent (Explorer's Progman/WorkerW):
-        // MapWindowPoints can fail; GetWindowRect is read-only and safe
-        // across processes, so derive the client-origin offset from it.
-        // Without this the raw screen coordinate is passed to SetWindowPos
-        // as a child coordinate and the search bar lands off-screen
-        // (observed: desired y=64 -> actual y=-680 on a -744 origin Progman).
-        RECT parentRect{};
-        if (!GetWindowRect(parent, &parentRect)) return desktopBounds;
-        return RECT{desktopBounds.left - parentRect.left,
-                    desktopBounds.top - parentRect.top,
-                    desktopBounds.right - parentRect.left,
-                    desktopBounds.bottom - parentRect.top};
-    }
-    return RECT{points[0].x, points[0].y, points[1].x, points[1].y};
+    // Explorer's Progman/WorkerW is a cross-process desktop host.
+    // Measured on this machine: MapWindowPoints(HWND_DESKTOP, progman, ...)
+    // returns a nonzero value but leaves the points unchanged (identity),
+    // while ClientToScreen(progman, {0,0}) == (0,-744) and SetWindowPos on
+    // a Progman child takes parent-client coords. So derive the offset from
+    // ClientToScreen instead of trusting MapWindowPoints.
+    POINT origin{0, 0};
+    if (!ClientToScreen(parent, &origin)) return desktopBounds;
+    return RECT{desktopBounds.left - origin.x,
+                desktopBounds.top - origin.y,
+                desktopBounds.right - origin.x,
+                desktopBounds.bottom - origin.y};
 }
 
 bool PrepareSearchBandSurface(HWND surface, std::wstring* error) {

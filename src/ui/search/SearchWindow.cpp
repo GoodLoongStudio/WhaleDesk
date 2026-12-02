@@ -653,8 +653,8 @@ void SearchWindow::EnsureBandMembership() {
         // 用父客户区坐标,不再吃屏幕坐标)。
         RECT rect{};
         GetWindowRect(hwnd_, &rect);
-        // Progman/WorkerW 空壳宿主:直接用屏幕坐标,不要映射(见 PositionWindow 注释)。
-        SetWindowPos(hwnd_, nullptr, rect.left, rect.top, 0, 0,
+        const RECT mapped = wallpaper::MapDesktopRectToBandParent(parent, rect);
+        SetWindowPos(hwnd_, nullptr, mapped.left, mapped.top, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         log::Info(L"SearchWindow", L"搜索框已挂载桌面带(结构性免疫 Win+D)。");
         return;
@@ -904,11 +904,9 @@ void SearchWindow::PositionWindow() {
         const int ny = std::clamp(y, top, std::max(top, bottom - kCollapsedHeight));
         const RECT desktopRect{nx, ny, nx + kWindowWidth,
                                ny + (expanded_ ? kExpandedHeight : kCollapsedHeight)};
-        // Progman/WorkerW 是空壳桌面宿主:实测 MapWindowPoints(HWND_DESKTOP,
-        // bandParent) 返回 0(失败)、GetClientRect(Progman)=(0,0,0,0)、
-        // ClientToScreen 原点=(0,0)。带子窗口的 SetWindowPos 坐标直接用
-        // 屏幕坐标即可;再映射反而把窗口推到屏幕外(y=64 -> -680)。
-        SetWindowPos(hwnd_, nullptr, desktopRect.left, desktopRect.top, kWindowWidth,
+        const RECT mapped = wallpaper::MapDesktopRectToBandParent(
+            bandParentHwnd_, desktopRect);
+        SetWindowPos(hwnd_, nullptr, mapped.left, mapped.top, kWindowWidth,
                      expanded_ ? kExpandedHeight : kCollapsedHeight,
                      SWP_NOZORDER | SWP_NOACTIVATE);
         return;
