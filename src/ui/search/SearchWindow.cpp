@@ -6,6 +6,7 @@
 #include <d2d1_1.h>
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/DesktopControlService.h"
+#include "whaledesk/WallpaperLibrary.h"
 #include "whaledesk/L3CliWindow.h"
 #include "whaledesk/WhaleFileSearchNotice.h"
 #include "whaledesk/WhaleGozRecovery.h"
@@ -530,6 +531,17 @@ LRESULT CALLBACK SearchWindow::HelperProc(HWND hwnd, UINT message,
         // SendMessage 前先复制字符串,用新的栈上 COPYDATASTRUCT 转交给 hwnd_
         // 的 SearchPreviewBridgeProc:它的"轮次已结束则吞掉迟到预览"门禁因此
         // 原样保留。长度上限与 HandleGeneratedPreviewCopyData 的判据一致。
+        constexpr ULONG_PTR kSetWallpaperCopyTag = 0x57445750;
+        if (data && data->dwData == kSetWallpaperCopyTag && data->lpData &&
+            data->cbData >= sizeof(wchar_t) && data->cbData <= 32768 * sizeof(wchar_t)) {
+            const auto* text = static_cast<const wchar_t*>(data->lpData);
+            const std::size_t count = data->cbData / sizeof(wchar_t);
+            std::wstring path(text, count);
+            while (!path.empty() && path.back() == L'\0') path.pop_back();
+            self->ApplyExplorerWallpaper(path);
+            return TRUE;
+        }
+
         if (data && data->dwData == preview::kCopyDataTag && data->lpData &&
             data->cbData >= sizeof(wchar_t) && data->cbData <= 32768 * sizeof(wchar_t)) {
             const auto* text = static_cast<const wchar_t*>(data->lpData);
@@ -728,6 +740,32 @@ void SearchWindow::ReanchorZOrder() {
     // 闪烁风险,无需防抖状态。
     SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void SearchWindow::ApplyExplorerWallpaper(const std::wstring& path) {
+    if (path.empty()) return;
+    wallpaper::WallpaperLibrary library;
+    std::wstring error;
+    if (!library.Load(&error)) {
+        log::Error(L"ExplorerWallpaper", error.empty() ? L"壁纸库无法打开" : error);
+        return;
+    }
+    const auto imported = library.ImportFile(path, {}, &error);
+    if (!imported) {
+        log::Error(L"ExplorerWallpaper", error.empty() ? L"导入失败" : error);
+        MessageBoxW(hwnd_, error.empty() ? L"无法把这个文件设为壁纸。" : error.c_str(),
+                    L"鲸鱼", MB_OK | MB_ICONERROR);
+        return;
+    }
+    desktop::DesktopControlService control;
+    const auto applied = control.ApplyLibraryItem(*imported);
+    if (!applied.success) {
+        log::Error(L"ExplorerWallpaper", applied.message.empty() ? L"应用失败" : applied.message);
+        MessageBoxW(hwnd_, applied.message.empty() ? L"壁纸已导入，但没有应用到桌面。" : applied.message.c_str(),
+                    L"鲸鱼", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    log::Info(L"ExplorerWallpaper", L"已从资源管理器设为壁纸: " + imported->title);
 }
 
 void SearchWindow::ShowAndFocus() {

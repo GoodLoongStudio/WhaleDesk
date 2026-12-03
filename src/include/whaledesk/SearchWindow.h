@@ -38,6 +38,7 @@ public:
 
     bool Create(bool showOnLaunch = true);
     void ShowAndFocus();
+    void ApplyExplorerWallpaper(const std::wstring& path);
     bool OpenContentCreator(creator::ContentCreatorKind kind);
     int RunMessageLoop();
     bool SelfTest();

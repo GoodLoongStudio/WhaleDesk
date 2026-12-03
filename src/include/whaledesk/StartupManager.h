@@ -16,6 +16,10 @@ void PromptForConsentIfNeeded();
 // Opens the Windows page where the user can review or revoke startup access.
 void OpenWindowsStartupSettings();
 
+// Registers the current user's Explorer verb "设为鲸鱼壁纸" for pictures,
+// videos and local HTML. Safe to call on every launch; it only writes HKCU.
+void RegisterExplorerWallpaperVerb();
+
 // Pure checks used by the native executable self-test.
 bool SelfTest();
 

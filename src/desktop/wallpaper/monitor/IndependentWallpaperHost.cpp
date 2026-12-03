@@ -1,4 +1,5 @@
 #include "whaledesk/IndependentWallpaperHost.h"
+#include "whaledesk/AnimatedImageSequence.h"
 #include "whaledesk/LayeredSceneRenderer.h"
 #include "whaledesk/WhaleContentPackage.h"
 #include "whaledesk/WhaleInputBusPublisher.h"
@@ -96,6 +97,8 @@ struct IndependentWallpaperHost::Impl {
         ComPtr<ID2D1HwndRenderTarget> renderTarget;
         ComPtr<ID2D1SolidColorBrush> brush;
         ComPtr<ID2D1Bitmap> bitmap;
+        std::unique_ptr<wallpaper::AnimatedImageSequence> animation;
+        unsigned animationFrame{~0u};
         std::unique_ptr<VideoWallpaperPlayer> video;
         std::unique_ptr<content::WhaleSceneD2DRenderer> canonicalScene;
         std::unique_ptr<content::WhaleSceneD3D11Renderer> gpuScene;
@@ -241,7 +244,30 @@ struct IndependentWallpaperHost::Impl {
         if (FAILED(wicFactory->CreateFormatConverter(converter.GetAddressOf()))) return false;
         if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
                                          nullptr, 0.0, WICBitmapPaletteTypeMedianCut))) return false;
+        wallpaper::AnimatedImageSequence sequence;
+        if (LoadAnimatedImageSequence(slot.wallpaper.source.wstring(), &sequence)) {
+            slot.animation = std::make_unique<wallpaper::AnimatedImageSequence>(std::move(sequence));
+            slot.animationFrame = ~0u;
+            return true;
+        }
         return SUCCEEDED(slot.renderTarget->CreateBitmapFromWicBitmap(converter.Get(), nullptr, slot.bitmap.GetAddressOf()));
+    }
+
+    bool EnsureAnimationFrame(Slot& slot, double sceneSeconds) {
+        if (!slot.animation || slot.animation->frames.empty() || !slot.renderTarget) return false;
+        const unsigned index = wallpaper::AnimatedFrameIndex(*slot.animation, sceneSeconds);
+        if (slot.bitmap && slot.animationFrame == index) return true;
+        const auto& frame = slot.animation->frames[index];
+        const D2D1_BITMAP_PROPERTIES properties = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        ComPtr<ID2D1Bitmap> bitmap;
+        if (FAILED(slot.renderTarget->CreateBitmap(
+                D2D1::SizeU(frame.width, frame.height), frame.bgra.data(), frame.width * 4u,
+                properties, bitmap.GetAddressOf())))
+            return false;
+        slot.bitmap = bitmap;
+        slot.animationFrame = index;
+        return true;
     }
 
     void FallbackSlotToWhaleCloud(Slot& slot, const std::wstring& reason) {
@@ -504,7 +530,8 @@ struct IndependentWallpaperHost::Impl {
         slot.renderTarget->BeginDraw();
         slot.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
         slot.renderTarget->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f));
-        if (slot.wallpaper.kind == wallpaper::ResolvedWallpaperKind::Image && slot.bitmap) {
+        if (slot.wallpaper.kind == wallpaper::ResolvedWallpaperKind::Image &&
+            (slot.animation ? EnsureAnimationFrame(slot, sceneSeconds) : slot.bitmap)) {
             DrawImage(slot, size);
         } else if (slot.canonicalScene) {
             std::wstring error;

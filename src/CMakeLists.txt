@@ -335,6 +335,7 @@ set(WHALEDESK_WALLPAPER_SOURCES
 
     desktop/wallpaper/monitor/WallpaperIndependentLayout.cpp
     desktop/wallpaper/monitor/IndependentWallpaperHost.cpp
+    desktop/wallpaper/image/AnimatedImageSequence.cpp
 
     desktop/wallpaper/web/WebWallpaperHost.cpp
     desktop/wallpaper/web/WebDesktopSurfaceChild.cpp

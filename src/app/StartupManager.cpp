@@ -233,6 +233,40 @@ void PromptForConsentIfNeeded() {
         MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
 }
 
+void RegisterExplorerWallpaperVerb() {
+    wchar_t exe[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe))) == 0) return;
+    const std::wstring command = L"\"" + std::wstring(exe) + L"\" --set-wallpaper \"%1\"";
+    const wchar_t* keys[] = {
+        L"Software\\Classes\\SystemFileAssociations\\image\\shell\\WhaleDesKSetWallpaper",
+        L"Software\\Classes\\SystemFileAssociations\\video\\shell\\WhaleDesKSetWallpaper",
+        L"Software\\Classes\\SystemFileAssociations\\.gif\\shell\\WhaleDesKSetWallpaper",
+        L"Software\\Classes\\SystemFileAssociations\\.webp\\shell\\WhaleDesKSetWallpaper",
+        L"Software\\Classes\\SystemFileAssociations\\.html\\shell\\WhaleDesKSetWallpaper",
+        L"Software\\Classes\\SystemFileAssociations\\.htm\\shell\\WhaleDesKSetWallpaper",
+        L"Software\\Classes\\SystemFileAssociations\\.mdwall\\shell\\WhaleDesKSetWallpaper",
+    };
+    const wchar_t* verb = L"设为鲸鱼壁纸";
+    for (const wchar_t* key : keys) {
+        HKEY root = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &root, nullptr) != ERROR_SUCCESS)
+            continue;
+        RegSetValueExW(root, L"MUIVerb", 0, REG_SZ, reinterpret_cast<const BYTE*>(verb),
+                       static_cast<DWORD>((std::wcslen(verb) + 1) * sizeof(wchar_t)));
+        RegSetValueExW(root, L"Icon", 0, REG_SZ, reinterpret_cast<const BYTE*>(exe),
+                       static_cast<DWORD>((std::wcslen(exe) + 1) * sizeof(wchar_t)));
+        RegCloseKey(root);
+        const std::wstring commandKey = std::wstring(key) + L"\\command";
+        HKEY commandRoot = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, commandKey.c_str(), 0, nullptr, 0, KEY_SET_VALUE,
+                            nullptr, &commandRoot, nullptr) != ERROR_SUCCESS)
+            continue;
+        RegSetValueExW(commandRoot, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
+                       static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(commandRoot);
+    }
+}
+
 void OpenWindowsStartupSettings() {
     const HINSTANCE opened = ShellExecuteW(
         nullptr, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL);

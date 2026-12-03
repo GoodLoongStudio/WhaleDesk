@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -783,6 +784,31 @@ bool RunNativeSelfTest() {
     return true;
 }
 
+std::optional<std::wstring> SetWallpaperPathFromCommandLine() {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return std::nullopt;
+    std::optional<std::wstring> path;
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (_wcsicmp(argv[i], L"--set-wallpaper") == 0) {
+            path = argv[i + 1];
+            break;
+        }
+    }
+    LocalFree(argv);
+    return path;
+}
+
+bool ForwardSetWallpaper(const std::wstring& path) {
+    const HWND helper = FindWindowW(whaledesk::search_band::kSearchBandHelperClass, nullptr);
+    if (!helper || path.empty()) return false;
+    COPYDATASTRUCT data{};
+    data.dwData = 0x57445750;
+    data.cbData = static_cast<DWORD>((path.size() + 1) * sizeof(wchar_t));
+    data.lpData = const_cast<wchar_t*>(path.c_str());
+    return SendMessageW(helper, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data)) == TRUE;
+}
+
 void ActivateExistingSearchWindow() {
     // T04:挂带后搜索框是子窗口,FindWindowW 找不到;helper 顶层窗永远存在。
     const HWND helper = FindWindowW(whaledesk::search_band::kSearchBandHelperClass, nullptr);
@@ -840,15 +866,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     const bool startupLaunch = whaledesk::startup::IsStartupLaunch(args);
     const auto creatorKind = whaledesk::creator::ParseCommandLine(args);
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\WhaleDesK.Native.Search.Singleton");
+    const DWORD mutexError = GetLastError();
     if (!mutex) {
-        const DWORD mutexError = GetLastError();
         if (SUCCEEDED(com)) CoUninitialize();
         return ReportUnexpectedExit(
             2, L"无法创建单实例锁，Win32=" + std::to_wstring(mutexError));
     }
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    whaledesk::startup::RegisterExplorerWallpaperVerb();
+    const auto setWallpaperPath = SetWallpaperPathFromCommandLine();
+    if (mutexError == ERROR_ALREADY_EXISTS) {
         int forwardedResult = 0;
-        if (creatorKind != whaledesk::creator::ContentCreatorKind::None) {
+        if (setWallpaperPath) {
+            if (!ForwardSetWallpaper(*setWallpaperPath)) forwardedResult = 10;
+        } else if (creatorKind != whaledesk::creator::ContentCreatorKind::None) {
             // The single running WhaleDesK process owns L3/Pi and the conversation
             // surface. Forward creator mode instead of starting a second AI stack.
             // A creator request is successful only after the existing host reports
@@ -884,6 +914,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         ? L"WhaleDesK 登录启动成功，已静默驻留托盘"
         : L"WhaleDesK 主窗口启动成功");
 
+    if (setWallpaperPath) window.ApplyExplorerWallpaper(*setWallpaperPath);
     if (creatorKind != whaledesk::creator::ContentCreatorKind::None)
         window.OpenContentCreator(creatorKind);
 
