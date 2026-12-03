@@ -76,6 +76,12 @@ private:
     void RemoveTray();
     void RestoreTrayAfterTaskbarRebuild();  // 带退避重试的托盘恢复
     void RestoreVisibilityAfterShowDesktop();  // Win+D/显示桌面后把搜索栏带回来
+    void KeepOnDesktop();
+    void InstallShowDesktopHook();
+    void RemoveShowDesktopHook();
+    static void CALLBACK ShowDesktopWinEvent(HWINEVENTHOOK hook, DWORD event, HWND hwnd,
+                                             LONG idObject, LONG idChild, DWORD eventThread,
+                                             DWORD eventTime);
     void HandleTray(UINT mouseMessage);
     void ExitApplication();
     void UpdateFocusVisual();
@@ -121,6 +127,8 @@ private:
     // 隐形 helper 顶层窗:同线程、不显示,仅在带模式下承接前台 —— 带子窗口
     // 跨进程 SetParent 后直接对它 SetForegroundWindow 语义不可靠。
     HWND helperHwnd_{nullptr};
+    HWINEVENTHOOK showDesktopForegroundHook_{};
+    HWINEVENTHOOK showDesktopMoveHook_{};
     bool bandAttached_{false};
     HWND bandParentHwnd_{nullptr};
     int bandAttachRetries_{0};

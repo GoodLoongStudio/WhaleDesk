@@ -372,6 +372,7 @@ bool SearchWindow::Create(bool showOnLaunch) {
                 L" FallbackWin32=" + std::to_wstring(GetLastError()));
         }
     }
+    InstallShowDesktopHook();
     SetTimer(hwnd_, kCaretTimerId, 530, nullptr);
     if (showOnLaunch) SetTimer(hwnd_, kFirstRunTimerId, 700, nullptr);
 
@@ -1031,6 +1032,62 @@ bool SearchWindow::AddTray() {
 // 显示桌面(而不是用户在退出/主动最小化),就用 SW_SHOWNORMAL 恢复显示并重新
 // 锚定层级。注意**不抢焦点**:Win+D 之后用户就是想看桌面,把栏放回去即可,
 // 若 SetForegroundWindow 抢焦点会打断用户,反而糟糕。
+void CALLBACK SearchWindow::ShowDesktopWinEvent(HWINEVENTHOOK, DWORD event, HWND hwnd,
+                                                   LONG idObject, LONG, DWORD, DWORD) {
+    if (event == EVENT_SYSTEM_FOREGROUND) {
+        // 前台切到桌面时，只检查我们自己的搜索框，不跟着别人的窗口走。
+        hwnd = FindWindowW(L"WhaleDesK.Native.SearchWindow", nullptr);
+    } else if (idObject != OBJID_WINDOW) {
+        return;
+    }
+    if (!hwnd) return;
+    wchar_t className[64]{};
+    if (GetClassNameW(hwnd, className, static_cast<int>(std::size(className))) <= 0 ||
+        wcscmp(className, L"WhaleDesK.Native.SearchWindow") != 0) {
+        return;
+    }
+    auto* self = reinterpret_cast<SearchWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!self || self->exiting_ || self->hwnd_ != hwnd) return;
+    if (event == EVENT_OBJECT_HIDE || event == EVENT_SYSTEM_MINIMIZESTART ||
+        event == EVENT_OBJECT_LOCATIONCHANGE || event == EVENT_SYSTEM_FOREGROUND) {
+        self->KeepOnDesktop();
+    }
+}
+
+void SearchWindow::InstallShowDesktopHook() {
+    if (showDesktopForegroundHook_ || showDesktopMoveHook_) return;
+    // 不能加 WINEVENT_SKIPOWNPROCESS。Win+D 收起的是我们自己的窗口，
+    // 跳过本进程就永远收不到这次最小化。
+    showDesktopForegroundHook_ = SetWinEventHook(
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+        &SearchWindow::ShowDesktopWinEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+    showDesktopMoveHook_ = SetWinEventHook(
+        EVENT_SYSTEM_MINIMIZESTART, EVENT_OBJECT_LOCATIONCHANGE, nullptr,
+        &SearchWindow::ShowDesktopWinEvent, GetCurrentProcessId(), 0,
+        WINEVENT_OUTOFCONTEXT);
+}
+
+void SearchWindow::RemoveShowDesktopHook() {
+    if (showDesktopForegroundHook_) {
+        UnhookWinEvent(showDesktopForegroundHook_);
+        showDesktopForegroundHook_ = nullptr;
+    }
+    if (showDesktopMoveHook_) {
+        UnhookWinEvent(showDesktopMoveHook_);
+        showDesktopMoveHook_ = nullptr;
+    }
+}
+
+void SearchWindow::KeepOnDesktop() {
+    if (!hwnd_ || exiting_ || !IsWindow(hwnd_)) return;
+    RECT rect{};
+    const bool hasRect = GetWindowRect(hwnd_, &rect) != FALSE;
+    const bool parked = hasRect && (rect.left <= -32000 || rect.top <= -32000);
+    if (!IsIconic(hwnd_) && IsWindowVisible(hwnd_) && !parked) return;
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    PositionWindow();
+}
+
 void SearchWindow::RestoreVisibilityAfterShowDesktop() {
     if (!hwnd_ || !IsWindow(hwnd_)) return;
     const bool minimized = IsIconic(hwnd_) != FALSE;
@@ -1534,6 +1591,7 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             DestroyWindow(helperHwnd_);
             helperHwnd_ = nullptr;
         }
+        RemoveShowDesktopHook();
         KillTimer(hwnd_, kCaretTimerId);
         KillTimer(hwnd_, kTrayRestoreTimerId);
         l3_.Stop();
