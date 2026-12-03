@@ -202,27 +202,6 @@ bool SupportedSource(const std::wstring& source) {
     return IsHtmlFile(path) && fs::exists(path, ec) && fs::is_regular_file(path, ec);
 }
 
-void DebugWebChildCreate(const std::wstring& text) {
-    wchar_t temp[1024]{};
-    if (GetTempPathW(1024, temp) == 0) return;
-    const std::wstring path = std::wstring(temp) + L"whaledesk-webchild-debug.txt";
-    const HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
-                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return;
-    std::string utf8;
-    const int needed = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
-                                           nullptr, 0, nullptr, nullptr);
-    if (needed > 0) {
-        utf8.resize(static_cast<std::size_t>(needed));
-        WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
-                            utf8.data(), needed, nullptr, nullptr);
-        utf8 += "\r\n";
-        DWORD written = 0;
-        WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    }
-    CloseHandle(file);
-}
-
 class WebDesktopSurfaceChild {
 public:
     WebDesktopSurfaceChild(HINSTANCE instance, LaunchOptions options)
@@ -236,14 +215,6 @@ public:
                               options_.region.bottom > options_.region.top;
         const bool sourceOk = SupportedSource(options_.source);
         if (!parentOk || !regionOk || !sourceOk) {
-            DebugWebChildCreate(L"create reject parentOk=" + std::to_wstring(parentOk) +
-                                L" parent=" + std::to_wstring(reinterpret_cast<uintptr_t>(options_.parent)) +
-                                L" regionOk=" + std::to_wstring(regionOk) +
-                                L" region=" + std::to_wstring(options_.region.left) + L"," +
-                                std::to_wstring(options_.region.top) + L"," +
-                                std::to_wstring(options_.region.right) + L"," +
-                                std::to_wstring(options_.region.bottom) +
-                                L" sourceOk=" + std::to_wstring(sourceOk) + L" source=" + options_.source);
             exitCode_ = 61;
             return false;
         }
@@ -257,8 +228,6 @@ public:
         wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
         const ATOM classAtom = RegisterClassExW(&wc);
         const DWORD classError = GetLastError();
-        DebugWebChildCreate(L"class atom=" + std::to_wstring(classAtom) + L" err=" +
-                            std::to_wstring(classError));
         if (!classAtom && classError != ERROR_CLASS_ALREADY_EXISTS) {
             exitCode_ = 62;
             return false;
@@ -285,16 +254,12 @@ public:
             desktopRect.left, desktopRect.top, width, height,
             nullptr, nullptr, instance_, this);
         if (!hwnd_) {
-            DebugWebChildCreate(L"createwindow failed err=" + std::to_wstring(GetLastError()) +
-                                L" parent=" + std::to_wstring(reinterpret_cast<uintptr_t>(options_.parent)) +
-                                L" class=" + kWebSurfaceChildClass);
             exitCode_ = 63;
             return false;
         }
         DesktopShellHost shell;
         std::wstring attachError;
         if (!shell.EnsureSurface(hwnd_, DesktopSurfaceRole::Widget, desktopRect, true, &attachError)) {
-            DebugWebChildCreate(L"attach failed: " + attachError);
             DestroyWindow(hwnd_);
             hwnd_ = nullptr;
             exitCode_ = 64;
@@ -323,16 +288,13 @@ private:
         if (message == WM_NCCREATE) {
             const auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
             self = static_cast<WebDesktopSurfaceChild*>(create->lpCreateParams);
-            DebugWebChildCreate(L"WM_NCCREATE self=" + std::to_wstring(self != nullptr));
             if (self) {
                 self->hwnd_ = window;
                 SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
             }
         }
-        const LRESULT result = self ? self->HandleMessage(message, wParam, lParam)
-                                    : DefWindowProcW(window, message, wParam, lParam);
-        if (message == WM_NCCREATE) DebugWebChildCreate(L"WM_NCCREATE result=" + std::to_wstring(result));
-        return result;
+        return self ? self->HandleMessage(message, wParam, lParam)
+                    : DefWindowProcW(window, message, wParam, lParam);
     }
 
     // wParam is named because the audio-bridge timer case reads it. It was unnamed while
@@ -341,8 +303,9 @@ private:
         switch (message) {
         case WM_NCCREATE:
             return TRUE;
+        // 网页卡片现在是可交互的:点击落在 WebView2 上,而不是穿到桌面图标。
         case WM_NCHITTEST:
-            return HTTRANSPARENT;
+            return HTCLIENT;
         case WM_ERASEBKGND:
             return 1;
         case WM_SIZE:
