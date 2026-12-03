@@ -25,6 +25,8 @@ std::string HttpGet(const wchar_t* host, const wchar_t* path) {
     HINTERNET session = WinHttpOpen(L"WhaleDesK/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) return {};
+    // 行情是在桌面渲染线程上读的;默认超时太长,断网时会把整张桌面停住。
+    WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000);
     HINTERNET connect = WinHttpConnect(session, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
     HINTERNET request = connect
         ? WinHttpOpenRequest(connect, L"GET", path, nullptr, WINHTTP_NO_REFERER,
@@ -75,11 +77,21 @@ std::string JsonNumber(std::string_view json, std::string_view key) {
 
 MusicNowPlaying CaptureMusicNowPlaying() {
     MusicNowPlaying result;
+    // 宿主回调在渲染线程上。若这个线程已经被初始化成 STA,再在这里等
+    // SMTC 的异步完成会把两边卡死;那种情况下宁可不显示,也不拖住桌面。
+    static const bool apartmentReady = [] {
+        try {
+            winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }();
+    if (!apartmentReady) {
+        result.status = L"媒体会话需要独立线程,现代理不可用";
+        return result;
+    }
     try {
-        static std::once_flag apartmentOnce;
-        std::call_once(apartmentOnce, [] {
-            try { winrt::init_apartment(winrt::apartment_type::multi_threaded); } catch (...) {}
-        });
         using namespace winrt::Windows::Media::Control;
         const auto manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
         const auto session = manager.GetCurrentSession();
