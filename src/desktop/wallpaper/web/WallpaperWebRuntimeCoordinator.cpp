@@ -101,65 +101,25 @@ std::vector<WebWallpaperRequest> DesiredRequests(HWND host, const RuntimeState& 
     const MonitorTopology topology = QueryMonitorTopology();
     if (!topology.Valid()) return requests;
 
-    // 网页组件不依赖壁纸场景:即使当前壁纸是图片/场景,启用的 WebPanel 也要有自己的网页。
-    // 区域按组件的显示器换算成宿主客户区坐标 —— 子进程用这四个数建子窗口。
-    auto appendWidgetPanels = [&] {
-        DesktopWidgetStore widgetStore;
-        std::wstring widgetError;
-        if (!widgetStore.Load(&widgetError)) return;
-        for (const auto& raw : widgetStore.Items()) {
-            const DesktopWidget widget = DesktopWidgetStore::Normalize(raw);
-            if (!widget.enabled || widget.source.wstring() != L"native:web-panel") continue;
-            const MonitorInfo* monitor = FindMonitorByStableId(topology, widget.monitorId);
-            if (!monitor) {
-                for (const auto& candidate : topology.monitors) {
-                    if (candidate.primary) { monitor = &candidate; break; }
-                }
-            }
-            if (!monitor && !topology.monitors.empty()) monitor = &topology.monitors.front();
-            if (!monitor) continue;
-            const LONG monitorWidth = monitor->desktopRect.right - monitor->desktopRect.left;
-            const LONG monitorHeight = monitor->desktopRect.bottom - monitor->desktopRect.top;
-            if (monitorWidth <= 0 || monitorHeight <= 0) continue;
-            RECT desktopRect;
-            desktopRect.left = monitor->desktopRect.left + static_cast<LONG>(std::lround(widget.x * monitorWidth));
-            desktopRect.top = monitor->desktopRect.top + static_cast<LONG>(std::lround(widget.y * monitorHeight));
-            desktopRect.right = desktopRect.left + static_cast<LONG>(std::lround(widget.width * monitorWidth));
-            desktopRect.bottom = desktopRect.top + static_cast<LONG>(std::lround(widget.height * monitorHeight));
-            WebWallpaperRequest request;
-            request.region = DesktopRectToParentClient(host, desktopRect);
-            request.source = L"https://www.bing.com";
-            request.itemId = widget.id;
-            request.muted = true;
-            if (WebWallpaperProcessSet::IsSupportedSource(request.source))
-                requests.push_back(std::move(request));
-        }
-    };
-
     if (state.layout != LayoutMode::Independent) {
-        if (_wcsicmp(state.scene.c_str(), L"web") == 0 && WebWallpaperProcessSet::IsSupportedSource(state.source)) {
-            const auto regions = DrawRegionsInHost(topology, state.layout);
-            requests.reserve(regions.size());
-            for (std::size_t i = 0; i < regions.size(); ++i) {
-                WebWallpaperRequest request;
-                request.region = regions[i];
-                request.source = state.source;
-                request.itemId = L"global-web-" + std::to_wstring(i);
-                request.muted = true;
-                requests.push_back(std::move(request));
-            }
+        if (_wcsicmp(state.scene.c_str(), L"web") != 0 || !WebWallpaperProcessSet::IsSupportedSource(state.source)) return requests;
+        const auto regions = DrawRegionsInHost(topology, state.layout);
+        requests.reserve(regions.size());
+        for (std::size_t i = 0; i < regions.size(); ++i) {
+            WebWallpaperRequest request;
+            request.region = regions[i];
+            request.source = state.source;
+            request.itemId = L"global-web-" + std::to_wstring(i);
+            request.muted = true;
+            requests.push_back(std::move(request));
         }
-        appendWidgetPanels();
         return requests;
     }
 
     WallpaperLibrary library;
     WallpaperMonitorAssignments assignments;
     std::wstring ignored;
-    if (!library.Load(&ignored) || !assignments.Load(&ignored)) {
-        appendWidgetPanels();
-        return requests;
-    }
+    if (!library.Load(&ignored) || !assignments.Load(&ignored)) return requests;
     const auto resolved = ResolveIndependentWallpapers(topology, assignments, library, GlobalFallback(state));
     for (const auto& item : resolved) {
         if (item.kind != ResolvedWallpaperKind::Web || !WebWallpaperProcessSet::IsSupportedSource(item.source.wstring())) continue;
@@ -170,7 +130,46 @@ std::vector<WebWallpaperRequest> DesiredRequests(HWND host, const RuntimeState& 
         request.muted = true;
         requests.push_back(std::move(request));
     }
-    appendWidgetPanels();
+    return requests;
+}
+
+// 桌面组件里的网页不依赖壁纸场景:启用的 WebPanel 在组件自己的矩形里
+// 起一个 WebView2 表面。区域按组件的显示器换算,再映射到表面宿主的客户区。
+std::vector<WebWallpaperRequest> WidgetWebPanelRequests(HWND parent) {
+    std::vector<WebWallpaperRequest> requests;
+    if (!parent || !IsWindow(parent)) return requests;
+    const MonitorTopology topology = QueryMonitorTopology();
+    if (!topology.Valid()) return requests;
+    DesktopWidgetStore widgetStore;
+    std::wstring widgetError;
+    if (!widgetStore.Load(&widgetError)) return requests;
+    for (const auto& raw : widgetStore.Items()) {
+        const DesktopWidget widget = DesktopWidgetStore::Normalize(raw);
+        if (!widget.enabled || widget.source.wstring() != L"native:web-panel") continue;
+        const MonitorInfo* monitor = FindMonitorByStableId(topology, widget.monitorId);
+        if (!monitor) {
+            for (const auto& candidate : topology.monitors) {
+                if (candidate.primary) { monitor = &candidate; break; }
+            }
+        }
+        if (!monitor && !topology.monitors.empty()) monitor = &topology.monitors.front();
+        if (!monitor) continue;
+        const LONG monitorWidth = monitor->desktopRect.right - monitor->desktopRect.left;
+        const LONG monitorHeight = monitor->desktopRect.bottom - monitor->desktopRect.top;
+        if (monitorWidth <= 0 || monitorHeight <= 0) continue;
+        RECT desktopRect;
+        desktopRect.left = monitor->desktopRect.left + static_cast<LONG>(std::lround(widget.x * monitorWidth));
+        desktopRect.top = monitor->desktopRect.top + static_cast<LONG>(std::lround(widget.y * monitorHeight));
+        desktopRect.right = desktopRect.left + static_cast<LONG>(std::lround(widget.width * monitorWidth));
+        desktopRect.bottom = desktopRect.top + static_cast<LONG>(std::lround(widget.height * monitorHeight));
+        WebWallpaperRequest request;
+        request.region = DesktopRectToParentClient(parent, desktopRect);
+        request.source = L"https://www.bing.com";
+        request.itemId = widget.id;
+        request.muted = true;
+        if (WebWallpaperProcessSet::IsSupportedSource(request.source))
+            requests.push_back(std::move(request));
+    }
     return requests;
 }
 
@@ -421,6 +420,8 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                 if (scope == WallpaperWebRuntimeScope::WebWallpaper) {
                     const auto desiredInHost = DesiredRequests(host, state);
                     desired = MapRequestsToParent(host, surfaceParent, desiredInHost);
+                } else {
+                    desired = WidgetWebPanelRequests(surfaceParent);
                 }
 
                 const bool changed = !SameRequests(desired, activeRequests);

@@ -48,6 +48,9 @@ using Microsoft::WRL::ComPtr;
 namespace whaledesk::wallpaper {
 namespace {
 
+// 视频组件的渲染窗口。它是原生组件 Surface 的兄弟窗口,不参与分层更新。
+constexpr wchar_t kWidgetVideoSurfaceClass[] = L"WhaleDesK.Native.WidgetVideoSurface";
+
 constexpr wchar_t kNativeHostMode[] = L"--native-widget-host";
 constexpr UINT kPauseMessage = WM_APP + 911;
 constexpr UINT kResumeMessage = WM_APP + 912;
@@ -211,6 +214,10 @@ struct NativeSlot {
     RECT region{};
     RECT desktopRegion{};
     HWND hwnd{};
+    // 视频组件不能画在分层/交换链表面上:Media Foundation 需要自己的窗口。
+    // 这里给它一个同层的兄弟窗口,盖在卡片矩形上;播放器失效时退回占位卡。
+    HWND videoWindow{};
+    std::unique_ptr<VideoWallpaperPlayer> video;
     ComPtr<ID2D1DCRenderTarget> target;
     // Non-owning view of the current paint surface. Ownership lives in the
     // mode-specific members below (DC render target for layered surfaces,
@@ -294,7 +301,6 @@ struct NativeWidgetHostApp {
     ::whaledesk::desktop::ProviderSnapshot weatherSnapshot;
     ::whaledesk::widgets::MusicNowPlaying musicNowPlaying;
     ::whaledesk::widgets::StockQuote stockQuote;
-    std::unique_ptr<VideoWallpaperPlayer> widgetVideo;
     // CAP-05:完成待办的唯一入口。注册表在这里,而不是各调用点自己调 store。
     ::whaledesk::desktop::WidgetActionRegistry taskActions;
     bool taskActionsRegistered{};
@@ -791,19 +797,12 @@ struct NativeWidgetHostApp {
                 taskSnapshot, kNativeTaskRows, NowUnixMs());
             context.tasks = &taskModel;
         }
-        if (slot.preset == NativeWidgetPreset::VideoPanel && slot.hwnd && !widgetVideo) {
-            const wchar_t* videoPath =
-                L"E:\\Games\\WhaleDesk\\docs\\hackathon\\Legacy_Desktop_DGX_Spark_Demo_CN_4m49s.mp4";
-            if (GetFileAttributesW(videoPath) != INVALID_FILE_ATTRIBUTES) {
-                widgetVideo = std::make_unique<VideoWallpaperPlayer>();
-                if (!widgetVideo->Start(slot.hwnd, videoPath)) widgetVideo.reset();
-                else {
-                    widgetVideo->SetLooping(true);
-                    widgetVideo->SetMuted(true);
-                }
+        if (slot.preset == NativeWidgetPreset::VideoPanel) {
+            if (EnsureVideoSurface(slot)) {
+                PositionVideoSurface(slot);
+                if (!paused) slot.video->Tick();
             }
         }
-        if (widgetVideo && slot.preset == NativeWidgetPreset::VideoPanel) widgetVideo->Tick();
         context.target->BeginDraw();
         PaintNativeWidgetPreset(context, slot.preset);
         const HRESULT drawResult = context.target->EndDraw();
@@ -1049,6 +1048,17 @@ struct NativeWidgetHostApp {
         return DefWindowProcW(hwnd, message, wParam, lParam);
     }
 
+    static LRESULT CALLBACK VideoSurfaceProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        if (message == WM_ERASEBKGND) {
+            RECT rect{};
+            GetClientRect(hwnd, &rect);
+            FillRect(reinterpret_cast<HDC>(wParam), &rect,
+                     static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+            return 1;
+        }
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
     bool EnsureClasses() {
         WNDCLASSEXW surface{};
         surface.cbSize = sizeof(surface);
@@ -1057,11 +1067,61 @@ struct NativeWidgetHostApp {
         surface.lpszClassName = kNativeWidgetSurfaceClass;
         surface.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         surface.hbrBackground = nullptr;
-        return RegisterClassExW(&surface) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+        const bool surfaceOk = RegisterClassExW(&surface) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+        WNDCLASSEXW video{};
+        video.cbSize = sizeof(video);
+        video.hInstance = instance;
+        video.lpfnWndProc = &NativeWidgetHostApp::VideoSurfaceProc;
+        video.lpszClassName = kWidgetVideoSurfaceClass;
+        video.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        video.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        const bool videoOk = RegisterClassExW(&video) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+        return surfaceOk && videoOk;
+    }
+
+    bool EnsureVideoSurface(NativeSlot& slot) {
+        if (slot.videoWindow && IsWindow(slot.videoWindow)) return slot.video != nullptr;
+        const wchar_t* videoPath =
+            L"E:\\Games\\WhaleDesk\\docs\\hackathon\\Legacy_Desktop_DGX_Spark_Demo_CN_4m49s.mp4";
+        if (GetFileAttributesW(videoPath) == INVALID_FILE_ATTRIBUTES) return false;
+        const int width = std::max(1, static_cast<int>(slot.region.right - slot.region.left));
+        const int height = std::max(1, static_cast<int>(slot.region.bottom - slot.region.top));
+        slot.videoWindow = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, kWidgetVideoSurfaceClass, L"",
+            WS_CHILD | WS_VISIBLE, slot.region.left, slot.region.top, width, height,
+            parent, nullptr, instance, nullptr);
+        if (!slot.videoWindow) return false;
+        slot.video = std::make_unique<VideoWallpaperPlayer>();
+        if (!slot.video->Start(slot.videoWindow, videoPath)) {
+            WriteDiagnosticsIfVideoFailed(slot);
+            slot.video.reset();
+            DestroyWindow(slot.videoWindow);
+            slot.videoWindow = nullptr;
+            return false;
+        }
+        slot.video->SetLooping(true);
+        slot.video->SetMuted(true);
+        return true;
+    }
+
+    void WriteDiagnosticsIfVideoFailed(NativeSlot& slot) {
+        const std::wstring error = slot.video ? slot.video->LastErrorText() : L"";
+        whaledesk::log::Warn(L"WidgetHost", L"视频组件启动失败: " + error);
+    }
+
+    void PositionVideoSurface(NativeSlot& slot) {
+        if (!slot.videoWindow || !IsWindow(slot.videoWindow)) return;
+        const int width = std::max(1, static_cast<int>(slot.region.right - slot.region.left));
+        const int height = std::max(1, static_cast<int>(slot.region.bottom - slot.region.top));
+        SetWindowPos(slot.videoWindow, HWND_TOP, slot.region.left, slot.region.top, width, height,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
     void DestroySlot(NativeSlot& slot) {
         if (slot.hwnd && IsWindow(slot.hwnd)) LogSlot(whaledesk::log::Level::Info, L"销毁组件 Surface", slot);
+        slot.video.reset();
+        if (slot.videoWindow && IsWindow(slot.videoWindow)) DestroyWindow(slot.videoWindow);
+        slot.videoWindow = nullptr;
         ReleaseLayerSurface(slot);
         if (slot.hwnd && IsWindow(slot.hwnd)) DestroyWindow(slot.hwnd);
         slot.hwnd = nullptr;
@@ -1279,6 +1339,13 @@ struct NativeWidgetHostApp {
         paused = value;
         whaledesk::log::Info(L"WidgetHost", value ? L"组件刷新已暂停，Surface 保持显示"
                                                   : L"组件刷新已恢复");
+        for (const auto& slot : slots) {
+            if (slot && slot->video) {
+                slot->video->SetPaused(value);
+                if (slot->videoWindow && IsWindow(slot->videoWindow))
+                    ShowWindow(slot->videoWindow, value ? SW_HIDE : SW_SHOWNOACTIVATE);
+            }
+        }
         if (!value) {
             for (const auto& slot : slots) {
                 if (!slot || !slot->hwnd || !IsWindow(slot->hwnd)) continue;
