@@ -1,0 +1,157 @@
+{
+  "schema": 1,
+  "id": "scene://framework-desk",
+  "kind": "wallpaper",
+  "profile": "wallpaper",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://root/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://sky",
+      "name": "Sky",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://sky/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "parallaxDepth", "type": "vec2", "default": [36.0, 24.0]}
+          ]
+        },
+        {
+          "id": "component://sky/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "materialId", "type": "string", "default": "material://sky"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://window",
+      "name": "Clipped glow",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://window/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "clipRect", "type": "vec4", "default": [0.18, 0.22, 0.64, 0.46]},
+            {"name": "parallaxDepth", "type": "vec2", "default": [80.0, 48.0]}
+          ]
+        },
+        {
+          "id": "component://window/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.55},
+            {"name": "cornerRadius", "type": "float", "default": 28.0},
+            {"name": "materialId", "type": "string", "default": "material://glow"}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://sky",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.05, 0.08, 0.18, 1.0]}
+      ],
+      "textures": []
+    },
+    {
+      "id": "material://glow",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.45, 0.72, 1.0, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0},
+    {"id": "input://pointer/x", "type": "float", "default": 0.5},
+    {"id": "input://pointer/y", "type": "float", "default": 0.5},
+    {"id": "input://audio/bass", "type": "float", "default": 0.0}
+  ],
+  "bindings": [
+    {
+      "id": "binding://glow-bass",
+      "sourceKind": "input",
+      "sourceId": "input://audio/bass",
+      "target": {
+        "componentId": "component://window/sprite",
+        "propertyName": "opacity"
+      },
+      "scale": 0.45,
+      "offset": 0.35
+    }
+  ],
+  "animations": [
+    {
+      "id": "animation://framework-desk/sky-breathe",
+      "enabled": true,
+      "duration": 8.0,
+      "loop": "pingPong",
+      "target": {
+        "componentId": "component://sky/sprite",
+        "propertyName": "opacity"
+      },
+      "keyframes": [
+        {"time": 0.0, "value": 0.82, "easing": "easeInOut"},
+        {"time": 8.0, "value": 1.0, "easing": "easeInOut"}
+      ]
+    }
+  ],
+  "particleEmitters": [
+    {
+      "id": "particle://framework-desk/rain",
+      "enabled": true,
+      "mode": "rain",
+      "analyticCount": 90,
+      "analyticSpeed": 0.62,
+      "analyticOpacity": 0.7,
+      "analyticColor": [0.75, 0.86, 1.0, 0.85]
+    },
+    {
+      "id": "particle://framework-desk/snow",
+      "enabled": true,
+      "mode": "snow",
+      "analyticCount": 28,
+      "analyticSpeed": 0.1,
+      "analyticOpacity": 0.55,
+      "analyticColor": [0.94, 0.96, 1.0, 0.9]
+    }
+  ]
+}

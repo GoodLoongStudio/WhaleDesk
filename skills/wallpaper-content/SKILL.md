@@ -112,6 +112,13 @@ scene.json 里已经能写 spatial:"3d"、lights[]、fog[],产品也会正常校
 - 按主流 16:9 与 21:9 考虑,内容不假设单一显示器尺寸。
 - 不假设固定显示器数量;多显示器启停不得让壁纸状态错乱。
 
+【这一版已经能写、播放器会执行的常用手段】
+- transform.parallaxDepth:vec2,单位是指针从屏幕一边到另一边时图层移动的像素。0 表示不动。只读指针位置,不抢点击。
+- transform.clipRect:vec4,x,y,width,height,相对画面的 0..1。D2D 会裁到这块里;完全裁出画面的节点不画。D3D11 整场景绘制还没接裁切,不要靠它在 D3D11 上出效果。
+- particleEmitters.mode:除了 simulated / sparkle / cometTrail / petalFall,还可以写 rain 或 snow。这两种用 analyticCount、analyticSpeed、analyticOpacity、analyticColor,不走模拟粒子的生命周期字段。
+- 指针视差、音频绑定、时间线、纯色精灵、D3D11 后处理,仍然按下面的旧规则写。
+- 遮罩、混合模式、深度图、局部形变、3D、骨骼、物理:还不能生成。用户要这些时说明暂不支持,用多层视差、裁切和粒子代替。
+
 【Scene 组件:哪些真的会画出来】
 scene.json 的 components[].kind 有 10 种,但**不是每一种都有渲染器**。选型前先看这一张:
 
