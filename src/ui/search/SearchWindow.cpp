@@ -2306,9 +2306,12 @@ void SearchWindow::Draw() {
                 const float dy = mi.rcMonitor.top + offY - wr.top;
                 Microsoft::WRL::ComPtr<ID2D1DeviceContext> deviceCtx;
                 if (SUCCEEDED(renderTarget_.As(&deviceCtx))) {
-                    deviceCtx->DrawImage(
-                        wallpaperGlassBitmap_.Get(),
-                        D2D1::RectF(dx, dy, dx + drawW, dy + drawH));
+                    Microsoft::WRL::ComPtr<ID2D1Image> image;
+                    if (SUCCEEDED(wallpaperGlassBitmap_.As(&image))) {
+                        deviceCtx->DrawImage(
+                            image.Get(),
+                            D2D1::RectF(dx, dy, dx + drawW, dy + drawH));
+                    }
                 }
             }
         }
