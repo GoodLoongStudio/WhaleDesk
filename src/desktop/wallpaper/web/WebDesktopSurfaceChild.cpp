@@ -1,5 +1,6 @@
 #include "whaledesk/WebDesktopSurfaceChild.h"
 #include "whaledesk/AppPaths.h"
+#include "whaledesk/DesktopShellHost.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/WallpaperWebAudioEnvelope.h"
 
@@ -266,13 +267,23 @@ public:
         const LONG width = options_.region.right - options_.region.left;
         const LONG height = options_.region.bottom - options_.region.top;
         const DWORD exStyle = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT;
+        // 跨进程 CreateWindowEx(WS_CHILD, 另一个进程的父窗口) 在这台机器上返回 NULL
+        // 且 WM_NCCREATE 都不会发。桌面壳的既有约定是:先建顶层窗口,再让
+        // DesktopShellHost 做唯一一次 SetParent/WS_CHILD 事务。
+        POINT origin{0, 0};
+        if (!ClientToScreen(options_.parent, &origin)) {
+            exitCode_ = 63;
+            return false;
+        }
+        const RECT desktopRect{origin.x + options_.region.left, origin.y + options_.region.top,
+                               origin.x + options_.region.right, origin.y + options_.region.bottom};
         hwnd_ = CreateWindowExW(
             exStyle,
             kWebSurfaceChildClass,
             options_.token.c_str(),
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-            options_.region.left, options_.region.top, width, height,
-            options_.parent, nullptr, instance_, this);
+            WS_POPUP | WS_CLIPSIBLINGS,
+            desktopRect.left, desktopRect.top, width, height,
+            nullptr, nullptr, instance_, this);
         if (!hwnd_) {
             DebugWebChildCreate(L"createwindow failed err=" + std::to_wstring(GetLastError()) +
                                 L" parent=" + std::to_wstring(reinterpret_cast<uintptr_t>(options_.parent)) +
@@ -280,10 +291,13 @@ public:
             exitCode_ = 63;
             return false;
         }
-        if (!SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA)) {
-            DebugWebChildCreate(L"layered failed err=" + std::to_wstring(GetLastError()));
-            exitCode_ = 64;
+        DesktopShellHost shell;
+        std::wstring attachError;
+        if (!shell.EnsureSurface(hwnd_, DesktopSurfaceRole::Widget, desktopRect, true, &attachError)) {
+            DebugWebChildCreate(L"attach failed: " + attachError);
             DestroyWindow(hwnd_);
+            hwnd_ = nullptr;
+            exitCode_ = 64;
             return false;
         }
 

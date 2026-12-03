@@ -1232,6 +1232,8 @@ struct NativeWidgetHostApp {
             const DesktopWidget widget = DesktopWidgetStore::Normalize(raw);
             NativeWidgetPreset preset{};
             if (!widget.enabled || widget.kind != DesktopWidgetKind::Native || !ParseNativePreset(widget.source.wstring(), &preset)) continue;
+            // 网页组件由 WebView2 表面自己画,不再为它建一张占位卡;否则卡片会盖住网页。
+            if (preset == NativeWidgetPreset::WebPanel) continue;
             if (preset == NativeWidgetPreset::WeatherGlass && !weatherStarted) {
                 weatherService.Start(messageWindow, kWeatherUpdatedMessage);
                 weatherStarted = true;
