@@ -55,6 +55,7 @@ struct LaunchOptions {
     RECT region{};
     std::wstring source;
     std::wstring token;
+    std::wstring itemId;
     bool muted{true};
 };
 
@@ -189,6 +190,7 @@ std::optional<LaunchOptions> ParseLaunchOptions() {
 
     options.source = *source;
     options.token = *token;
+    if (const auto itemId = ArgValue(args, L"--item-id")) options.itemId = *itemId;
     const auto muted = ArgValue(args, L"--muted");
     options.muted = !muted || *muted != L"0";
     return options;
@@ -259,7 +261,12 @@ public:
         }
         DesktopShellHost shell;
         std::wstring attachError;
-        if (!shell.EnsureSurface(hwnd_, DesktopSurfaceRole::Widget, desktopRect, true, &attachError)) {
+        // 同一个子进程既服务整屏 Web 壁纸,也服务桌面上的网页卡片:
+        // 卡片属于组件带,壁纸属于壁纸层,层级不能混。
+        const DesktopSurfaceRole role = StartsWithInsensitive(options_.itemId, L"widget-")
+                                             ? DesktopSurfaceRole::Widget
+                                             : DesktopSurfaceRole::Wallpaper;
+        if (!shell.EnsureSurface(hwnd_, role, desktopRect, true, &attachError)) {
             DestroyWindow(hwnd_);
             hwnd_ = nullptr;
             exitCode_ = 64;
