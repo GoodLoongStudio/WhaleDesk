@@ -329,13 +329,31 @@ struct WallpaperWebRuntimeCoordinator::Impl {
             }
         };
 
+        auto writeWebDiagnostics = [](const std::wstring& value) {
+            const fs::path path = WallpaperConfigPath();
+            WritePrivateProfileStringW(L"Diagnostics", L"WidgetWebRuntime", value.c_str(), path.c_str());
+        };
+
         auto startRequests = [&](ULONGLONG now, bool recovery) {
             surfaces.Stop();
             if (activeRequests.empty()) {
                 resetRecovery();
-                if (scope == WallpaperWebRuntimeScope::Widgets) syncWidgetHosts();
+                if (scope == WallpaperWebRuntimeScope::Widgets) {
+                    writeWebDiagnostics(L"desired=0");
+                    syncWidgetHosts();
+                }
                 else WriteDiagnostics(scope, L"未启用 Web 壁纸");
                 return true;
+            }
+            if (scope == WallpaperWebRuntimeScope::Widgets) {
+                std::wstring probe = L"desired=" + std::to_wstring(activeRequests.size());
+                if (!activeRequests.empty()) {
+                    const auto& r = activeRequests.front().region;
+                    probe += L" first=" + std::to_wstring(r.left) + L"," + std::to_wstring(r.top) + L"," +
+                             std::to_wstring(r.right) + L"," + std::to_wstring(r.bottom) +
+                             L" source=" + activeRequests.front().source;
+                }
+                writeWebDiagnostics(probe);
             }
             if (!surfaceParent || !IsWindow(surfaceParent)) {
                 WriteDiagnostics(scope, scope == WallpaperWebRuntimeScope::Widgets
@@ -347,6 +365,7 @@ struct WallpaperWebRuntimeCoordinator::Impl {
             if (!surfaces.Start(surfaceParent, activeRequests)) {
                 nextRecovery = now + kRecoveryCooldownMs;
                 healthySince = 0;
+                if (scope == WallpaperWebRuntimeScope::Widgets) writeWebDiagnostics(L"start-failed: " + surfaces.LastErrorText());
                 WriteDiagnostics(scope, (scope == WallpaperWebRuntimeScope::Widgets
                     ? L"Widget runtime 启动失败：" : L"Web runtime 启动失败：") + surfaces.LastErrorText());
                 return false;
