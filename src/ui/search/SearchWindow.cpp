@@ -43,6 +43,7 @@ constexpr int kFirstRunTimerId = 3;
 // 任务栏重建后托盘图标的延迟重试。见 WhaleSearchIsolationPolicy。
 constexpr int kTrayRestoreTimerId = 4;
 constexpr int kBandRepositionTimerId = 5;  // one-shot: re-position after SetParent settles
+constexpr int kShowDesktopGuardTimerId = 6;
 // T03 搜索带:隐形 helper 顶层窗类名由 WhaleSearchBandPolicy 共享(T04 起它
 // 还是跨进程 IPC/激活的唯一接触点,ContentCreatorBridge 与 main.cpp 同用)。
 // 带探针:每 4 个 caret tick(约 2.1s)轻探一次,避免每个 530ms tick 做
@@ -1032,40 +1033,15 @@ bool SearchWindow::AddTray() {
 // 若 SetForegroundWindow 抢焦点会打断用户,反而糟糕。
 void SearchWindow::RestoreVisibilityAfterShowDesktop() {
     if (!hwnd_ || !IsWindow(hwnd_)) return;
-    // 带模式本应结构性免疫 Win+D。真机上显示桌面仍会把这扇窗收走,所以带模式
-    // 不再短路:被最小化或藏起来就立刻拉回来,不抢焦点。
-
-    const HWND desktop = FindWindowW(L"Progman", nullptr);
-    bool desktopForeground = false;
-    if (desktop && IsWindow(desktop)) {
-        // 桌面层本身通常不是(GetForegroundWindow 返回的是桌面的子窗口或 NULL)。
-        // Win+D 后前台窗口属于 explorer.exe 的 Progman/WorkerW 进程。
-        HWND foreground = GetForegroundWindow();
-        if (foreground && IsWindow(foreground)) {
-            DWORD fgPid = 0;
-            GetWindowThreadProcessId(foreground, &fgPid);
-            DWORD desktopPid = 0;
-            GetWindowThreadProcessId(desktop, &desktopPid);
-            desktopForeground = (fgPid != 0 && fgPid == desktopPid);
-        }
-    }
     const bool minimized = IsIconic(hwnd_) != FALSE;
     const bool isVisible = IsWindowVisible(hwnd_) != FALSE;
 
-    const search_isolation::VisibilityRestoreInput decisionInput{
-        .systemShowDesktop = search_isolation::IsShowDesktopSignature(
-            minimized || !isVisible, desktopForeground, exiting_),
-        .appExiting = exiting_,
-        .minimized = minimized,
-        .hidden = !isVisible,
-    };
+    // 这扇窗没有最小化按钮。Win+D 会把它收到 (-32000,-32000),签名检测经常
+    // 赶不上前台变化,于是要再按一次 Win+D 才出现。只要被最小化或藏起来,立刻拉回。
+    if (exiting_ || (!minimized && isVisible)) return;
 
-    if (!search_isolation::ShouldRestoreVisibility(decisionInput)) return;
-
-    // SW_SHOWNORMAL 同时解除最小化;重钉普通顶层,全程不抢焦点。签名检测与
-    // SW_SHOWNORMAL 逻辑保持不动 —— "不被 Win+D 影响"靠本恢复机制
-    // (2026-12-01 用户决策),不靠 TOPMOST。
-    ShowWindow(hwnd_, SW_SHOWNORMAL);
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    PositionWindow();
     ReanchorZOrder();
     whaledesk::log::Info(
         L"SearchWindow",
@@ -1378,6 +1354,14 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             RestoreTrayAfterTaskbarRebuild();
             return 0;
         }
+        if (wParam == kShowDesktopGuardTimerId) {
+            KillTimer(hwnd_, kShowDesktopGuardTimerId);
+            if (!exiting_ && (IsIconic(hwnd_) || !IsWindowVisible(hwnd_))) {
+                ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+                PositionWindow();
+            }
+            return 0;
+        }
         if (wParam == kBandRepositionTimerId) {
             KillTimer(hwnd_, kBandRepositionTimerId);
             PositionWindow();
@@ -1462,14 +1446,24 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         ReanchorZOrder();
         return 0;
 
+    case WM_SYSCOMMAND:
+        // 搜索框不是可最小化窗口。Win+D 会发 SC_MINIMIZE,直接吃掉。
+        if (!exiting_ && (wParam & 0xFFF0) == SC_MINIMIZE) return 0;
+        break;
+
     case WM_WINDOWPOSCHANGING: {
-        // Win+D / 显示桌面会给无任务栏按钮的工具窗发 SWP_HIDEWINDOW。用户要求
-        // 搜索框不要被这次操作藏起来,这里直接拒绝隐藏。退出时不拦。
+        // Win+D 不一定带 SWP_HIDEWINDOW。更常见的是把窗口挪到 (-32000,-32000),
+        // 再按一次才挪回来。这两种都拒绝,窗口留在原位,视觉上不受影响。
         auto* pos = reinterpret_cast<WINDOWPOS*>(lParam);
-        if (pos && hwnd_ && !exiting_ && IsWindowVisible(hwnd_) &&
-            (pos->flags & SWP_HIDEWINDOW) != 0) {
-            pos->flags &= ~static_cast<UINT>(SWP_HIDEWINDOW);
-            pos->flags |= SWP_SHOWWINDOW;
+        if (pos && hwnd_ && !exiting_) {
+            const bool hiding = (pos->flags & SWP_HIDEWINDOW) != 0;
+            const bool iconic = (pos->flags & SWP_NOMOVE) == 0 &&
+                                (pos->x <= -32000 || pos->y <= -32000);
+            if (hiding || iconic) {
+                pos->flags &= ~static_cast<UINT>(SWP_HIDEWINDOW);
+                pos->flags |= SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                SetTimer(hwnd_, kShowDesktopGuardTimerId, 1, nullptr);
+            }
         }
         break;
     }
@@ -1478,7 +1472,8 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         // Win+D(显示桌面)会把无 owner 的 TOOLWINDOW 一起最小化。收到
         // SIZE_MINIMIZED 时判断是否为系统级显示桌面,是则自动恢复。
         if (wParam == SIZE_MINIMIZED) {
-            RestoreVisibilityAfterShowDesktop();
+            ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+            PositionWindow();
             return 0;
         }
         ResizeRenderTarget(LOWORD(lParam), HIWORD(lParam));
