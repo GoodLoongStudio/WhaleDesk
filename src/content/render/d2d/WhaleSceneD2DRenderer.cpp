@@ -153,8 +153,8 @@ NodeTransformState ReadTransformState(
     const Vec2 parallaxDepth = ReadVec2(
         runtime.GetProperty(PropertyAddress{transform->id, L"parallaxDepth"}), {});
     if (parallaxDepth.x != 0.0 || parallaxDepth.y != 0.0) {
-        const double pointerX = ReadFloat(runtime.GetInput(whaledesk::kPointerX), 0.5);
-        const double pointerY = ReadFloat(runtime.GetInput(whaledesk::kPointerY), 0.5);
+        const double pointerX = ReadFloat(runtime.GetInput(inputbus::kPointerX), 0.5);
+        const double pointerY = ReadFloat(runtime.GetInput(inputbus::kPointerY), 0.5);
         state.position = ApplyPointerParallax(state.position, parallaxDepth, pointerX, pointerY);
     }
 
