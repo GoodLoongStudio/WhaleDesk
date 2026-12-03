@@ -2308,9 +2308,11 @@ void SearchWindow::Draw() {
                 if (SUCCEEDED(renderTarget_.As(&deviceCtx))) {
                     Microsoft::WRL::ComPtr<ID2D1Image> image;
                     if (SUCCEEDED(wallpaperGlassBitmap_.As(&image))) {
-                        deviceCtx->DrawImage(
-                            image.Get(),
-                            D2D1::RectF(dx, dy, dx + drawW, dy + drawH));
+                        // DrawImage 只接受目标原点(Point2F),缩放用 transform。
+                        // 变换后原点要除以 scale 才是图空间的对应点。
+                        deviceCtx->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale));
+                        deviceCtx->DrawImage(image.Get(), D2D1::Point2F(dx / scale, dy / scale));
+                        deviceCtx->SetTransform(D2D1::Matrix3x2F::Identity());
                     }
                 }
             }
