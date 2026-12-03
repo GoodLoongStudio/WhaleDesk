@@ -1805,10 +1805,13 @@ void SearchWindow::SetStatus(std::wstring title, std::wstring subtitle) {
 
 void SearchWindow::ApplySearchWindowRegion() {
     if (!hwnd_ || !IsWindow(hwnd_)) return;
-    // mode 0(顶层分层)与 mode 1 的 DComp alpha 路径:圆角由 D2D 逐像素
-    // alpha 绘制,窗口区域必须清空,否则锯齿硬切会盖掉抗锯齿边缘。
-    // 只有 IGNORE 兜底(矩形不透明后台缓冲)才用窗口区域把四角还给壁纸。
-    if (renderMode_ != 1 || compositionAlpha_) {
+    // mode 0(顶层分层):圆角由 D2D 逐像素 alpha 绘制,窗口区域必须清空,
+    // 否则锯齿硬切会盖掉抗锯齿边缘。
+    // mode 1(桌面带子窗口):这台机器的 DXGI 对子窗口 swapchain 不支持
+    // PREMULTIPLIED(DXGI_ERROR_UNSUPPORTED),只能用 IGNORE 画不透明像素;
+    // IGNORE 的矩形后台缓冲四角必须用窗口区域还给壁纸,否则是一条直角矩形。
+    // 这是 Win+D 免疫(进带)的代价,圆角半径与绘制的 28px 药丸对齐。
+    if (renderMode_ != 1) {
         SetWindowRgn(hwnd_, nullptr, TRUE);
         return;
     }
@@ -1889,70 +1892,24 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     descriptor.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     descriptor.BufferCount = 2;
     descriptor.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-
-    // 首选 DirectComposition:alpha 混合 swapchain 只能用
-    // CreateSwapChainForComposition 创建(CreateSwapChainForHwnd 会返回
-    // DXGI_ERROR_UNSUPPORTED 0x887A0001)。再把 swapchain 作为 visual 的内容
-    // 绑定到本进程 HWND —— CreateTargetForHwnd 明确支持子窗口,且不改窗口层级,
-    // 因此 Win+D 免疫(桌面带子窗口)保留。D2D 逐像素 alpha 圆角终于能上屏,
-    // 轮廓只有一个 owner,半透明白让壁纸隐约透出(轻微毛玻璃)。
-    descriptor.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-    hr = factory->CreateSwapChainForComposition(
-        d3dDevice_.Get(), &descriptor, nullptr, swapChain_.GetAddressOf());
-    if (SUCCEEDED(hr)) {
-        hr = DCompositionCreateDevice2(
-            dxgiDevice_.Get(), IID_PPV_ARGS(compositionDevice_.GetAddressOf()));
-    }
-    if (SUCCEEDED(hr)) {
-        // topmost=FALSE:visual 画在本窗口直接绘制内容之上、子窗口之下;
-        // 搜索框的输入 EDIT 是子窗口,放在其上层才能拿到点击/焦点。
-        hr = compositionDevice_->CreateTargetForHwnd(
-            hwnd_, FALSE, compositionTarget_.GetAddressOf());
-    }
-    if (SUCCEEDED(hr)) {
-        hr = compositionDevice_->CreateVisual(compositionVisual_.GetAddressOf());
-    }
-    if (SUCCEEDED(hr)) {
-        hr = compositionVisual_->SetContent(swapChain_.Get());
-    }
-    if (SUCCEEDED(hr)) {
-        hr = compositionTarget_->SetRoot(compositionVisual_.Get());
-    }
-    if (SUCCEEDED(hr)) {
-        hr = compositionDevice_->Commit();
-    }
-    if (SUCCEEDED(hr)) {
-        compositionAlpha_ = true;
-        log::Info(L"SearchWindow",
-                  L"桌面带子窗口已启用 DirectComposition 半透明圆角(alpha 混合)。");
-    }
-
+    // 这台机器的桌面带子窗口上 PREMULTIPLIED swapchain 创建直接失败
+    // (DXGI_ERROR_UNSUPPORTED = -2005270527),像素完全不上屏、只剩壁纸透出。
+    // 组件(ContentWidgetHost)在 raised Progman 上用的就是 IGNORE,能稳定画出
+    // 像素;alpha 由窗口区域(ApplySearchWindowRegion)还给壁纸。
+    descriptor.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    hr = factory->CreateSwapChainForHwnd(
+        d3dDevice_.Get(), hwnd_, &descriptor, nullptr, nullptr, swapChain_.GetAddressOf());
     if (FAILED(hr)) {
-        // 兜底:这台机器/驱动若不支持 DComp alpha,回到能稳定画像素的
-        // IGNORE ForHwnd + 窗口区域圆角(功能正确,圆角为硬件裁剪)。
-        log::Warn(L"SearchWindow",
-                  L"DirectComposition alpha 路径失败,退回 IGNORE swapchain, HRESULT=" +
-                      std::to_wstring(static_cast<long>(hr)));
-        compositionAlpha_ = false;
-        compositionVisual_.Reset();
-        compositionTarget_.Reset();
-        compositionDevice_.Reset();
-        swapChain_.Reset();
-        descriptor.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        descriptor.BufferCount = 1;
+        descriptor.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
         hr = factory->CreateSwapChainForHwnd(
             d3dDevice_.Get(), hwnd_, &descriptor, nullptr, nullptr,
             swapChain_.GetAddressOf());
-        if (FAILED(hr)) {
-            descriptor.BufferCount = 1;
-            descriptor.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-            hr = factory->CreateSwapChainForHwnd(
-                d3dDevice_.Get(), hwnd_, &descriptor, nullptr, nullptr,
-                swapChain_.GetAddressOf());
-        }
     }
     if (FAILED(hr)) {
         log::Error(L"SearchWindow",
-                   L"swapchain 创建失败, HRESULT=" + std::to_wstring(static_cast<long>(hr)));
+                   L"CreateSwapChainForHwnd 失败, HRESULT=" +
+                       std::to_wstring(static_cast<long>(hr)));
         ReleaseLayerSurface();
         return false;
     }
@@ -2077,11 +2034,6 @@ bool SearchWindow::EnsureLayerSurface(UINT width, UINT height) {
 void SearchWindow::ReleaseLayerSurface() {
     // 延迟销毁的 device context 会卡住下一次重建:先 Flush 再逆序释放。
     if (renderMode_ == 1 && deviceContext_) deviceContext_->Flush();
-    // DComp 逆序释放:visual -> target -> device -> swapchain,先清树再断设备。
-    compositionVisual_.Reset();
-    compositionTarget_.Reset();
-    compositionDevice_.Reset();
-    compositionAlpha_ = false;
     targetBitmap_.Reset();
     deviceContext_.Reset();
     d2dDevice_.Reset();
@@ -2204,12 +2156,12 @@ void SearchWindow::Draw() {
     renderTarget_->BeginDraw();
     renderTarget_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     renderTarget_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    // alpha 路径(mode 0 分层 / mode 1 DComp)清成全透明,靠 D2D 逐像素
-    // alpha 做圆角;IGNORE 兜底忽略 alpha,清成透明会变黑带,用浅色。
-    const bool perPixelAlpha = renderMode_ == 0 || compositionAlpha_;
-    renderTarget_->Clear(perPixelAlpha
-                             ? D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f)
-                             : D2D1::ColorF(0.96f, 0.97f, 0.99f, 1.0f));
+    // mode 1 的 IGNORE swapchain 忽略 alpha:清成透明黑会是一条黑带。
+    // 清成浅色,圆角区域外的部分由窗口区域还给壁纸。mode 0 分层窗口
+    // 必须清成透明,靠 D2D 的像素 alpha 做圆角。
+    renderTarget_->Clear(renderMode_ == 1
+                             ? D2D1::ColorF(0.96f, 0.97f, 0.99f, 1.0f)
+                             : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
 
     const float width = static_cast<float>(widthPx);
     const float height = static_cast<float>(heightPx);
@@ -2230,11 +2182,12 @@ void SearchWindow::Draw() {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> accentBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> dividerBrush;
 
-    // alpha 路径用抗锯齿的半透明白,壁纸从玻璃里隐约透出(轻微毛玻璃);
-    // IGNORE 兜底把半透明合成成灰条,只能用实色。
-    const float glass = perPixelAlpha ? 0.58f : 1.0f;
-    const float glassHover = perPixelAlpha ? 0.66f : 1.0f;
-    const float glassFocus = perPixelAlpha ? 0.72f : 1.0f;
+    // mode 1 的 IGNORE swapchain 把半透明白合成成灰条,用实色保证是一块
+    // 能看见、能点中的搜索框;圆角由窗口区域裁出。mode 0 分层窗口用
+    // 抗锯齿的半透明白,壁纸从玻璃里透出来。
+    const float glass = renderMode_ == 1 ? 1.0f : 0.58f;
+    const float glassHover = renderMode_ == 1 ? 1.0f : 0.66f;
+    const float glassFocus = renderMode_ == 1 ? 1.0f : 0.72f;
     renderTarget_->CreateSolidColorBrush(
         D2D1::ColorF(D2D1::ColorF::White, glass), defaultFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(

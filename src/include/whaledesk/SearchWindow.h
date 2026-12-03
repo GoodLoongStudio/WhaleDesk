@@ -17,7 +17,6 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <dxgi1_2.h>
-#include <dcomp.h>
 #include <wrl/client.h>
 #include <string>
 #include <vector>
@@ -172,14 +171,6 @@ private:
     Microsoft::WRL::ComPtr<ID2D1DeviceContext> deviceContext_;
     Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> targetBitmap_;
-    // B-real(2026-12-03):桌面带子窗口上的 alpha 混合不能走 CreateSwapChainForHwnd
-    // (DXGI 硬规则,返回 0x887A0001)。用 composition swapchain + DirectComposition
-    // 把逐像素 alpha 的圆角合成到本进程 HWND;子窗口同样支持(CreateTargetForHwnd)。
-    // 窗口层级不变 => Win+D 免疫(桌面子窗口)保留。
-    Microsoft::WRL::ComPtr<IDCompositionDesktopDevice> compositionDevice_;
-    Microsoft::WRL::ComPtr<IDCompositionTarget> compositionTarget_;
-    Microsoft::WRL::ComPtr<IDCompositionVisual> compositionVisual_;
-    bool compositionAlpha_{false};  // true = DComp premultiplied 路径已就绪
 
     Microsoft::WRL::ComPtr<IDWriteFactory> writeFactory_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> inputFormat_;
