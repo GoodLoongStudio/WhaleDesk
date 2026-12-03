@@ -3,10 +3,9 @@
 // WALL-01 裁切矩形几何:节点局部 clipRect → 画布空间交叠 AABB 的纯几何裁决。
 //
 // 为什么是纯逻辑先行:场景模型接受任意自由属性(ParseProperties 不设白名单),
-// 所以场景文件今天就可以声明 clipRect —— 而两个渲染器都会静默忽略它。这与现有
-// "声明了未消费"的宽容行为一致;本轮只交付几何裁决,渲染器接线(D2D 的
-// PushLayer / D3D11 的 scissor)是后续切片,到时两个后端直接消费本模块的结论,
-// 不会各自发明一份几何。
+// 场景在 transform 上声明 vec4 clipRect(x, y, width, height;z=宽, w=高)。
+// D2D 后端按本模块的交叠结果做轴对齐裁切;没声明则不裁,和改动前一致。
+// D3D11 仍是整场景一次绘制,scissor 接线留在下一刀,不在这里另写一套几何。
 //
 // 语义:
 //   · rect 是节点局部归一化 x,y,w,h;y 向下为正,与 D2D 像素空间一致;
@@ -117,6 +116,12 @@ inline bool ResolveClipRect(const ClipRectQuery& query,
         intersection->height = height;
     }
     return true;
+}
+
+// transform.clipRect 用已有 vec4:x,y,z,w = x,y,width,height。
+// 不用新属性类型,这样旧包加载器不用改。
+inline ClipRectField ClipRectFromVec4(const Vec4& value) noexcept {
+    return ClipRectField{value.x, value.y, value.z, value.w};
 }
 
 } // namespace whaledesk::content

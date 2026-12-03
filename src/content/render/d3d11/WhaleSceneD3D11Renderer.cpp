@@ -1,6 +1,8 @@
 #include "whaledesk/WhaleSceneD3D11Renderer.h"
 
 #include "whaledesk/WhaleAnchorPolicy.h"
+#include "whaledesk/WhaleInputBus.h"
+#include "whaledesk/WhaleLayerParallax.h"
 #include "whaledesk/WhaleAssetDatabase.h"
 #include "whaledesk/WhaleAnalyticParticleField.h"
 #include "whaledesk/WhaleContentPackage.h"
@@ -61,6 +63,10 @@ std::uint64_t ParticleGpuInstanceCapacity(const ParticleEmitterDefinition& emitt
         return std::min(emitter.analyticCount, limits.maxSparkles);
     if (emitter.mode == ParticleEmitterMode::PetalFall)
         return std::min(emitter.analyticCount, limits.maxPetals);
+    if (emitter.mode == ParticleEmitterMode::Rain)
+        return std::min(emitter.analyticCount, limits.maxRain);
+    if (emitter.mode == ParticleEmitterMode::Snow)
+        return std::min(emitter.analyticCount, limits.maxSnow);
     if (emitter.mode == ParticleEmitterMode::CometTrail) {
         const std::uint64_t comets = std::min(emitter.analyticCount, limits.maxComets);
         // Each comet can produce maxTrailSteps ellipse samples. Its head can also
@@ -190,6 +196,13 @@ NodeTransformState ReadTransformState(
     state.anchor = NormalizeAnchor(
         ReadVec2(runtime.GetProperty(PropertyAddress{transform->id, L"anchor"}), kDefaultAnchor));
     state.hasAnchorPivot = state.anchor.x != kDefaultAnchorX || state.anchor.y != kDefaultAnchorY;
+    const Vec2 parallaxDepth = ReadVec2(
+        runtime.GetProperty(PropertyAddress{transform->id, L"parallaxDepth"}), {});
+    if (parallaxDepth.x != 0.0 || parallaxDepth.y != 0.0) {
+        const double pointerX = ReadFloat(runtime.GetInput(kPointerX), 0.5);
+        const double pointerY = ReadFloat(runtime.GetInput(kPointerY), 0.5);
+        state.position = ApplyPointerParallax(state.position, parallaxDepth, pointerX, pointerY);
+    }
     state.position.x = std::clamp(state.position.x, -1000000.0, 1000000.0);
     state.position.y = std::clamp(state.position.y, -1000000.0, 1000000.0);
     state.scale.x = std::clamp(state.scale.x, -64.0, 64.0);

@@ -46,7 +46,9 @@ void Tint(Color4* color, const Color4& base, double alphaScale) {
 bool IsAnalyticEmitterMode(ParticleEmitterMode mode) noexcept {
     return mode == ParticleEmitterMode::Sparkle ||
            mode == ParticleEmitterMode::CometTrail ||
-           mode == ParticleEmitterMode::PetalFall;
+           mode == ParticleEmitterMode::PetalFall ||
+           mode == ParticleEmitterMode::Rain ||
+           mode == ParticleEmitterMode::Snow;
 }
 
 std::vector<AnalyticParticleSample> EvaluateAnalyticParticleField(
@@ -130,6 +132,35 @@ std::vector<AnalyticParticleSample> EvaluateAnalyticParticleField(
         return samples;
     }
 
+    if (emitter.mode == ParticleEmitterMode::Rain ||
+        emitter.mode == ParticleEmitterMode::Snow) {
+        const bool rain = emitter.mode == ParticleEmitterMode::Rain;
+        const std::uint32_t cap = rain ? limits.maxRain : limits.maxSnow;
+        const std::uint32_t n = count > cap ? cap : count;
+        const double speed = emitter.analyticSpeed > 0.0 ? emitter.analyticSpeed : (rain ? 0.55 : 0.12);
+        samples.reserve(n);
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const double lane = Hash01(i * 17u + 3u);
+            const double fall = Wrap01(lane * 0.37 + t * speed * (0.65 + static_cast<double>(i % 5u) * 0.07));
+            AnalyticParticleSample s;
+            const double sway = std::sin(t * (rain ? 1.4 : 0.45) + static_cast<double>(i) * 0.73);
+            s.x = lane * width + sway * width * (rain ? 0.008 : 0.03);
+            s.y = -height * 0.08 + fall * height * 1.16;
+            if (rain) {
+                s.radiusX = std::max(0.6, width * 0.00045);
+                s.radiusY = std::max(3.0, height * 0.012);
+            } else {
+                const double flake = 1.2 + static_cast<double>(i % 3u) * 0.7;
+                s.radiusX = flake;
+                s.radiusY = flake;
+            }
+            const double fade = rain ? (0.35 + (1.0 - fall) * 0.4) : (0.45 + (1.0 - fall) * 0.4);
+            Tint(&s.color, emitter.analyticColor, emitter.analyticOpacity * fade);
+            samples.push_back(s);
+        }
+        return samples;
+    }
+
     // PetalFall. LayeredSceneRenderer.h:310-321.
     const std::uint32_t n = count > limits.maxPetals ? limits.maxPetals : count;
     samples.reserve(n);
@@ -196,8 +227,23 @@ bool WhaleAnalyticParticleFieldSelfTest() noexcept {
     Check(IsAnalyticEmitterMode(ParticleEmitterMode::Sparkle) &&
               IsAnalyticEmitterMode(ParticleEmitterMode::CometTrail) &&
               IsAnalyticEmitterMode(ParticleEmitterMode::PetalFall) &&
+              IsAnalyticEmitterMode(ParticleEmitterMode::Rain) &&
+              IsAnalyticEmitterMode(ParticleEmitterMode::Snow) &&
               !IsAnalyticEmitterMode(ParticleEmitterMode::Simulated),
-          "IsAnalyticEmitterMode covers exactly the three analytic modes");
+          "IsAnalyticEmitterMode covers the analytic modes and not Simulated");
+    {
+        AnalyticParticleLimits limits;
+        limits.maxRain = 4;
+        const auto early = EvaluateAnalyticParticleField(
+            AnalyticEmitter(ParticleEmitterMode::Rain, 20), width, height, 0.2, limits);
+        const auto later = EvaluateAnalyticParticleField(
+            AnalyticEmitter(ParticleEmitterMode::Rain, 20), width, height, 0.8, limits);
+        Check(early.size() == 4 && later.size() == 4, "rain is capped by maxRain");
+        Check(!early.empty() && later[0].y != early[0].y, "rain moves down the frame");
+        const auto snow = EvaluateAnalyticParticleField(
+            AnalyticEmitter(ParticleEmitterMode::Snow, 6), width, height, 1.0);
+        Check(snow.size() == 6 && snow[0].radiusX > 0.0, "snow emits round flakes");
+    }
 
     // An unsceneable frame draws nothing rather than NaN coordinates that a renderer
     // would then reject somewhere far from here.

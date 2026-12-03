@@ -547,6 +547,8 @@ bool ParseEmitterMode(std::string_view value, ParticleEmitterMode* mode) noexcep
     else if (value == "sparkle") *mode = ParticleEmitterMode::Sparkle;
     else if (value == "cometTrail") *mode = ParticleEmitterMode::CometTrail;
     else if (value == "petalFall") *mode = ParticleEmitterMode::PetalFall;
+    else if (value == "rain") *mode = ParticleEmitterMode::Rain;
+    else if (value == "snow") *mode = ParticleEmitterMode::Snow;
     else return false;
     return true;
 }
@@ -557,6 +559,8 @@ const char* EmitterModeName(ParticleEmitterMode mode) noexcept {
     case ParticleEmitterMode::Sparkle: return "sparkle";
     case ParticleEmitterMode::CometTrail: return "cometTrail";
     case ParticleEmitterMode::PetalFall: return "petalFall";
+    case ParticleEmitterMode::Rain: return "rain";
+    case ParticleEmitterMode::Snow: return "snow";
     }
     return "simulated";
 }

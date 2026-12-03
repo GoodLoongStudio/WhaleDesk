@@ -38,6 +38,8 @@ struct AnalyticParticleLimits {
     std::uint32_t maxPetals{64};
     std::uint32_t maxComets{12};
     std::uint32_t maxTrailSteps{11};
+    std::uint32_t maxRain{160};
+    std::uint32_t maxSnow{80};
 };
 
 bool IsAnalyticEmitterMode(ParticleEmitterMode mode) noexcept;

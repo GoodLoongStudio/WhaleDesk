@@ -229,6 +229,10 @@ enum class ParticleEmitterMode {
     CometTrail,
     // Per-index falling drift with sine sway and a fade near the bottom.
     PetalFall,
+    // Fast thin streaks. Uses the analytic count/color/speed fields.
+    Rain,
+    // Slower round flakes with wider sway.
+    Snow,
 };
 
 // M4 v1 CPU-authored emitter contract. The definition is renderer-independent:

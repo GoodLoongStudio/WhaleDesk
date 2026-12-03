@@ -1,6 +1,9 @@
 #include "whaledesk/WhaleSceneD2DRenderer.h"
 
 #include "whaledesk/WhaleAnchorPolicy.h"
+#include "whaledesk/WhaleClipGeometry.h"
+#include "whaledesk/WhaleInputBus.h"
+#include "whaledesk/WhaleLayerParallax.h"
 #include "whaledesk/WhaleAssetDatabase.h"
 #include "whaledesk/WhaleAnalyticParticleField.h"
 #include "whaledesk/WhaleContentDataBinding.h"
@@ -147,6 +150,13 @@ NodeTransformState ReadTransformState(
     state.anchor = NormalizeAnchor(
         ReadVec2(runtime.GetProperty(PropertyAddress{transform->id, L"anchor"}), kDefaultAnchor));
     state.hasAnchorPivot = state.anchor.x != kDefaultAnchorX || state.anchor.y != kDefaultAnchorY;
+    const Vec2 parallaxDepth = ReadVec2(
+        runtime.GetProperty(PropertyAddress{transform->id, L"parallaxDepth"}), {});
+    if (parallaxDepth.x != 0.0 || parallaxDepth.y != 0.0) {
+        const double pointerX = ReadFloat(runtime.GetInput(kPointerX), 0.5);
+        const double pointerY = ReadFloat(runtime.GetInput(kPointerY), 0.5);
+        state.position = ApplyPointerParallax(state.position, parallaxDepth, pointerX, pointerY);
+    }
 
     state.position.x = std::clamp(state.position.x, -1000000.0, 1000000.0);
     state.position.y = std::clamp(state.position.y, -1000000.0, 1000000.0);
@@ -859,19 +869,57 @@ struct WhaleSceneD2DRenderer::Impl {
         bool drew = false;
         for (const auto& node : definition.scene.nodes) {
             if (!node.enabled) continue;
+            bool clipPushed = false;
+            if (const auto* transform = FindTransform(node)) {
+                const PropertyValue* live = runtime.GetProperty(PropertyAddress{transform->id, L"clipRect"});
+                const Vec4* clipValue = live ? std::get_if<Vec4>(live) : nullptr;
+                if (!clipValue) {
+                    for (const auto& property : transform->properties) {
+                        if (property.name == L"clipRect" && property.type == PropertyType::Vec4) {
+                            clipValue = std::get_if<Vec4>(&property.defaultValue);
+                            break;
+                        }
+                    }
+                }
+                if (clipValue) {
+                    const NodeTransformState transformState = ReadTransformState(node, runtime);
+                    ClipRectQuery query;
+                    query.rect = ClipRectFromVec4(*clipValue);
+                    query.position = transformState.position;
+                    query.scale = transformState.scale;
+                    query.canvasWidth = sceneCanvas.width;
+                    query.canvasHeight = sceneCanvas.height;
+                    ClipRectIntersection hit;
+                    if (!ResolveClipRect(query, &hit)) continue;
+                    target->SetTransform(sceneHostTransform);
+                    target->PushAxisAlignedClip(
+                        D2D1::RectF(static_cast<float>(hit.x),
+                                    static_cast<float>(hit.y),
+                                    static_cast<float>(hit.x + hit.width),
+                                    static_cast<float>(hit.y + hit.height)),
+                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    clipPushed = true;
+                }
+            }
+            bool nodeFailed = false;
             for (const auto& component : node.components) {
                 if (component.kind == ComponentKind::TextRenderer) {
                     if (!DrawTextComponent(node, component, data, sceneCanvas, sceneHostTransform, &drew, error)) {
-                        target->SetTransform(hostTransform);
-                        return false;
+                        nodeFailed = true;
+                        break;
                     }
                     continue;
                 }
                 if (component.kind != ComponentKind::SpriteRenderer) continue;
                 if (!DrawSpriteComponent(node, component, sceneCanvas, sceneHostTransform, &drew, error)) {
-                    target->SetTransform(hostTransform);
-                    return false;
+                    nodeFailed = true;
+                    break;
                 }
+            }
+            if (clipPushed) target->PopAxisAlignedClip();
+            if (nodeFailed) {
+                target->SetTransform(hostTransform);
+                return false;
             }
         }
         target->SetTransform(hostTransform);
