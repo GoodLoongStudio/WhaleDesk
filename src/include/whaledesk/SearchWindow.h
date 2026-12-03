@@ -178,7 +178,7 @@ private:
     // 窗口层级不变 => Win+D 免疫(桌面子窗口)保留。
     Microsoft::WRL::ComPtr<IDCompositionDesktopDevice> compositionDevice_;
     Microsoft::WRL::ComPtr<IDCompositionTarget> compositionTarget_;
-    Microsoft::WRL::ComPtr<IDCompositionVisual> compositionVisual_;
+    Microsoft::WRL::ComPtr<IDCompositionVisual2> compositionVisual_;
     bool compositionAlpha_{false};  // true = DComp premultiplied 路径已就绪
 
     Microsoft::WRL::ComPtr<IDWriteFactory> writeFactory_;
