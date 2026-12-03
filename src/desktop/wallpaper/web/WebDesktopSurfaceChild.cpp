@@ -201,16 +201,46 @@ bool SupportedSource(const std::wstring& source) {
     return IsHtmlFile(path) && fs::exists(path, ec) && fs::is_regular_file(path, ec);
 }
 
+void DebugWebChildCreate(const std::wstring& text) {
+    wchar_t temp[1024]{};
+    if (GetTempPathW(1024, temp) == 0) return;
+    const std::wstring path = std::wstring(temp) + L"whaledesk-webchild-debug.txt";
+    const HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    std::string utf8;
+    const int needed = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
+                                           nullptr, 0, nullptr, nullptr);
+    if (needed > 0) {
+        utf8.resize(static_cast<std::size_t>(needed));
+        WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
+                            utf8.data(), needed, nullptr, nullptr);
+        utf8 += "\r\n";
+        DWORD written = 0;
+        WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
+    }
+    CloseHandle(file);
+}
+
 class WebDesktopSurfaceChild {
 public:
     WebDesktopSurfaceChild(HINSTANCE instance, LaunchOptions options)
         : instance_(instance), options_(std::move(options)) {}
 
     bool Create() {
-        if (!options_.parent || !IsWindow(options_.parent) ||
-            options_.region.right <= options_.region.left ||
-            options_.region.bottom <= options_.region.top ||
-            !SupportedSource(options_.source)) {
+        const bool parentOk = options_.parent && IsWindow(options_.parent);
+        const bool regionOk = options_.region.right > options_.region.left &&
+                              options_.region.bottom > options_.region.top;
+        const bool sourceOk = SupportedSource(options_.source);
+        if (!parentOk || !regionOk || !sourceOk) {
+            DebugWebChildCreate(L"create reject parentOk=" + std::to_wstring(parentOk) +
+                                L" parent=" + std::to_wstring(reinterpret_cast<uintptr_t>(options_.parent)) +
+                                L" regionOk=" + std::to_wstring(regionOk) +
+                                L" region=" + std::to_wstring(options_.region.left) + L"," +
+                                std::to_wstring(options_.region.top) + L"," +
+                                std::to_wstring(options_.region.right) + L"," +
+                                std::to_wstring(options_.region.bottom) +
+                                L" sourceOk=" + std::to_wstring(sourceOk) + L" source=" + options_.source);
             exitCode_ = 61;
             return false;
         }
