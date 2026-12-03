@@ -10,6 +10,10 @@ enum class NativeWidgetPreset {
     GlassClock,
     TodayTasks,
     WeatherGlass,
+    CalendarMonth,
+    BatteryStatus,
+    SystemMeter,
+    DeskPet,
 };
 
 struct NativeWidgetDefinition {

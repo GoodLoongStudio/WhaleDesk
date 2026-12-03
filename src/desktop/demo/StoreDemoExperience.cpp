@@ -86,6 +86,11 @@ bool MatchesLegacyShowcaseGeometry(
         return NearlyEqual(widget.width, 0.26f) && NearlyEqual(widget.height, 0.24f);
     case wallpaper::NativeWidgetPreset::WeatherGlass:
         return NearlyEqual(widget.width, 0.24f) && NearlyEqual(widget.height, 0.20f);
+    case wallpaper::NativeWidgetPreset::CalendarMonth:
+    case wallpaper::NativeWidgetPreset::BatteryStatus:
+    case wallpaper::NativeWidgetPreset::SystemMeter:
+    case wallpaper::NativeWidgetPreset::DeskPet:
+        return false;
     }
     return false;
 }

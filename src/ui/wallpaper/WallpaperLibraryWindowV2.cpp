@@ -104,6 +104,10 @@ constexpr UINT kMenuWidgetTodayTasks = 6221;
 // D-2:预览缩略图与桌面卡片用同一个行数上限,否则两处会显示不同的待办条数。
 constexpr std::size_t kPreviewTaskRows = 4;
 constexpr UINT kMenuWidgetWeatherGlass = 6222;
+constexpr UINT kMenuWidgetCalendar = 6224;
+constexpr UINT kMenuWidgetBattery = 6225;
+constexpr UINT kMenuWidgetSystem = 6226;
+constexpr UINT kMenuWidgetPet = 6227;
 constexpr UINT kMenuWidgetAuto = 6223;
 constexpr UINT kMenuWidgetToggle = 6230;
 constexpr UINT kMenuWidgetRemove = 6231;
@@ -1523,6 +1527,14 @@ struct WallpaperLibraryWindow::Impl {
                     NativePresetTitle(NativeWidgetPreset::TodayTasks));
         AppendMenuW(menu, MF_STRING, kMenuWidgetWeatherGlass,
                     NativePresetTitle(NativeWidgetPreset::WeatherGlass));
+        AppendMenuW(menu, MF_STRING, kMenuWidgetCalendar,
+                    NativePresetTitle(NativeWidgetPreset::CalendarMonth));
+        AppendMenuW(menu, MF_STRING, kMenuWidgetBattery,
+                    NativePresetTitle(NativeWidgetPreset::BatteryStatus));
+        AppendMenuW(menu, MF_STRING, kMenuWidgetSystem,
+                    NativePresetTitle(NativeWidgetPreset::SystemMeter));
+        AppendMenuW(menu, MF_STRING, kMenuWidgetPet,
+                    NativePresetTitle(NativeWidgetPreset::DeskPet));
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kMenuWidgetAuto, L"自动轮换下一个");
         TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, rect.right, rect.bottom, 0, window, nullptr);
@@ -2095,6 +2107,10 @@ struct WallpaperLibraryWindow::Impl {
             else if (id == kMenuWidgetGlassClock) self->CreateWidgetPreset(desktop::WidgetFixedPreset::GlassClock);
             else if (id == kMenuWidgetTodayTasks) self->CreateWidgetPreset(desktop::WidgetFixedPreset::TodayTasks);
             else if (id == kMenuWidgetWeatherGlass) self->CreateWidgetPreset(desktop::WidgetFixedPreset::WeatherGlass);
+            else if (id == kMenuWidgetCalendar) self->CreateWidgetPreset(desktop::WidgetFixedPreset::CalendarMonth);
+            else if (id == kMenuWidgetBattery) self->CreateWidgetPreset(desktop::WidgetFixedPreset::BatteryStatus);
+            else if (id == kMenuWidgetSystem) self->CreateWidgetPreset(desktop::WidgetFixedPreset::SystemMeter);
+            else if (id == kMenuWidgetPet) self->CreateWidgetPreset(desktop::WidgetFixedPreset::DeskPet);
             else if (id == kMenuWidgetAuto) {
                 DesktopWidget created;
                 const auto result = self->widgetController.CreateClock(self->PrimaryMonitorId(), &created);

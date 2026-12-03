@@ -259,10 +259,14 @@ DesktopControlResult DesktopWidgetController::CreateClock(
     const auto listed = service_.ListWidgets(&existing);
     if (!listed.success) return listed;
 
-    constexpr std::array<WidgetFixedPreset, 3> order{
+    constexpr std::array<WidgetFixedPreset, 7> order{
         WidgetFixedPreset::GlassClock,
         WidgetFixedPreset::TodayTasks,
         WidgetFixedPreset::WeatherGlass,
+        WidgetFixedPreset::CalendarMonth,
+        WidgetFixedPreset::BatteryStatus,
+        WidgetFixedPreset::SystemMeter,
+        WidgetFixedPreset::DeskPet,
     };
 
     for (const auto preset : order) {

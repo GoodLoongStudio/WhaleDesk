@@ -581,6 +581,169 @@ void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
     }
 }
 
+int DaysInMonth(int year, int month) {
+    static constexpr int days[]{0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (month < 1 || month > 12) return 30;
+    if (month == 2 && ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0)) return 29;
+    return days[month];
+}
+
+void PaintCalendarMonth(const NativeWidgetPaintContext& ctx) {
+    const float s = NativeWidgetCardScale(NativeWidgetPreset::CalendarMonth, ctx.width, ctx.height);
+    const float radius = NativeWidgetCardRadius(NativeWidgetPreset::CalendarMonth, ctx.width, ctx.height);
+    DrawGlassCardBase(ctx,
+        D2D1::ColorF(0.16f, 0.22f, 0.42f, 0.96f),
+        D2D1::ColorF(0.22f, 0.32f, 0.58f, 0.94f),
+        D2D1::ColorF(0.08f, 0.12f, 0.28f, 0.97f), radius, s);
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.98f);
+    auto muted = Brush(ctx.target, 0.78f, 0.86f, 1.0f, 0.82f);
+    auto today = Brush(ctx.target, 0.45f, 0.78f, 1.0f, 0.95f);
+    wchar_t title[64]{};
+    swprintf_s(title, L"%u年%u月", now.wYear, now.wMonth);
+    Text(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(22.0f, s, 16.0f, 36.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, 14.0f * s, ctx.width - 36.0f * s, 30.0f * s);
+    static constexpr const wchar_t* heads[]{L"日", L"一", L"二", L"三", L"四", L"五", L"六"};
+    const float left = 16.0f * s;
+    const float top = 52.0f * s;
+    const float cellW = (ctx.width - 32.0f * s) / 7.0f;
+    const float cellH = 22.0f * s;
+    for (int i = 0; i < 7; ++i) {
+        Text(ctx.target, ctx.dwrite, heads[i], NativeWidgetTextSize(12.0f, s, 10.0f, 18.0f),
+             DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), left + cellW * i, top, cellW, cellH,
+             DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    SYSTEMTIME first = now;
+    first.wDay = 1;
+    FILETIME file{};
+    SystemTimeToFileTime(&first, &file);
+    FileTimeToSystemTime(&file, &first);
+    const int start = first.wDayOfWeek;
+    const int days = DaysInMonth(now.wYear, now.wMonth);
+    for (int day = 1; day <= days; ++day) {
+        const int index = start + day - 1;
+        const int col = index % 7;
+        const int row = index / 7;
+        wchar_t label[8]{};
+        swprintf_s(label, L"%d", day);
+        const float x = left + cellW * col;
+        const float y = top + cellH + cellH * row;
+        if (day == now.wDay) Circle(ctx.target, today.Get(), x + cellW * 0.5f, y + cellH * 0.45f, 9.0f * s);
+        Text(ctx.target, ctx.dwrite, label, NativeWidgetTextSize(13.0f, s, 11.0f, 20.0f),
+             DWRITE_FONT_WEIGHT_NORMAL, white.Get(), x, y, cellW, cellH, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+}
+
+void PaintBatteryStatus(const NativeWidgetPaintContext& ctx) {
+    const float s = NativeWidgetCardScale(NativeWidgetPreset::BatteryStatus, ctx.width, ctx.height);
+    const float radius = NativeWidgetCardRadius(NativeWidgetPreset::BatteryStatus, ctx.width, ctx.height);
+    DrawGlassCardBase(ctx,
+        D2D1::ColorF(0.08f, 0.32f, 0.28f, 0.96f),
+        D2D1::ColorF(0.12f, 0.48f, 0.38f, 0.94f),
+        D2D1::ColorF(0.04f, 0.18f, 0.16f, 0.97f), radius, s);
+    SYSTEM_POWER_STATUS power{};
+    const bool ok = GetSystemPowerStatus(&power) != FALSE;
+    auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.98f);
+    auto muted = Brush(ctx.target, 0.78f, 0.94f, 0.88f, 0.84f);
+    const int percent = ok && power.BatteryLifePercent <= 100 ? power.BatteryLifePercent : -1;
+    const bool charging = ok && power.ACLineStatus == 1;
+    wchar_t value[32]{L"--"};
+    if (percent >= 0) swprintf_s(value, L"%d%%", percent);
+    else if (ok && power.BatteryFlag & 128) wcscpy_s(value, L"电源");
+    Text(ctx.target, ctx.dwrite, L"系统电池", NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 20.0f * s, 16.0f * s, ctx.width - 40.0f * s, 24.0f * s);
+    Text(ctx.target, ctx.dwrite, value, NativeWidgetTextSize(42.0f, s, 28.0f, 64.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 20.0f * s, ctx.height * 0.34f, ctx.width - 40.0f * s, 52.0f * s);
+    const wchar_t* state = !ok ? L"读不到电源状态" : charging ? L"正在充电" : L"使用电池";
+    if (ok && percent < 0 && !(power.BatteryFlag & 128)) state = L"没有电池数据";
+    Text(ctx.target, ctx.dwrite, state, NativeWidgetTextSize(14.0f, s, 12.0f, 22.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 20.0f * s, ctx.height - 36.0f * s, ctx.width - 40.0f * s, 22.0f * s);
+}
+
+float SampleCpuPercent() {
+    static ULONGLONG lastIdle = 0;
+    static ULONGLONG lastKernel = 0;
+    static ULONGLONG lastUser = 0;
+    FILETIME idle{}, kernel{}, user{};
+    if (!GetSystemTimes(&idle, &kernel, &user)) return -1.0f;
+    auto as64 = [](const FILETIME& time) {
+        ULARGE_INTEGER value{};
+        value.LowPart = time.dwLowDateTime;
+        value.HighPart = time.dwHighDateTime;
+        return value.QuadPart;
+    };
+    const ULONGLONG idleNow = as64(idle);
+    const ULONGLONG kernelNow = as64(kernel);
+    const ULONGLONG userNow = as64(user);
+    float percent = -1.0f;
+    if (lastKernel != 0) {
+        const ULONGLONG idleDelta = idleNow - lastIdle;
+        const ULONGLONG total = (kernelNow - lastKernel) + (userNow - lastUser);
+        if (total > 0) percent = static_cast<float>(total - idleDelta) * 100.0f / static_cast<float>(total);
+    }
+    lastIdle = idleNow;
+    lastKernel = kernelNow;
+    lastUser = userNow;
+    return percent;
+}
+
+void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
+    const float s = NativeWidgetCardScale(NativeWidgetPreset::SystemMeter, ctx.width, ctx.height);
+    const float radius = NativeWidgetCardRadius(NativeWidgetPreset::SystemMeter, ctx.width, ctx.height);
+    DrawGlassCardBase(ctx,
+        D2D1::ColorF(0.18f, 0.16f, 0.36f, 0.96f),
+        D2D1::ColorF(0.28f, 0.20f, 0.52f, 0.94f),
+        D2D1::ColorF(0.10f, 0.08f, 0.22f, 0.97f), radius, s);
+    MEMORYSTATUSEX memory{};
+    memory.dwLength = sizeof(memory);
+    const bool hasMemory = GlobalMemoryStatusEx(&memory) != FALSE;
+    const float cpu = SampleCpuPercent();
+    auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.98f);
+    auto muted = Brush(ctx.target, 0.84f, 0.80f, 1.0f, 0.82f);
+    auto bar = Brush(ctx.target, 0.62f, 0.78f, 1.0f, 0.92f);
+    auto track = Brush(ctx.target, 1.0f, 1.0f, 1.0f, 0.12f);
+    Text(ctx.target, ctx.dwrite, L"系统监控", NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 18.0f * s, 14.0f * s, ctx.width - 36.0f * s, 24.0f * s);
+    auto drawMeter = [&](const wchar_t* label, float value, float y) {
+        wchar_t text[32]{L"--"};
+        if (value >= 0.0f) swprintf_s(text, L"%s %d%%", label, static_cast<int>(value + 0.5f));
+        else swprintf_s(text, L"%s --", label);
+        Text(ctx.target, ctx.dwrite, text, NativeWidgetTextSize(15.0f, s, 12.0f, 22.0f),
+             DWRITE_FONT_WEIGHT_NORMAL, white.Get(), 18.0f * s, y, ctx.width - 36.0f * s, 22.0f * s);
+        const D2D1_RECT_F back{18.0f * s, y + 24.0f * s, ctx.width - 18.0f * s, y + 32.0f * s};
+        RoundRect(ctx.target, track.Get(), nullptr, back, 4.0f * s);
+        if (value >= 0.0f) {
+            const float width = (back.right - back.left) * std::clamp(value, 0.0f, 100.0f) / 100.0f;
+            RoundRect(ctx.target, bar.Get(), nullptr, D2D1_RECT_F{back.left, back.top, back.left + width, back.bottom}, 4.0f * s);
+        }
+    };
+    drawMeter(L"CPU", cpu, 48.0f * s);
+    drawMeter(L"内存", hasMemory ? static_cast<float>(memory.dwMemoryLoad) : -1.0f, ctx.height * 0.55f);
+}
+
+void PaintDeskPet(const NativeWidgetPaintContext& ctx) {
+    const float s = NativeWidgetCardScale(NativeWidgetPreset::DeskPet, ctx.width, ctx.height);
+    const float radius = NativeWidgetCardRadius(NativeWidgetPreset::DeskPet, ctx.width, ctx.height);
+    DrawGlassCardBase(ctx,
+        D2D1::ColorF(0.42f, 0.24f, 0.38f, 0.96f),
+        D2D1::ColorF(0.62f, 0.32f, 0.48f, 0.94f),
+        D2D1::ColorF(0.24f, 0.10f, 0.22f, 0.97f), radius, s);
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const float bob = std::sin(now.wSecond * 0.45f) * 6.0f * s;
+    auto white = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.96f);
+    auto muted = Brush(ctx.target, 1.0f, 0.86f, 0.92f, 0.80f);
+    DrawCatMark(ctx.target, ctx.width * 0.5f, ctx.height * 0.48f + bob, 2.4f * s, white.Get());
+    const wchar_t* line = (now.wSecond % 8) < 4 ? L"喵" : L"在看桌面";
+    Text(ctx.target, ctx.dwrite, L"桌面宠物", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 12.0f * s, 12.0f * s, ctx.width - 24.0f * s, 20.0f * s,
+         DWRITE_TEXT_ALIGNMENT_CENTER);
+    Text(ctx.target, ctx.dwrite, line, NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, white.Get(), 12.0f * s, ctx.height - 36.0f * s, ctx.width - 24.0f * s, 22.0f * s,
+         DWRITE_TEXT_ALIGNMENT_CENTER);
+}
+
 using PaintFunction = void (*)(const NativeWidgetPaintContext&);
 
 struct PaintEntry {
@@ -588,10 +751,14 @@ struct PaintEntry {
     PaintFunction paint;
 };
 
-constexpr std::array<PaintEntry, 3> kPainters{{
+constexpr std::array<PaintEntry, 7> kPainters{{
     {NativeWidgetPreset::GlassClock, &PaintGlassClock},
     {NativeWidgetPreset::TodayTasks, &PaintTodayTasks},
     {NativeWidgetPreset::WeatherGlass, &PaintWeatherGlass},
+    {NativeWidgetPreset::CalendarMonth, &PaintCalendarMonth},
+    {NativeWidgetPreset::BatteryStatus, &PaintBatteryStatus},
+    {NativeWidgetPreset::SystemMeter, &PaintSystemMeter},
+    {NativeWidgetPreset::DeskPet, &PaintDeskPet},
 }};
 
 } // namespace
