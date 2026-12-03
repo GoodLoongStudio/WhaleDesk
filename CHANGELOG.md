@@ -27,7 +27,7 @@ WhaleDesK 所有显著变更均记录于此文件。
 - 视频卡片拿到一个兄弟窗口,由 Media Foundation 直接画;分层卡片表面无法承载视频。
 - 内容包新增 `music.read` / `stock.read` 和 `music.*` / `stock.*` 数据前缀,目录由 68 条增至 72 条。
 - D3D11 在 Present 前用 DirectWrite 画 `TextRenderer`,目录里 `scene.textRenderer` 不再对 D3D 报 BackendUnsupported。
-- 视频文件与网页地址写进 `wallpaper.ini` 的 `[WidgetMedia]`,产品里不再硬编码演示片路径。
+- 视频文件与网页地址写进 `DesktopWidgets\widget-media.ini`,产品里不再硬编码演示片路径。
 
 边界与配置见 `docs/WIDGET_RUNTIME_FEATURES.md`。`scene.script` 与 `scene.videoRenderer` 仍是仅声明。
 

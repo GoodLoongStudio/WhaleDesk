@@ -18,7 +18,7 @@
 
 ## 配置
 
-网页与视频的文件/地址不在代码里，写在 `%LOCALAPPDATA%\WhaleDesk\wallpaper.ini` 的 `[WidgetMedia]`：
+网页与视频的文件/地址不在代码里，写在 `%LOCALAPPDATA%\WhaleDesk\DesktopWidgets\widget-media.ini` 的 `[WidgetMedia]`：
 
 ```ini
 [WidgetMedia]
@@ -27,6 +27,7 @@ widget-video.Video=E:\Videos\demo.mp4
 ```
 
 键名是 `<组件 id>.<Url|Video>`。组件 id 就是 `widgets.ini` 里 `[Widgets] Ids=` 中的那一项。
+这个文件独立于 `widgets.ini` 和 `wallpaper.ini`：后两者会被组件库和壁纸引擎整体重写，不适合放第三方键。
 网页只接受 `https://` 或存在的本地 `.html`；视频只接受本机存在的文件。没有配置时：
 
 - 网页卡片回退到 `https://www.bing.com`；

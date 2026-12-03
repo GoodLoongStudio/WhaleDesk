@@ -1080,9 +1080,9 @@ struct NativeWidgetHostApp {
     }
 
     std::wstring WidgetMediaValue(const std::wstring& widgetId, const wchar_t* key) {
-        const fs::path directory = paths::EnsureStateRoot();
+        const fs::path directory = paths::DesktopWidgetsRoot();
         if (directory.empty()) return {};
-        const fs::path ini = directory / L"wallpaper.ini";
+        const fs::path ini = directory / L"widget-media.ini";
         wchar_t buffer[2048]{};
         const std::wstring name = widgetId + L"." + key;
         GetPrivateProfileStringW(L"WidgetMedia", name.c_str(), L"", buffer,
