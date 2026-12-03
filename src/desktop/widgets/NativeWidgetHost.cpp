@@ -1079,11 +1079,24 @@ struct NativeWidgetHostApp {
         return surfaceOk && videoOk;
     }
 
+    std::wstring WidgetMediaValue(const std::wstring& widgetId, const wchar_t* key) {
+        const fs::path directory = paths::EnsureStateRoot();
+        if (directory.empty()) return {};
+        const fs::path ini = directory / L"wallpaper.ini";
+        wchar_t buffer[2048]{};
+        const std::wstring name = widgetId + L"." + key;
+        GetPrivateProfileStringW(L"WidgetMedia", name.c_str(), L"", buffer,
+                                 static_cast<DWORD>(std::size(buffer)), ini.c_str());
+        return buffer;
+    }
+
     bool EnsureVideoSurface(NativeSlot& slot) {
         if (slot.videoWindow && IsWindow(slot.videoWindow)) return slot.video != nullptr;
-        const wchar_t* videoPath =
-            L"E:\\Games\\WhaleDesk\\docs\\hackathon\\Legacy_Desktop_DGX_Spark_Demo_CN_4m49s.mp4";
-        if (GetFileAttributesW(videoPath) == INVALID_FILE_ATTRIBUTES) return false;
+        // 视频文件由用户配置:[WidgetMedia] <widget-id>.Video=<path>。
+        // 没配置就不放视频,卡片保留文字说明 —— 不再把开发机上的演示片路径写死在程序里。
+        std::wstring videoPath = WidgetMediaValue(slot.widgetId, L"Video");
+        if (videoPath.empty()) return false;
+        if (GetFileAttributesW(videoPath.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
         const int width = std::max(1, static_cast<int>(slot.region.right - slot.region.left));
         const int height = std::max(1, static_cast<int>(slot.region.bottom - slot.region.top));
         slot.videoWindow = CreateWindowExW(

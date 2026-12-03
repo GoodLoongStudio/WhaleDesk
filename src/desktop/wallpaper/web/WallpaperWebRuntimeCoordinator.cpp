@@ -164,7 +164,13 @@ std::vector<WebWallpaperRequest> WidgetWebPanelRequests(HWND parent) {
         desktopRect.bottom = desktopRect.top + static_cast<LONG>(std::lround(widget.height * monitorHeight));
         WebWallpaperRequest request;
         request.region = DesktopRectToParentClient(parent, desktopRect);
-        request.source = L"https://www.bing.com";
+        // 每个网页组件可以在 wallpaper.ini 的 [WidgetMedia] 下单独指定地址:
+        //   <widget-id>.Url=https://example.com
+        // 没指定时用搜索主页,而不是把一个写死的网址当成框架能力。
+        const std::wstring urlKey = widget.id + L".Url";
+        request.source = ReadText(WallpaperConfigPath(), L"WidgetMedia", urlKey.c_str(), L"https://www.bing.com");
+        if (!WebWallpaperProcessSet::IsSupportedSource(request.source))
+            request.source = L"https://www.bing.com";
         request.itemId = widget.id;
         request.muted = true;
         if (WebWallpaperProcessSet::IsSupportedSource(request.source))
