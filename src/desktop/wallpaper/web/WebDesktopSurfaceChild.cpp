@@ -270,10 +270,14 @@ public:
             options_.region.left, options_.region.top, width, height,
             options_.parent, nullptr, instance_, this);
         if (!hwnd_) {
+            DebugWebChildCreate(L"createwindow failed err=" + std::to_wstring(GetLastError()) +
+                                L" parent=" + std::to_wstring(reinterpret_cast<uintptr_t>(options_.parent)) +
+                                L" class=" + kWebSurfaceChildClass);
             exitCode_ = 63;
             return false;
         }
         if (!SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA)) {
+            DebugWebChildCreate(L"layered failed err=" + std::to_wstring(GetLastError()));
             exitCode_ = 64;
             DestroyWindow(hwnd_);
             return false;
