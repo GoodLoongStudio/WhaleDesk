@@ -60,6 +60,10 @@ private:
     // mode 1:直接画到带内子窗,不要 NOREDIRECTIONBITMAP 空洞。
     bool EnsureCompositionSurface(UINT width, UINT height);
     void ApplySearchWindowRegion();
+    // mode 1 桌面带子窗口是 IGNORE 不透明 swapchain(窗口 alpha 在本机架构下
+    // 会穿透 WS_EX_TRANSPARENT 的鲸鱼壁纸落到原生桌面)。用壁纸包的背景图
+    // 按屏幕位置采样后画成玻璃底,视觉上得到"只透鲸鱼壁纸"的毛玻璃。
+    void EnsureWallpaperGlassBrush(ID2D1RenderTarget* target, float width, float height);
     bool EnsureLayerSurface(UINT width, UINT height);
     void ReleaseLayerSurface();
     bool PresentLayerSurface(UINT width, UINT height);
@@ -171,6 +175,10 @@ private:
     Microsoft::WRL::ComPtr<ID2D1DeviceContext> deviceContext_;
     Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> targetBitmap_;
+
+    // 毛玻璃背景采样:鲸鱼壁纸包的静态背景图 + 按屏幕位置采样的 bitmap。
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> wallpaperGlassBitmap_;
+    std::wstring wallpaperGlassPath_;
 
     Microsoft::WRL::ComPtr<IDWriteFactory> writeFactory_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> inputFormat_;

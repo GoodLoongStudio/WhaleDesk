@@ -5,6 +5,7 @@
 #include <dxgi1_2.h>
 #include <d2d1_1.h>
 #include "whaledesk/AppPaths.h"
+#include "whaledesk/BuiltinWallpaperCatalog.h"
 #include "whaledesk/DesktopControlService.h"
 #include "whaledesk/WallpaperLibrary.h"
 #include "whaledesk/L3CliWindow.h"
@@ -1805,24 +1806,10 @@ void SearchWindow::SetStatus(std::wstring title, std::wstring subtitle) {
 
 void SearchWindow::ApplySearchWindowRegion() {
     if (!hwnd_ || !IsWindow(hwnd_)) return;
-    // mode 0(顶层分层):圆角由 D2D 逐像素 alpha 绘制,窗口区域必须清空,
-    // 否则锯齿硬切会盖掉抗锯齿边缘。
-    // mode 1(桌面带子窗口):这台机器的 DXGI 对子窗口 swapchain 不支持
-    // PREMULTIPLIED(DXGI_ERROR_UNSUPPORTED),只能用 IGNORE 画不透明像素;
-    // IGNORE 的矩形后台缓冲四角必须用窗口区域还给壁纸,否则是一条直角矩形。
-    // 这是 Win+D 免疫(进带)的代价,圆角半径与绘制的 28px 药丸对齐。
-    if (renderMode_ != 1) {
-        SetWindowRgn(hwnd_, nullptr, TRUE);
-        return;
-    }
-    RECT rc{};
-    if (!GetClientRect(hwnd_, &rc) || rc.right <= rc.left || rc.bottom <= rc.top) {
-        SetWindowRgn(hwnd_, nullptr, FALSE);
-        return;
-    }
-    HRGN region = CreateRoundRectRgn(0, 0, rc.right + 1, rc.bottom + 1, 56, 56);
-    if (!region) return;
-    if (!SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+    // 圆角只由 D2D 抗锯齿绘制(半透明圆角药丸 + 壁纸采样底图),窗口区域必须
+    // 清空:硬件裁剪的硬切圆角会盖掉抗锯齿边缘。窗口是矩形 IGNORE swapchain,
+    // 圆角外画的是与桌面对齐的壁纸采样图,视觉上等价于透明,不会露原生桌面。
+    SetWindowRgn(hwnd_, nullptr, TRUE);
 }
 
 // mode 1:和原生组件同一条桌面带子窗口路径。CreateSwapChainForHwnd 画在
@@ -1962,6 +1949,54 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     return true;
 }
 
+void SearchWindow::EnsureWallpaperGlassBrush(ID2D1RenderTarget* target,
+                                              float width, float height) {
+    (void)width;
+    (void)height;
+    if (!target || !d2dFactory_) return;
+
+    // 当前壁纸 id -> 内置包目录。读 monitor-assignments.ini 的 WallpaperId;
+    // 缺省 whale-cloud,与 BuiltinWallpaperCatalog 的默认一致。
+    const fs::path state = paths::EnsureStateRoot();
+    std::wstring wallpaperId = L"scene-aurora";
+    if (!state.empty()) {
+        const fs::path assignments = state / L"WallpaperLibrary" / L"monitor-assignments.ini";
+        wchar_t idBuffer[256]{};
+        const DWORD len = GetPrivateProfileStringW(
+            L"Assignment.0000", L"WallpaperId", L"scene-aurora",
+            idBuffer, static_cast<DWORD>(std::size(idBuffer)), assignments.c_str());
+        if (len > 0) wallpaperId = idBuffer;
+    }
+    const auto* def = wallpaper::FindBuiltinWallpaper(wallpaperId);
+    const std::wstring package = def ? std::wstring(def->packageName) : L"WhaleCloud.mdwall";
+    const fs::path root = paths::BuiltInWallpaperPackagesRoot();
+    const fs::path imagePath = root.empty()
+        ? fs::path{}
+        : root / package / L"assets" / L"background.jpg";
+    if (imagePath.empty()) return;
+
+    const std::wstring path = imagePath.wstring();
+    // 壁纸切换后重新加载。
+    if (wallpaperGlassBitmap_ && path == wallpaperGlassPath_) return;
+
+    Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(wic.GetAddressOf())))) return;
+    Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                    WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return;
+    Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return;
+    // 转 PBGRA:premultiplied,与 D2D target 一致,避免透明处出现彩边。
+    Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+    if (FAILED(wic->CreateFormatConverter(converter.GetAddressOf()))) return;
+    if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return;
+    if (FAILED(target->CreateBitmapFromWicBitmap(
+            converter.Get(), nullptr, wallpaperGlassBitmap_.ReleaseAndGetAddressOf()))) return;
+    wallpaperGlassPath_ = path;
+}
+
 bool SearchWindow::EnsureLayerSurface(UINT width, UINT height) {
     if (width == 0 || height == 0) return false;
     if (renderMode_ == 1) {
@@ -2035,6 +2070,10 @@ void SearchWindow::ReleaseLayerSurface() {
     // 延迟销毁的 device context 会卡住下一次重建:先 Flush 再逆序释放。
     if (renderMode_ == 1 && deviceContext_) deviceContext_->Flush();
     targetBitmap_.Reset();
+    // 壁纸采样 bitmap 绑定在旧 device 上,device 重建必须一并释放,
+    // 下一帧 EnsureWallpaperGlassBrush 会用新 target 重新加载。
+    wallpaperGlassBitmap_.Reset();
+    wallpaperGlassPath_.clear();
     deviceContext_.Reset();
     d2dDevice_.Reset();
     swapChain_.Reset();
@@ -2156,9 +2195,8 @@ void SearchWindow::Draw() {
     renderTarget_->BeginDraw();
     renderTarget_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     renderTarget_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    // mode 1 的 IGNORE swapchain 忽略 alpha:清成透明黑会是一条黑带。
-    // 清成浅色,圆角区域外的部分由窗口区域还给壁纸。mode 0 分层窗口
-    // 必须清成透明,靠 D2D 的像素 alpha 做圆角。
+    // mode 1 是 IGNORE 不透明 swapchain:清成透明黑会是一条黑带,先清浅色
+    // 再用壁纸采样图覆盖整窗。mode 0 分层窗口清透明,靠 D2D 像素 alpha 圆角。
     renderTarget_->Clear(renderMode_ == 1
                              ? D2D1::ColorF(0.96f, 0.97f, 0.99f, 1.0f)
                              : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
@@ -2182,12 +2220,12 @@ void SearchWindow::Draw() {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> accentBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> dividerBrush;
 
-    // mode 1 的 IGNORE swapchain 把半透明白合成成灰条,用实色保证是一块
-    // 能看见、能点中的搜索框;圆角由窗口区域裁出。mode 0 分层窗口用
-    // 抗锯齿的半透明白,壁纸从玻璃里透出来。
-    const float glass = renderMode_ == 1 ? 1.0f : 0.58f;
-    const float glassHover = renderMode_ == 1 ? 1.0f : 0.66f;
-    const float glassFocus = renderMode_ == 1 ? 1.0f : 0.72f;
+    // mode 1 底下已经画了壁纸采样图:半透明白叠上去得到毛玻璃,壁纸隐约透出。
+    // 图源是鲸鱼壁纸包,永远不会透到原生桌面。mode 0 分层窗口同样用
+    // 抗锯齿的半透明白,由 D2D 像素 alpha 直接透出桌面。
+    const float glass = 0.58f;
+    const float glassHover = 0.66f;
+    const float glassFocus = 0.72f;
     renderTarget_->CreateSolidColorBrush(
         D2D1::ColorF(D2D1::ColorF::White, glass), defaultFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
@@ -2240,6 +2278,40 @@ void SearchWindow::Draw() {
             D2D1::Point2F(width, static_cast<float>(kBarHeight))};
         renderTarget_->CreateLinearGradientBrush(
             edgeProps, edgeStops.Get(), edgeHighlight.GetAddressOf());
+    }
+
+    // mode 1:先把鲸鱼壁纸背景图按 cover 铺到窗口坐标系,再画半透明药丸。
+    // 这样透明感来自我们自己画的壁纸采样,与原生桌面完全无关。圆角外的
+    // 区域也由这张图覆盖,视觉上等价于桌面壁纸,不会露原生桌面。
+    if (renderMode_ == 1) {
+        EnsureWallpaperGlassBrush(renderTarget_.Get(), width, height);
+        if (wallpaperGlassBitmap_) {
+            const D2D1_SIZE_U bmpSize = wallpaperGlassBitmap_->GetPixelSize();
+            RECT wr{};
+            HMONITOR mon = hwnd_ ? MonitorFromWindow(hwnd_, MONITOR_DEFAULTTOPRIMARY) : nullptr;
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            if (bmpSize.width && bmpSize.height && GetWindowRect(hwnd_, &wr) && mon &&
+                GetMonitorInfoW(mon, &mi)) {
+                const float screenW = static_cast<float>(mi.rcMonitor.right - mi.rcMonitor.left);
+                const float screenH = static_cast<float>(mi.rcMonitor.bottom - mi.rcMonitor.top);
+                const float scale = std::max(screenW / bmpSize.width,
+                                             screenH / bmpSize.height);
+                const float drawW = bmpSize.width * scale;
+                const float drawH = bmpSize.height * scale;
+                const float offX = (screenW - drawW) * 0.5f;
+                const float offY = (screenH - drawH) * 0.5f;
+                // 图在窗口客户区的目标矩形:窗口原点对应屏幕 (wr.left,wr.top)。
+                const float dx = mi.rcMonitor.left + offX - wr.left;
+                const float dy = mi.rcMonitor.top + offY - wr.top;
+                Microsoft::WRL::ComPtr<ID2D1DeviceContext> deviceCtx;
+                if (SUCCEEDED(renderTarget_.As(&deviceCtx))) {
+                    deviceCtx->DrawImage(
+                        wallpaperGlassBitmap_.Get(),
+                        D2D1::RectF(dx, dy, dx + drawW, dy + drawH));
+                }
+            }
+        }
     }
 
     if (expanded_) {
