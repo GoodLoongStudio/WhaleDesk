@@ -546,6 +546,9 @@ struct WhaleSceneD3D11Renderer::Impl {
     float previousTime{};
     POINT previousMouse{};
     bool hasPreviousMouse{};
+    // 文字叠加只有 D2D/DirectWrite 一条路;工厂建一次,不随帧重建。
+    ComPtr<ID2D1Factory> textD2DFactory;
+    ComPtr<IDWriteFactory> textDWrite;
     bool programmable{};
     // The sprite's own `texture` assetReference, drawn by a builtin textured pixel shader
     // instead of `solidColor`. Only reachable for a non-programmable material: the two
@@ -1215,22 +1218,23 @@ struct WhaleSceneD3D11Renderer::Impl {
             }
         }
         if (!anyText || !swapChain || !context) return;
+        if (!textD2DFactory &&
+            FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, textD2DFactory.GetAddressOf()))) return;
+        if (!textDWrite &&
+            FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                       reinterpret_cast<IUnknown**>(textDWrite.GetAddressOf())))) return;
         context->OMSetRenderTargets(0, nullptr, nullptr);
-        Microsoft::WRL::ComPtr<IDXGISurface> surface;
+        ComPtr<IDXGISurface> surface;
         if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(surface.GetAddressOf())))) return;
-        Microsoft::WRL::ComPtr<ID2D1Factory> factory;
-        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()))) return;
         const auto props = D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_DEFAULT,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-        Microsoft::WRL::ComPtr<ID2D1RenderTarget> target;
-        if (FAILED(factory->CreateDxgiSurfaceRenderTarget(surface.Get(), props, target.GetAddressOf()))) return;
-        Microsoft::WRL::ComPtr<IDWriteFactory> dwrite;
-        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                       reinterpret_cast<IUnknown**>(dwrite.GetAddressOf())))) return;
-        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+        ComPtr<ID2D1RenderTarget> target;
+        if (FAILED(textD2DFactory->CreateDxgiSurfaceRenderTarget(surface.Get(), props, target.GetAddressOf()))) return;
+        ComPtr<ID2D1SolidColorBrush> brush;
         if (FAILED(target->CreateSolidColorBrush(D2D1::ColorF(1.f, 1.f, 1.f, 1.f), brush.GetAddressOf()))) return;
         target->BeginDraw();
+        float cursorY = 24.0f;
         for (const auto& node : definition.scene.nodes) {
             if (!node.enabled) continue;
             for (const auto& component : node.components) {
@@ -1238,14 +1242,24 @@ struct WhaleSceneD3D11Renderer::Impl {
                 const auto* value = runtime.GetProperty(PropertyAddress{component.id, L"value"});
                 const auto* text = value ? std::get_if<std::wstring>(value) : nullptr;
                 if (!text || text->empty()) continue;
-                Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
-                if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                                                    28.0f, L"zh-CN", format.GetAddressOf()))) continue;
+                const float fontSize = static_cast<float>(std::clamp(
+                    ReadFloat(runtime.GetProperty(PropertyAddress{component.id, L"fontSize"}), 24.0), 1.0, 512.0));
+                const Color4 color = ReadColor(
+                    runtime.GetProperty(PropertyAddress{component.id, L"color"}), Color4{1.0, 1.0, 1.0, 1.0});
+                const double opacity = std::clamp(
+                    ReadFloat(runtime.GetProperty(PropertyAddress{component.id, L"opacity"}), 1.0), 0.0, 1.0);
+                brush->SetColor(D2D1::ColorF(static_cast<float>(color.r), static_cast<float>(color.g),
+                                             static_cast<float>(color.b),
+                                             static_cast<float>(std::clamp(color.a, 0.0, 1.0) * opacity)));
+                ComPtr<IDWriteTextFormat> format;
+                if (FAILED(textDWrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                                        fontSize, L"zh-CN", format.GetAddressOf()))) continue;
                 target->DrawText(text->c_str(), static_cast<UINT32>(text->size()), format.Get(),
-                                 D2D1::RectF(24.0f, 24.0f, static_cast<float>(width) - 24.0f,
+                                 D2D1::RectF(24.0f, cursorY, static_cast<float>(width) - 24.0f,
                                              static_cast<float>(height) - 24.0f),
                                  brush.Get());
+                cursorY += fontSize * 1.35f;
             }
         }
         target->EndDraw();

@@ -33,6 +33,14 @@ bool HasCapability(const ContentDefinition& definition, std::wstring_view capabi
         return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"tasks") !=
                definition.capabilities.end();
     }
+    if (capability == L"music.read") {
+        return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"music") !=
+               definition.capabilities.end();
+    }
+    if (capability == L"stock.read") {
+        return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"stock") !=
+               definition.capabilities.end();
+    }
     return false;
 }
 
@@ -137,6 +145,10 @@ bool WhaleContentCapabilityBroker::SelfTest() {
     if (!CanRead(content, L"weather.condition", &error)) return false;
     content.capabilities = {L"tasks"};
     if (!CanRead(content, L"tasks.completed", &error)) return false;
+    content.capabilities = {L"music"};
+    if (!CanRead(content, L"music.title", &error)) return false;
+    content.capabilities = {L"stock"};
+    if (!CanRead(content, L"stock.price", &error)) return false;
     content.capabilities.clear();
     if (CanRead(content, L"time.hhmm", &error)) return false;
     content.capabilities = {L"clock"};

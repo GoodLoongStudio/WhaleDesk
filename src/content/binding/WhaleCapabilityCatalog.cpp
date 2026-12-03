@@ -25,7 +25,7 @@ constexpr std::uint32_t kBoth = BackendBit(D2D) | BackendBit(D3D11);
 //
 // `deviceVerified` 一律为 false。目录只描述代码事实,真机签收走 PRO-05 的证据链,
 // 不在这里预先勾上。
-constexpr std::array<CapabilityEntry, 68> kCatalog{{
+constexpr std::array<CapabilityEntry, 72> kCatalog{{
     // ---- 清单能力:manifest.json 的 capabilities[] ----
     {"clock.read", 1, CapabilityCarrier::ManifestCapability, BackendBit(D2D),
      {true, true, true, true, false}, "配 {{time.*}} 数据;时钟按分钟边界刷新",
@@ -52,7 +52,7 @@ constexpr std::array<CapabilityEntry, 68> kCatalog{{
      "D3D11 只画第一个可见的 sprite(FindRenderable),多精灵会静默丢失"},
     {"scene.textRenderer", 1, CapabilityCarrier::SceneComponent, kBoth,
      {true, true, true, true, false}, "fontSize 1..512;支持 {{data.path}} 模板", "",
-     "D2D 用 DirectWrite;D3D11 在 Present 前把同一条 TextRenderer 画到 BGRA 交换链"},
+     "D2D 用 DirectWrite;D3D11 在 Present 前把 TextRenderer 的 value 用 DirectWrite 画到 BGRA 交换链(暂不含节点变换)"},
     {"scene.videoRenderer", 1, CapabilityCarrier::SceneComponent, BackendBit(None),
      {true, false, false, true, false}, "无", "",
      "零像素:scene 里没有媒体基础,视频只有独立的壁纸路径。WALL-01 前必须给出"
@@ -318,7 +318,7 @@ CapabilityQueryResult QueryChannelCapability(std::wstring_view channel) {
 }
 
 const CapabilityEntry* FindDataPrefixCapability(std::wstring_view dataPath) noexcept {
-    // 前缀只有三个,而且必须和 broker 说同一组名字。这里不做模糊匹配:
+    // 前缀必须和 broker 说同一组名字。这里不做模糊匹配:
     // "time" 不带点不算前缀,"times." 也不算 —— 否则一个拼错的路径会被当成支持。
     for (const auto* prefix : {L"time.", L"weather.", L"tasks.", L"music.", L"stock."}) {
         const std::size_t length = std::wcslen(prefix);

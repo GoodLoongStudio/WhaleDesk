@@ -1,6 +1,7 @@
 #include "whaledesk/WidgetFeatureRuntime.h"
 
 #include <cctype>
+#include <windows.h>
 #include <winhttp.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Media.Control.h>
@@ -21,7 +22,7 @@ std::wstring WideFromUtf8(std::string_view text) {
 }
 
 std::string HttpGet(const wchar_t* host, const wchar_t* path) {
-    HINTERNET session = WinHttpOpen(L"WhaleDesK/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    HINTERNET session = WinHttpOpen(L"WhaleDesK/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) return {};
     HINTERNET connect = WinHttpConnect(session, host, INTERNET_DEFAULT_HTTPS_PORT, 0);

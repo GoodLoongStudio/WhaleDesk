@@ -14,6 +14,7 @@
 #include "whaledesk/TodayTaskContentProvider.h"
 #include "whaledesk/WhaleWidgetGeometry.h"
 #include "whaledesk/WidgetRefreshPolicy.h"
+#include "whaledesk/WidgetFeatureRuntime.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
 #include "whaledesk/WebDesktopSurfaceChild.h"
 #include "whaledesk/WidgetService.h"
@@ -681,6 +682,25 @@ struct ContentWidgetHostApp {
             for (const auto& [path, value] : tasks) {
                 if (!publish(path, value)) return false;
             }
+        }
+
+        // 音乐与行情是宿主侧读的:内容包只声明 music.read / stock.read,
+        // 拿不到时不发假歌名、不发假价格,只发 available=false 和真实状态。
+        if (HasContentCapability(slot.definition, L"music.read")) {
+            const auto music = ::whaledesk::widgets::CaptureMusicNowPlaying();
+            if (!publish(L"music.available", music.available) ||
+                !publish(L"music.title", music.title) ||
+                !publish(L"music.artist", music.artist) ||
+                !publish(L"music.status", music.status)) return false;
+        }
+        if (HasContentCapability(slot.definition, L"stock.read")) {
+            const auto quote = ::whaledesk::widgets::CaptureStockQuote();
+            if (!publish(L"stock.available", quote.available) ||
+                !publish(L"stock.symbol", quote.symbol) ||
+                !publish(L"stock.name", quote.name) ||
+                !publish(L"stock.price", quote.price) ||
+                !publish(L"stock.change", quote.changePercent) ||
+                !publish(L"stock.status", quote.status)) return false;
         }
         return true;
     }
