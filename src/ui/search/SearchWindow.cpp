@@ -1804,8 +1804,25 @@ void SearchWindow::SetStatus(std::wstring title, std::wstring subtitle) {
 }
 
 void SearchWindow::ApplySearchWindowRegion() {
-    // 硬裁切圆角没有抗锯齿。分层窗口靠像素 alpha 做圆角,这里清掉旧区域。
-    if (hwnd_ && IsWindow(hwnd_)) SetWindowRgn(hwnd_, nullptr, TRUE);
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
+    // mode 0(顶层分层):圆角由 D2D 逐像素 alpha 绘制,窗口区域必须清空,
+    // 否则锯齿硬切会盖掉抗锯齿边缘。
+    // mode 1(桌面带子窗口):这台机器的 DXGI 对子窗口 swapchain 不支持
+    // PREMULTIPLIED(DXGI_ERROR_UNSUPPORTED),只能用 IGNORE 画不透明像素;
+    // IGNORE 的矩形后台缓冲四角必须用窗口区域还给壁纸,否则是一条直角矩形。
+    // 这是 Win+D 免疫(进带)的代价,圆角半径与绘制的 28px 药丸对齐。
+    if (renderMode_ != 1) {
+        SetWindowRgn(hwnd_, nullptr, TRUE);
+        return;
+    }
+    RECT rc{};
+    if (!GetClientRect(hwnd_, &rc) || rc.right <= rc.left || rc.bottom <= rc.top) {
+        SetWindowRgn(hwnd_, nullptr, FALSE);
+        return;
+    }
+    HRGN region = CreateRoundRectRgn(0, 0, rc.right + 1, rc.bottom + 1, 56, 56);
+    if (!region) return;
+    if (!SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
 }
 
 // mode 1:和原生组件同一条桌面带子窗口路径。CreateSwapChainForHwnd 画在
@@ -1875,9 +1892,11 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     descriptor.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     descriptor.BufferCount = 2;
     descriptor.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    // PREMULTIPLIED:让 D2D 画出的 per-pixel alpha 圆角合成到桌面带父窗口,
-    // 而不是把整块后台缓冲当不透明矩形(那样只能 SetWindowRgn 硬切圆角)。
-    descriptor.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    // 这台机器的桌面带子窗口上 PREMULTIPLIED swapchain 创建直接失败
+    // (DXGI_ERROR_UNSUPPORTED = -2005270527),像素完全不上屏、只剩壁纸透出。
+    // 组件(ContentWidgetHost)在 raised Progman 上用的就是 IGNORE,能稳定画出
+    // 像素;alpha 由窗口区域(ApplySearchWindowRegion)还给壁纸。
+    descriptor.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     hr = factory->CreateSwapChainForHwnd(
         d3dDevice_.Get(), hwnd_, &descriptor, nullptr, nullptr, swapChain_.GetAddressOf());
     if (FAILED(hr)) {
@@ -2137,7 +2156,12 @@ void SearchWindow::Draw() {
     renderTarget_->BeginDraw();
     renderTarget_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     renderTarget_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    renderTarget_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+    // mode 1 的 IGNORE swapchain 忽略 alpha:清成透明黑会是一条黑带。
+    // 清成浅色,圆角区域外的部分由窗口区域还给壁纸。mode 0 分层窗口
+    // 必须清成透明,靠 D2D 的像素 alpha 做圆角。
+    renderTarget_->Clear(renderMode_ == 1
+                             ? D2D1::ColorF(0.96f, 0.97f, 0.99f, 1.0f)
+                             : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
 
     const float width = static_cast<float>(widthPx);
     const float height = static_cast<float>(heightPx);
@@ -2158,13 +2182,18 @@ void SearchWindow::Draw() {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> accentBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> dividerBrush;
 
-    // 半透明白叠在壁纸上,圆角由 Direct2D 抗锯齿,不再用窗口区域硬切。
+    // mode 1 的 IGNORE swapchain 把半透明白合成成灰条,用实色保证是一块
+    // 能看见、能点中的搜索框;圆角由窗口区域裁出。mode 0 分层窗口用
+    // 抗锯齿的半透明白,壁纸从玻璃里透出来。
+    const float glass = renderMode_ == 1 ? 1.0f : 0.58f;
+    const float glassHover = renderMode_ == 1 ? 1.0f : 0.66f;
+    const float glassFocus = renderMode_ == 1 ? 1.0f : 0.72f;
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, 0.58f), defaultFill.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, glass), defaultFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, 0.66f), hoverFill.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, glassHover), hoverFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, 0.72f), focusFill.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, glassFocus), focusFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
         D2D1::ColorF(D2D1::ColorF::White, 0.78f), panelBrush.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
