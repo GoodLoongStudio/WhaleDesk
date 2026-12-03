@@ -266,6 +266,7 @@ public:
         const DesktopSurfaceRole role = StartsWithInsensitive(options_.itemId, L"widget-")
                                              ? DesktopSurfaceRole::Widget
                                              : DesktopSurfaceRole::Wallpaper;
+        clickThrough_ = role == DesktopSurfaceRole::Wallpaper;
         if (!shell.EnsureSurface(hwnd_, role, desktopRect, true, &attachError)) {
             DestroyWindow(hwnd_);
             hwnd_ = nullptr;
@@ -311,8 +312,9 @@ private:
         case WM_NCCREATE:
             return TRUE;
         // 网页卡片现在是可交互的:点击落在 WebView2 上,而不是穿到桌面图标。
+        // 整屏网页壁纸相反,必须让点击穿到图标层。
         case WM_NCHITTEST:
-            return HTCLIENT;
+            return clickThrough_ ? HTTRANSPARENT : HTCLIENT;
         case WM_ERASEBKGND:
             return 1;
         case WM_SIZE:
@@ -776,6 +778,7 @@ private:
     HINSTANCE instance_{};
     LaunchOptions options_;
     HWND hwnd_{};
+    bool clickThrough_{};
     int exitCode_{};
     bool paused_{};
     bool navigationReady_{};
