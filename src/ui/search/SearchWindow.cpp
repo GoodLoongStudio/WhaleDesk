@@ -306,11 +306,30 @@ bool SearchWindow::Create(bool showOnLaunch) {
     if (titleFormat_) titleFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     if (subtitleFormat_) subtitleFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
-    // 搜索框必须是顶层分层窗口,才能有平滑的半透明圆角。挂进桌面带的
-    // swapchain + 窗口区域会把边缘切成锯齿,输入控件还会在中间挖出壁纸。
-    // Win+D 由隐藏拒绝和恢复逻辑挡住,不靠把窗口做成带子窗口。
-    renderMode_ = 0;
-    const LONG_PTR windowExStyle = WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
+    // 搜索框必须进桌面带成为 Progman/WorkerW 的 WS_CHILD —— 这是 Win+D 免疫
+    // 的唯一可靠路径。顶层窗口在 Win11 DWM「显示桌面」下会被整体从合成里摘掉,
+    // 窗口属性(可见/未最小化/矩形)全不变却像素消失,任何最小化/隐藏消息拦截
+    // 都收不到:实测第一次 Win+D 搜索框就没了,要再按一次才回来。组件之所以不
+    // 受影响,正因为它们是桌面子窗口,Win+D 动不到。
+    // 圆角走 D2D per-pixel alpha(DXGI_ALPHA_MODE_PREMULTIPLIED),不再是窗口区域
+    // 硬切 —— 锯齿与「壁纸从输入框透出」由 EnsureCompositionSurface 的透明
+    // swapchain + 1x1 EDIT 解决,不需要退回顶层分层窗口。见
+    // docs/WINDOWS_LAYERED_DIRECT2D_UI_RENDERING.md:轮廓只有一个 owner。
+    const fs::path renderIni = SearchIniPath();
+    const int configuredMode = renderIni.empty()
+                                   ? WHALEDESK_SEARCH_RENDER_MODE_DEFAULT
+                                   : static_cast<int>(GetPrivateProfileIntW(
+                                         L"Window", L"RenderMode",
+                                         WHALEDESK_SEARCH_RENDER_MODE_DEFAULT,
+                                         renderIni.c_str()));
+    renderMode_ = configuredMode == 1 ? 1 : 0;  // mode 2 暂降级为 mode 0
+    if (configuredMode == 2) {
+        log::Warn(L"SearchWindow",
+                  L"RenderMode=2 (ForHwnd IGNORE + SetWindowRgn) 尚未实现，falling back to mode 0");
+    }
+    const LONG_PTR windowExStyle = renderMode_ == 1
+                                       ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                                       : (WS_EX_TOOLWINDOW | WS_EX_LAYERED);
     hwnd_ = CreateWindowExW(
         windowExStyle, wc.lpszClassName, L"鲸鱼", WS_POPUP,
         CW_USEDEFAULT, CW_USEDEFAULT, kWindowWidth, kCollapsedHeight,
@@ -1789,9 +1808,12 @@ void SearchWindow::ApplySearchWindowRegion() {
     if (hwnd_ && IsWindow(hwnd_)) SetWindowRgn(hwnd_, nullptr, TRUE);
 }
 
-// mode 1:和原生组件同一条桌面带子窗口路径。CreateSwapChainForHwnd +
-// ALPHA_MODE_IGNORE 能在 raised Progman 上真正画出像素。DComp +
-// NOREDIRECTIONBITMAP 在这台机器上是穿壁纸的透明洞,点击直接落到壁纸。
+// mode 1:和原生组件同一条桌面带子窗口路径。CreateSwapChainForHwnd 画在
+// raised Progman 子窗口上。alpha 必须是 PREMULTIPLIED:IGNORE 会把后台缓冲
+// 当成不透明矩形,四角无法由 D2D 的像素 alpha 抹成圆角,只能退回 SetWindowRgn
+// 硬切(锯齿)。PREMULTIPLIED 让 D2D 绘制的半透明圆角 alpha 真正合成到桌面,
+// 轮廓只有一个 owner(D2D),符合 docs/WINDOWS_LAYERED_DIRECT2D_UI_RENDERING.md。
+// DComp + NOREDIRECTIONBITMAP 在这台机器上是穿壁纸的透明洞,点击直接落到壁纸。
 bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     if (width == 0 || height == 0) return false;
     if (swapChain_ && deviceContext_ && targetBitmap_ &&
@@ -1853,7 +1875,9 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     descriptor.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     descriptor.BufferCount = 2;
     descriptor.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    descriptor.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    // PREMULTIPLIED:让 D2D 画出的 per-pixel alpha 圆角合成到桌面带父窗口,
+    // 而不是把整块后台缓冲当不透明矩形(那样只能 SetWindowRgn 硬切圆角)。
+    descriptor.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
     hr = factory->CreateSwapChainForHwnd(
         d3dDevice_.Get(), hwnd_, &descriptor, nullptr, nullptr, swapChain_.GetAddressOf());
     if (FAILED(hr)) {
