@@ -227,6 +227,8 @@ public:
     WebDesktopSurfaceChild(HINSTANCE instance, LaunchOptions options)
         : instance_(instance), options_(std::move(options)) {}
 
+    int CreationExitCode() const noexcept { return exitCode_; }
+
     bool Create() {
         const bool parentOk = options_.parent && IsWindow(options_.parent);
         const bool regionOk = options_.region.right > options_.region.left &&
@@ -801,8 +803,8 @@ int TryRunWebDesktopSurfaceChild(HINSTANCE instance) {
     if (FAILED(com) && com != RPC_E_CHANGED_MODE) return 73;
 
     WebDesktopSurfaceChild child(instance, *parsed);
-    int result = 61;
-    if (child.Create()) result = child.Run();
+    if (!child.Create()) return child.CreationExitCode();
+    const int result = child.Run();
     if (SUCCEEDED(com)) CoUninitialize();
     return result;
 }
