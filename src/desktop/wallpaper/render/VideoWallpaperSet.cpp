@@ -141,7 +141,7 @@ bool VideoWallpaperSet::StartMixed(HWND parentWindow, const std::vector<VideoWal
     for (auto& slot : slots_) {
         if (slot.ownsSurface && IsWindow(slot.surface)) {
             ShowWindow(slot.surface, SW_SHOWNOACTIVATE);
-            SetWindowPos(slot.surface, HWND_TOP, 0, 0, 0, 0,
+            SetWindowPos(slot.surface, HWND_BOTTOM, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
     }

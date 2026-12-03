@@ -623,7 +623,8 @@ struct IndependentWallpaperHost::Impl {
             if (paused) slot->sceneClock.Pause();
             PrepareSlot(*slot);
             ShowWindow(slot->window, SW_SHOWNOACTIVATE);
-            SetWindowPos(slot->window, HWND_TOP, 0, 0, 0, 0,
+            // 沉到图标层下面。盖在快捷方式上时，双击不会执行。
+            SetWindowPos(slot->window, HWND_BOTTOM, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             slots.push_back(std::move(slot));
         }

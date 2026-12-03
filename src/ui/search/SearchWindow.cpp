@@ -393,6 +393,7 @@ bool SearchWindow::Create(bool showOnLaunch) {
         }
     }
     InstallShowDesktopHook();
+    InstallDesktopClickHook();
     SetTimer(hwnd_, kCaretTimerId, 530, nullptr);
     if (showOnLaunch) SetTimer(hwnd_, kFirstRunTimerId, 700, nullptr);
 
@@ -1087,6 +1088,73 @@ void SearchWindow::InstallShowDesktopHook() {
         WINEVENT_OUTOFCONTEXT);
 }
 
+SearchWindow* gDesktopClickSearch = nullptr;
+
+bool SearchWindow::ShouldClaimDesktopClick(POINT screen) const {
+    if (!hwnd_ || exiting_ || !IsWindowVisible(hwnd_) || IsIconic(hwnd_)) return false;
+    RECT rect{};
+    if (!GetWindowRect(hwnd_, &rect)) return false;
+    const int x = screen.x - rect.left;
+    const int y = screen.y - rect.top;
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    if (!expanded_ && height > 0) {
+        const int radius = std::max(1, height / 2);
+        const bool inBody = x >= radius && x < width - radius;
+        if (!inBody) {
+            const int centerX = x < radius ? radius : width - radius;
+            const int dx = x - centerX;
+            const int dy = y - radius;
+            if (dx * dx + dy * dy > radius * radius) return false;
+        }
+    }
+    const HWND hit = WindowFromPoint(screen);
+    if (!hit) return false;
+    wchar_t hitClass[64]{};
+    if (GetClassNameW(hit, hitClass, static_cast<int>(std::size(hitClass))) > 0 &&
+        wcscmp(hitClass, L"WhaleDesK.Native.SearchWindow") == 0) {
+        return false;
+    }
+    const HWND root = GetAncestor(hit, GA_ROOT);
+    wchar_t rootClass[64]{};
+    if (GetClassNameW(root, rootClass, static_cast<int>(std::size(rootClass))) <= 0) return false;
+    return wcscmp(rootClass, L"Progman") == 0 || wcscmp(rootClass, L"WorkerW") == 0;
+}
+
+LRESULT CALLBACK SearchWindow::DesktopMouseHook(int code, WPARAM wParam, LPARAM lParam) {
+    if (code == HC_ACTION && gDesktopClickSearch) {
+        const auto message = static_cast<UINT>(wParam);
+        if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP || message == WM_LBUTTONDBLCLK) {
+            const auto* info = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
+            if (info && gDesktopClickSearch->ShouldClaimDesktopClick(info->pt)) {
+                POINT client = info->pt;
+                ScreenToClient(gDesktopClickSearch->hwnd_, &client);
+                PostMessageW(gDesktopClickSearch->hwnd_, message,
+                             message == WM_LBUTTONUP ? 0 : MK_LBUTTON,
+                             MAKELPARAM(client.x, client.y));
+                return 1;
+            }
+        }
+    }
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+void SearchWindow::InstallDesktopClickHook() {
+    if (desktopMouseHook_) return;
+    gDesktopClickSearch = this;
+    desktopMouseHook_ = SetWindowsHookExW(WH_MOUSE_LL, &SearchWindow::DesktopMouseHook,
+                                          GetModuleHandleW(nullptr), 0);
+}
+
+void SearchWindow::RemoveDesktopClickHook() {
+    if (desktopMouseHook_) {
+        UnhookWindowsHookEx(desktopMouseHook_);
+        desktopMouseHook_ = nullptr;
+    }
+    if (gDesktopClickSearch == this) gDesktopClickSearch = nullptr;
+}
+
 void SearchWindow::RemoveShowDesktopHook() {
     if (showDesktopForegroundHook_) {
         UnhookWinEvent(showDesktopForegroundHook_);
@@ -1396,16 +1464,35 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         break;
     }
 
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+
+    case WM_NCHITTEST: {
+        if (expanded_) return HTCLIENT;
+        const POINT screen{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        RECT rect{};
+        if (!GetWindowRect(hwnd_, &rect)) break;
+        const int x = screen.x - rect.left;
+        const int y = screen.y - rect.top;
+        const int width = rect.right - rect.left;
+        const int height = rect.bottom - rect.top;
+        if (x < 0 || y < 0 || x >= width || y >= height) return HTTRANSPARENT;
+        const int radius = std::max(1, height / 2);
+        const bool inBody = x >= radius && x < width - radius;
+        bool inPill = inBody;
+        if (!inBody) {
+            const int centerX = x < radius ? radius : width - radius;
+            const int dx = x - centerX;
+            const int dy = y - radius;
+            inPill = dx * dx + dy * dy <= radius * radius;
+        }
+        return inPill ? HTCLIENT : HTTRANSPARENT;
+    }
+
     case WM_LBUTTONDOWN: {
-        POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-        if (point.x >= kEditLeft && point.x < kEditRight &&
-            point.y >= 0 && point.y <= kBarHeight) {
-            SetForegroundWindow(hwnd_);
-            SetFocus(edit_);
-            SendMessageW(edit_, EM_SETSEL, static_cast<WPARAM>(-1),
-                         static_cast<LPARAM>(-1));
-            caretVisible_ = true;
-            Draw();
+        const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (point.y >= 0 && point.y <= kBarHeight) {
+            ShowAndFocus();
             return 0;
         }
         break;
@@ -1615,6 +1702,7 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             helperHwnd_ = nullptr;
         }
         RemoveShowDesktopHook();
+        RemoveDesktopClickHook();
         KillTimer(hwnd_, kCaretTimerId);
         KillTimer(hwnd_, kTrayRestoreTimerId);
         l3_.Stop();

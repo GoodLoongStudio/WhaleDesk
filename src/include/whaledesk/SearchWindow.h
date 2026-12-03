@@ -83,6 +83,10 @@ private:
     void KeepOnDesktop();
     void InstallShowDesktopHook();
     void RemoveShowDesktopHook();
+    void InstallDesktopClickHook();
+    void RemoveDesktopClickHook();
+    bool ShouldClaimDesktopClick(POINT screen) const;
+    static LRESULT CALLBACK DesktopMouseHook(int code, WPARAM wParam, LPARAM lParam);
     static void CALLBACK ShowDesktopWinEvent(HWINEVENTHOOK hook, DWORD event, HWND hwnd,
                                              LONG idObject, LONG idChild, DWORD eventThread,
                                              DWORD eventTime);
@@ -133,6 +137,7 @@ private:
     HWND helperHwnd_{nullptr};
     HWINEVENTHOOK showDesktopForegroundHook_{};
     HWINEVENTHOOK showDesktopMoveHook_{};
+    HHOOK desktopMouseHook_{};
     bool bandAttached_{false};
     HWND bandParentHwnd_{nullptr};
     int bandAttachRetries_{0};
