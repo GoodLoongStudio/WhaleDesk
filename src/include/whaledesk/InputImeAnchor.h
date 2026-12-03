@@ -153,11 +153,10 @@ public:
 inline void EnsureSearchImeGeometry(HWND edit) {
     if (!IsWhaleDesKSearchEdit(edit) || gSearchImeGeometryBusy) return;
     gSearchImeGeometryBusy = true;
-    SetWindowPos(
-        edit, nullptr,
-        kSearchEditLeft, kSearchEditTop,
-        kSearchEditRight - kSearchEditLeft, kSearchEditHeight,
-        SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    // 不要把 EDIT 拉成文字区那么大。桌面带上的子窗口会在父表面挖出一个矩形洞,
+    // 壁纸就从输入框里透出来。输入位置由 PublishInputImeAnchor 单独交给 IME。
+    SetWindowPos(edit, nullptr, kSearchEditLeft, kSearchEditTop, 1, 1,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
     gSearchImeGeometryBusy = false;
     HideCaret(edit);
 }

@@ -305,23 +305,11 @@ bool SearchWindow::Create(bool showOnLaunch) {
     if (titleFormat_) titleFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     if (subtitleFormat_) subtitleFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
-    // mode 1 挂进桌面带后用 HWND swapchain 直接呈现。不要 WS_EX_NOREDIRECTIONBITMAP:
-    // 那个标志在壁纸带子窗口上是一个洞,搜索框完全透明,点击穿透到壁纸。
-    const fs::path renderIni = SearchIniPath();
-    const int configuredMode = renderIni.empty()
-                                   ? WHALEDESK_SEARCH_RENDER_MODE_DEFAULT
-                                   : static_cast<int>(GetPrivateProfileIntW(
-                                         L"Window", L"RenderMode",
-                                         WHALEDESK_SEARCH_RENDER_MODE_DEFAULT,
-                                         renderIni.c_str()));
-    renderMode_ = configuredMode == 1 ? 1 : 0;  // mode 2 暂降级为 mode 0
-    if (configuredMode == 2) {
-        log::Warn(L"SearchWindow",
-                  L"RenderMode=2 (ForHwnd IGNORE + SetWindowRgn) 尚未实现，falling back to mode 0");
-    }
-    const LONG_PTR windowExStyle = renderMode_ == 1
-                                       ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
-                                       : (WS_EX_TOOLWINDOW | WS_EX_LAYERED);
+    // 搜索框必须是顶层分层窗口,才能有平滑的半透明圆角。挂进桌面带的
+    // swapchain + 窗口区域会把边缘切成锯齿,输入控件还会在中间挖出壁纸。
+    // Win+D 由隐藏拒绝和恢复逻辑挡住,不靠把窗口做成带子窗口。
+    renderMode_ = 0;
+    const LONG_PTR windowExStyle = WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
     hwnd_ = CreateWindowExW(
         windowExStyle, wc.lpszClassName, L"鲸鱼", WS_POPUP,
         CW_USEDEFAULT, CW_USEDEFAULT, kWindowWidth, kCollapsedHeight,
@@ -1741,17 +1729,8 @@ void SearchWindow::SetStatus(std::wstring title, std::wstring subtitle) {
 }
 
 void SearchWindow::ApplySearchWindowRegion() {
-    if (!hwnd_ || !IsWindow(hwnd_) || renderMode_ != 1) return;
-    RECT rc{};
-    if (!GetClientRect(hwnd_, &rc) || rc.right <= rc.left || rc.bottom <= rc.top) {
-        SetWindowRgn(hwnd_, nullptr, FALSE);
-        return;
-    }
-    // ALPHA_MODE_IGNORE 的交换链是不透明矩形。圆角区域把矩形四角还给壁纸,
-    // 点击也只落在搜索框上。直径是 56,对应绘制用的 28 圆角。
-    HRGN region = CreateRoundRectRgn(0, 0, rc.right + 1, rc.bottom + 1, 56, 56);
-    if (!region) return;
-    if (!SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+    // 硬裁切圆角没有抗锯齿。分层窗口靠像素 alpha 做圆角,这里清掉旧区域。
+    if (hwnd_ && IsWindow(hwnd_)) SetWindowRgn(hwnd_, nullptr, TRUE);
 }
 
 // mode 1:和原生组件同一条桌面带子窗口路径。CreateSwapChainForHwnd +
@@ -2078,11 +2057,7 @@ void SearchWindow::Draw() {
     renderTarget_->BeginDraw();
     renderTarget_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     renderTarget_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    // mode 1 的交换链忽略 alpha。清成透明黑会变成一条黑带;清成浅色,圆角区域
-    // 之外的壁纸不受影响。
-    renderTarget_->Clear(renderMode_ == 1
-                             ? D2D1::ColorF(0.96f, 0.97f, 0.99f, 1.0f)
-                             : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+    renderTarget_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
 
     const float width = static_cast<float>(widthPx);
     const float height = static_cast<float>(heightPx);
@@ -2103,15 +2078,13 @@ void SearchWindow::Draw() {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> accentBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> dividerBrush;
 
-    // mode 1 忽略 alpha,半透明白会被合成成灰条。这里用实色,保证是一块能看见、
-    // 能点中的搜索框,而不是穿进壁纸的洞。
-    const float glass = renderMode_ == 1 ? 1.0f : 0.68f;
+    // 半透明白叠在壁纸上,圆角由 Direct2D 抗锯齿,不再用窗口区域硬切。
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, glass), defaultFill.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, 0.58f), defaultFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, renderMode_ == 1 ? 1.0f : 0.72f), hoverFill.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, 0.66f), hoverFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, renderMode_ == 1 ? 1.0f : 0.74f), focusFill.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, 0.72f), focusFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
         D2D1::ColorF(D2D1::ColorF::White, 0.78f), panelBrush.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
