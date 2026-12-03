@@ -309,19 +309,24 @@ private:
         if (message == WM_NCCREATE) {
             const auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
             self = static_cast<WebDesktopSurfaceChild*>(create->lpCreateParams);
+            DebugWebChildCreate(L"WM_NCCREATE self=" + std::to_wstring(self != nullptr));
             if (self) {
                 self->hwnd_ = window;
                 SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
             }
         }
-        return self ? self->HandleMessage(message, wParam, lParam)
-                    : DefWindowProcW(window, message, wParam, lParam);
+        const LRESULT result = self ? self->HandleMessage(message, wParam, lParam)
+                                    : DefWindowProcW(window, message, wParam, lParam);
+        if (message == WM_NCCREATE) DebugWebChildCreate(L"WM_NCCREATE result=" + std::to_wstring(result));
+        return result;
     }
 
     // wParam is named because the audio-bridge timer case reads it. It was unnamed while
     // nothing did, and an unnamed parameter that becomes used is a compile error.
     LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         switch (message) {
+        case WM_NCCREATE:
+            return TRUE;
         case WM_NCHITTEST:
             return HTTRANSPARENT;
         case WM_ERASEBKGND:
