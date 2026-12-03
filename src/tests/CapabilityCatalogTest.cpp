@@ -66,8 +66,8 @@ int wmain() {
           "仅声明那条必须说清为什么不执行。");
 
     const auto backend = QueryCapability("scene.textRenderer", BackendBit(ContentBackend::D3D11));
-    Check(backend.klass == CapabilityQueryClass::BackendUnsupported,
-          "D3D11 上没有文字路径,答案必须是 BackendUnsupported。");
+    Check(backend.klass == CapabilityQueryClass::Real,
+          "D3D11 文字路径已经接到交换链,不能再报成不支持。");
     const auto backendOk =
         QueryCapability("scene.textRenderer", BackendBit(ContentBackend::D2D));
     Check(backendOk.klass == CapabilityQueryClass::Real, "同一个能力在 D2D 上是 Real。");
@@ -139,6 +139,8 @@ int wmain() {
     Check(FindDataPrefixCapability(L"time.hhmm") != nullptr, "time.* 是可读数据。");
     Check(FindDataPrefixCapability(L"weather.temperature") != nullptr, "weather.* 是可读数据。");
     Check(FindDataPrefixCapability(L"tasks.total") != nullptr, "tasks.* 是可读数据。");
+    Check(FindDataPrefixCapability(L"music.title") != nullptr, "music.* 是可读数据。");
+    Check(FindDataPrefixCapability(L"stock.price") != nullptr, "stock.* 是可读数据。");
     Check(FindDataPrefixCapability(L"media.nowPlaying") == nullptr,
           "没有 media 提供方,所以 media.* 不可读 —— 而不是读了给个空值。");
     Check(FindDataPrefixCapability(L"time") == nullptr, "不带点的前缀不算,拼错的不会被当成支持。");

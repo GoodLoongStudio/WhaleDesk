@@ -14,6 +14,10 @@ enum class NativeWidgetPreset {
     BatteryStatus,
     SystemMeter,
     DeskPet,
+    NowPlaying,
+    StockQuote,
+    WebPanel,
+    VideoPanel,
 };
 
 struct NativeWidgetDefinition {

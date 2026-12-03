@@ -130,6 +130,26 @@ std::vector<WebWallpaperRequest> DesiredRequests(HWND host, const RuntimeState& 
         request.muted = true;
         requests.push_back(std::move(request));
     }
+    DesktopWidgetStore widgetStore;
+    std::wstring widgetError;
+    if (widgetStore.Load(&widgetError)) {
+        const int screenW = std::max(1, GetSystemMetrics(SM_CXSCREEN));
+        const int screenH = std::max(1, GetSystemMetrics(SM_CYSCREEN));
+        for (const auto& raw : widgetStore.Items()) {
+            const DesktopWidget widget = DesktopWidgetStore::Normalize(raw);
+            if (!widget.enabled || widget.source.wstring() != L"native:web-panel") continue;
+            WebWallpaperRequest request;
+            request.region.left = static_cast<LONG>(widget.x * screenW);
+            request.region.top = static_cast<LONG>(widget.y * screenH);
+            request.region.right = static_cast<LONG>((widget.x + widget.width) * screenW);
+            request.region.bottom = static_cast<LONG>((widget.y + widget.height) * screenH);
+            request.source = L"https://www.bing.com";
+            request.itemId = widget.id;
+            request.muted = true;
+            if (WebWallpaperProcessSet::IsSupportedSource(request.source))
+                requests.push_back(std::move(request));
+        }
+    }
     return requests;
 }
 

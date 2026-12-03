@@ -23,6 +23,8 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include <d2d1.h>
+#include <dwrite.h>
 #include <dxgi.h>
 #include <wrl/client.h>
 
@@ -1205,7 +1207,52 @@ struct WhaleSceneD3D11Renderer::Impl {
         return true;
     }
 
+    void DrawTextOverlay() {
+        bool anyText = false;
+        for (const auto& node : definition.scene.nodes) {
+            for (const auto& component : node.components) {
+                if (component.kind == ComponentKind::TextRenderer) anyText = true;
+            }
+        }
+        if (!anyText || !swapChain || !context) return;
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        Microsoft::WRL::ComPtr<IDXGISurface> surface;
+        if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(surface.GetAddressOf())))) return;
+        Microsoft::WRL::ComPtr<ID2D1Factory> factory;
+        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()))) return;
+        const auto props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        Microsoft::WRL::ComPtr<ID2D1RenderTarget> target;
+        if (FAILED(factory->CreateDxgiSurfaceRenderTarget(surface.Get(), props, target.GetAddressOf()))) return;
+        Microsoft::WRL::ComPtr<IDWriteFactory> dwrite;
+        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                       reinterpret_cast<IUnknown**>(dwrite.GetAddressOf())))) return;
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+        if (FAILED(target->CreateSolidColorBrush(D2D1::ColorF(1.f, 1.f, 1.f, 1.f), brush.GetAddressOf()))) return;
+        target->BeginDraw();
+        for (const auto& node : definition.scene.nodes) {
+            if (!node.enabled) continue;
+            for (const auto& component : node.components) {
+                if (component.kind != ComponentKind::TextRenderer) continue;
+                const auto* value = runtime.GetProperty(PropertyAddress{component.id, L"value"});
+                const auto* text = value ? std::get_if<std::wstring>(value) : nullptr;
+                if (!text || text->empty()) continue;
+                Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+                if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                                    28.0f, L"zh-CN", format.GetAddressOf()))) continue;
+                target->DrawText(text->c_str(), static_cast<UINT32>(text->size()), format.Get(),
+                                 D2D1::RectF(24.0f, 24.0f, static_cast<float>(width) - 24.0f,
+                                             static_cast<float>(height) - 24.0f),
+                                 brush.Get());
+            }
+        }
+        target->EndDraw();
+    }
+
     bool ExecutePresentPass(std::wstring* error) {
+        DrawTextOverlay();
         context->OMSetRenderTargets(0, nullptr, nullptr);
         const HRESULT present = swapChain->Present(0, 0);
         if (present == DXGI_ERROR_DEVICE_REMOVED || present == DXGI_ERROR_DEVICE_RESET) {

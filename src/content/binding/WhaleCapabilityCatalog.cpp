@@ -50,9 +50,9 @@ constexpr std::array<CapabilityEntry, 68> kCatalog{{
     {"scene.spriteRenderer", 1, CapabilityCarrier::SceneComponent, kBoth,
      {true, true, true, true, false}, "25 MiB/图;cornerRadius 仅 D2D", "asset.image",
      "D3D11 只画第一个可见的 sprite(FindRenderable),多精灵会静默丢失"},
-    {"scene.textRenderer", 1, CapabilityCarrier::SceneComponent, BackendBit(D2D),
+    {"scene.textRenderer", 1, CapabilityCarrier::SceneComponent, kBoth,
      {true, true, true, true, false}, "fontSize 1..512;支持 {{data.path}} 模板", "",
-     "只有 D2D 有文字路径;D3D11 上声明即通过但不画"},
+     "D2D 用 DirectWrite;D3D11 在 Present 前把同一条 TextRenderer 画到 BGRA 交换链"},
     {"scene.videoRenderer", 1, CapabilityCarrier::SceneComponent, BackendBit(None),
      {true, false, false, true, false}, "无", "",
      "零像素:scene 里没有媒体基础,视频只有独立的壁纸路径。WALL-01 前必须给出"
@@ -197,6 +197,16 @@ constexpr std::array<CapabilityEntry, 68> kCatalog{{
      {true, true, true, true, false}, "读缓存快照", "weather.read", "同上"},
     {"data.tasks", 1, CapabilityCarrier::DataPathPrefix, BackendBit(D2D),
      {true, true, true, true, false}, "4 个槽位", "tasks.read", "同上"},
+    {"music.read", 1, CapabilityCarrier::ManifestCapability, BackendBit(Host),
+     {true, true, true, true, false}, "系统正在播放的标题和作者", "",
+     "读 Windows 媒体会话,没有会话时显式说明,不用假歌名"},
+    {"stock.read", 1, CapabilityCarrier::ManifestCapability, BackendBit(Host),
+     {true, true, true, true, false}, "一只证券的价格和涨跌幅,60 秒缓存", "",
+     "行情来自公开接口,失败时组件说明读不到,不用假价格"},
+    {"data.music", 1, CapabilityCarrier::DataPathPrefix, BackendBit(Host),
+     {true, true, true, true, false}, "music.title / music.artist", "music.read", ""},
+    {"data.stock", 1, CapabilityCarrier::DataPathPrefix, BackendBit(Host),
+     {true, true, true, true, false}, "stock.price / stock.change", "stock.read", ""},
 
     // ---- 创作者工具 ----
     {"creator.tool.capabilities_get", 1, CapabilityCarrier::CreatorTool, BackendBit(Host),
@@ -222,7 +232,7 @@ constexpr std::array<CapabilityEntry, 68> kCatalog{{
 }};
 
 // 新增一条能力要同时改这个数:它是刻意的摩擦,防止有人只往表里加东西、不改文档导出。
-static_assert(kCatalog.size() == 68, "新增能力必须同步更新文档导出与 Skill,并递增这一处计数");
+static_assert(kCatalog.size() == 72, "新增能力必须同步更新文档导出与 Skill,并递增这一处计数");
 
 } // namespace
 
@@ -310,7 +320,7 @@ CapabilityQueryResult QueryChannelCapability(std::wstring_view channel) {
 const CapabilityEntry* FindDataPrefixCapability(std::wstring_view dataPath) noexcept {
     // 前缀只有三个,而且必须和 broker 说同一组名字。这里不做模糊匹配:
     // "time" 不带点不算前缀,"times." 也不算 —— 否则一个拼错的路径会被当成支持。
-    for (const auto* prefix : {L"time.", L"weather.", L"tasks."}) {
+    for (const auto* prefix : {L"time.", L"weather.", L"tasks.", L"music.", L"stock."}) {
         const std::size_t length = std::wcslen(prefix);
         if (dataPath.size() > length && dataPath.compare(0, length, prefix) == 0) {
             // 目录里的 id 带 data. 前缀,而 broker 一侧是裸前缀;两边说的是同一条。

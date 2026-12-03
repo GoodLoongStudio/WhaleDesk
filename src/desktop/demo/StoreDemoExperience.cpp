@@ -90,6 +90,10 @@ bool MatchesLegacyShowcaseGeometry(
     case wallpaper::NativeWidgetPreset::BatteryStatus:
     case wallpaper::NativeWidgetPreset::SystemMeter:
     case wallpaper::NativeWidgetPreset::DeskPet:
+    case wallpaper::NativeWidgetPreset::NowPlaying:
+    case wallpaper::NativeWidgetPreset::StockQuote:
+    case wallpaper::NativeWidgetPreset::WebPanel:
+    case wallpaper::NativeWidgetPreset::VideoPanel:
         return false;
     }
     return false;

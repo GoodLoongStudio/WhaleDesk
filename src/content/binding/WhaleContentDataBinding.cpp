@@ -98,6 +98,8 @@ std::optional<std::wstring_view> WhaleContentCapabilityBroker::RequiredCapabilit
     if (StartsWith(dataPath, L"time.")) return L"clock.read";
     if (StartsWith(dataPath, L"weather.")) return L"weather.read";
     if (StartsWith(dataPath, L"tasks.")) return L"tasks.read";
+    if (StartsWith(dataPath, L"music.")) return L"music.read";
+    if (StartsWith(dataPath, L"stock.")) return L"stock.read";
     return std::nullopt;
 }
 

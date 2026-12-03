@@ -13,7 +13,9 @@
 #include "whaledesk/TodayTaskStore.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/WidgetDataActionContract.h"
+#include "whaledesk/WidgetFeatureRuntime.h"
 #include "whaledesk/WidgetRefreshPolicy.h"
+#include "whaledesk/VideoWallpaperPlayer.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
 #include "whaledesk/WebDesktopSurfaceChild.h"
 #include "whaledesk/WidgetService.h"
@@ -290,6 +292,9 @@ struct NativeWidgetHostApp {
     ::whaledesk::desktop::ProviderSnapshot taskSnapshot;
     // CAP-05:天气卡片的六态快照(与待办同一套判定)。
     ::whaledesk::desktop::ProviderSnapshot weatherSnapshot;
+    ::whaledesk::widgets::MusicNowPlaying musicNowPlaying;
+    ::whaledesk::widgets::StockQuote stockQuote;
+    std::unique_ptr<VideoWallpaperPlayer> widgetVideo;
     // CAP-05:完成待办的唯一入口。注册表在这里,而不是各调用点自己调 store。
     ::whaledesk::desktop::WidgetActionRegistry taskActions;
     bool taskActionsRegistered{};
@@ -770,6 +775,12 @@ struct NativeWidgetHostApp {
                                      : verdict.reason;
             }
             context.weather = &weather;
+        } else if (slot.preset == NativeWidgetPreset::NowPlaying) {
+            musicNowPlaying = ::whaledesk::widgets::CaptureMusicNowPlaying();
+            context.music = &musicNowPlaying;
+        } else if (slot.preset == NativeWidgetPreset::StockQuote) {
+            stockQuote = ::whaledesk::widgets::CaptureStockQuote();
+            context.stock = &stockQuote;
         } else if (slot.preset == NativeWidgetPreset::TodayTasks) {
             // D-2/CAP-05:卡片读的是 ProviderSnapshot,不再是"读到了/没读到"一个布尔。
             // 空、离线、失败、过期各有自己的状态文案,卡片因此不会把"读不到"说成
@@ -780,6 +791,19 @@ struct NativeWidgetHostApp {
                 taskSnapshot, kNativeTaskRows, NowUnixMs());
             context.tasks = &taskModel;
         }
+        if (slot.preset == NativeWidgetPreset::VideoPanel && slot.hwnd && !widgetVideo) {
+            const wchar_t* videoPath =
+                L"E:\\Games\\WhaleDesk\\docs\\hackathon\\Legacy_Desktop_DGX_Spark_Demo_CN_4m49s.mp4";
+            if (GetFileAttributesW(videoPath) != INVALID_FILE_ATTRIBUTES) {
+                widgetVideo = std::make_unique<VideoWallpaperPlayer>();
+                if (!widgetVideo->Start(slot.hwnd, videoPath)) widgetVideo.reset();
+                else {
+                    widgetVideo->SetLooping(true);
+                    widgetVideo->SetMuted(true);
+                }
+            }
+        }
+        if (widgetVideo && slot.preset == NativeWidgetPreset::VideoPanel) widgetVideo->Tick();
         context.target->BeginDraw();
         PaintNativeWidgetPreset(context, slot.preset);
         const HRESULT drawResult = context.target->EndDraw();

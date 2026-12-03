@@ -342,6 +342,7 @@ set(WHALEDESK_WALLPAPER_SOURCES
     desktop/wallpaper/web/WallpaperWebRuntimeCoordinator.cpp
 
     desktop/widgets/NativeWidgetHost.cpp
+    desktop/widgets/WidgetFeatureRuntime.cpp
     desktop/widgets/ContentWidgetHost.cpp
     desktop/widgets/OfficialWidgetContentPainter.cpp
 
@@ -766,6 +767,7 @@ target_link_libraries(WhaleDesKWallpaper PRIVATE
     shlwapi
     version
     winhttp
+    windowsapp
     "${WEBVIEW2_LOADER_STATIC}"
 )
 
@@ -1100,6 +1102,8 @@ target_link_libraries(WhaleDesKSceneD3D11Test PRIVATE
     d3d11
     d3dcompiler
     dxgi
+    d2d1
+    dwrite
     windowscodecs
     shlwapi
 )
@@ -1117,6 +1121,8 @@ target_link_libraries(WhaleDesKSceneD3D11TexturedSpriteTest PRIVATE
     d3d11
     d3dcompiler
     dxgi
+    d2d1
+    dwrite
     windowscodecs
     shlwapi
 )

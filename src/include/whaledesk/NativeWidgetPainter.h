@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "whaledesk/NativeWidgetPreset.h"
+#include "whaledesk/WidgetFeatureRuntime.h"
 #include "whaledesk/NativeWeatherData.h"
 
 #include "whaledesk/TodayTaskPresentation.h"
@@ -36,6 +37,8 @@ struct NativeWidgetPaintContext {
     // 原生待办卡片用的真实数据。为空表示调用方没有提供快照 —— 那时卡片显示
     // "任务数据暂不可用",而不是把三条不存在的待办画上去。见 TodayTaskPresentation.h。
     const ::whaledesk::desktop::TodayTaskCardModel* tasks{};
+    const ::whaledesk::widgets::MusicNowPlaying* music{};
+    const ::whaledesk::widgets::StockQuote* stock{};
     // Desktop surfaces clear to transparent. Management thumbnails render over
     // an existing GDI card and therefore keep the destination background.
     bool clearBackground{true};
@@ -751,7 +754,76 @@ struct PaintEntry {
     PaintFunction paint;
 };
 
-constexpr std::array<PaintEntry, 7> kPainters{{
+void PaintNowPlaying(const NativeWidgetPaintContext& ctx) {
+    const float s = NativeWidgetCardScale(NativeWidgetPreset::NowPlaying, ctx.width, ctx.height);
+    const float radius = NativeWidgetCardRadius(NativeWidgetPreset::NowPlaying, ctx.width, ctx.height);
+    DrawGlassCardBase(ctx,
+        D2D1::ColorF(0.12f, 0.10f, 0.22f, 0.96f),
+        D2D1::ColorF(0.28f, 0.12f, 0.32f, 0.94f),
+        D2D1::ColorF(0.08f, 0.06f, 0.16f, 0.97f), radius, s);
+    auto white = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.98f);
+    auto muted = Brush(ctx.target, 0.86f, 0.78f, 1.0f, 0.84f);
+    const wchar_t* title = ctx.music && !ctx.music->title.empty() ? ctx.music->title.c_str() : L"没有正在播放的媒体";
+    const wchar_t* artist = ctx.music && !ctx.music->artist.empty() ? ctx.music->artist.c_str() : L"音乐";
+    Text(ctx.target, ctx.dwrite, L"正在播放", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 18.0f * s, 14.0f * s, ctx.width - 36.0f * s, 20.0f * s);
+    Text(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(22.0f, s, 16.0f, 32.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, ctx.height * 0.36f, ctx.width - 36.0f * s, 32.0f * s);
+    Text(ctx.target, ctx.dwrite, artist, NativeWidgetTextSize(15.0f, s, 12.0f, 22.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 18.0f * s, ctx.height - 36.0f * s, ctx.width - 36.0f * s, 22.0f * s);
+}
+
+void PaintStockQuote(const NativeWidgetPaintContext& ctx) {
+    const float s = NativeWidgetCardScale(NativeWidgetPreset::StockQuote, ctx.width, ctx.height);
+    const float radius = NativeWidgetCardRadius(NativeWidgetPreset::StockQuote, ctx.width, ctx.height);
+    DrawGlassCardBase(ctx,
+        D2D1::ColorF(0.10f, 0.18f, 0.16f, 0.96f),
+        D2D1::ColorF(0.14f, 0.32f, 0.24f, 0.94f),
+        D2D1::ColorF(0.05f, 0.12f, 0.10f, 0.97f), radius, s);
+    auto white = Brush(ctx.target, 0.96f, 1.0f, 0.96f, 0.98f);
+    auto muted = Brush(ctx.target, 0.74f, 0.90f, 0.80f, 0.84f);
+    const wchar_t* name = ctx.stock && !ctx.stock->name.empty() ? ctx.stock->name.c_str() : L"股票行情";
+    const wchar_t* price = ctx.stock && !ctx.stock->price.empty() ? ctx.stock->price.c_str() : L"--";
+    std::wstring change = ctx.stock ? ctx.stock->changePercent : L"";
+    if (!change.empty()) change += L"%";
+    else change = ctx.stock ? ctx.stock->status : L"行情暂时读不到";
+    Text(ctx.target, ctx.dwrite, name, NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 18.0f * s, 16.0f * s, ctx.width - 36.0f * s, 24.0f * s);
+    Text(ctx.target, ctx.dwrite, price, NativeWidgetTextSize(36.0f, s, 24.0f, 52.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, ctx.height * 0.36f, ctx.width - 36.0f * s, 44.0f * s);
+    Text(ctx.target, ctx.dwrite, change, NativeWidgetTextSize(15.0f, s, 12.0f, 22.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 18.0f * s, ctx.height - 36.0f * s, ctx.width - 36.0f * s, 22.0f * s);
+}
+
+void PaintWebPanel(const NativeWidgetPaintContext& ctx) {
+    const float s = NativeWidgetCardScale(NativeWidgetPreset::WebPanel, ctx.width, ctx.height);
+    const float radius = NativeWidgetCardRadius(NativeWidgetPreset::WebPanel, ctx.width, ctx.height);
+    DrawGlassCardBase(ctx,
+        D2D1::ColorF(0.08f, 0.12f, 0.20f, 0.96f),
+        D2D1::ColorF(0.12f, 0.20f, 0.34f, 0.94f),
+        D2D1::ColorF(0.04f, 0.08f, 0.14f, 0.97f), radius, s);
+    auto white = Brush(ctx.target, 0.94f, 0.97f, 1.0f, 0.96f);
+    Text(ctx.target, ctx.dwrite, L"网页", NativeWidgetTextSize(18.0f, s, 14.0f, 28.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, 18.0f * s, ctx.width - 36.0f * s, 28.0f * s);
+    Text(ctx.target, ctx.dwrite, L"WebView2 会盖在这张卡片上", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, white.Get(), 18.0f * s, ctx.height * 0.42f, ctx.width - 36.0f * s, 24.0f * s);
+}
+
+void PaintVideoPanel(const NativeWidgetPaintContext& ctx) {
+    const float s = NativeWidgetCardScale(NativeWidgetPreset::VideoPanel, ctx.width, ctx.height);
+    const float radius = NativeWidgetCardRadius(NativeWidgetPreset::VideoPanel, ctx.width, ctx.height);
+    DrawGlassCardBase(ctx,
+        D2D1::ColorF(0.08f, 0.08f, 0.10f, 0.96f),
+        D2D1::ColorF(0.16f, 0.12f, 0.18f, 0.94f),
+        D2D1::ColorF(0.04f, 0.04f, 0.06f, 0.97f), radius, s);
+    auto white = Brush(ctx.target, 0.96f, 0.96f, 1.0f, 0.96f);
+    Text(ctx.target, ctx.dwrite, L"视频", NativeWidgetTextSize(18.0f, s, 14.0f, 28.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, 18.0f * s, ctx.width - 36.0f * s, 28.0f * s);
+    Text(ctx.target, ctx.dwrite, L"媒体播放器画在这张卡片上", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, white.Get(), 18.0f * s, ctx.height * 0.42f, ctx.width - 36.0f * s, 24.0f * s);
+}
+
+constexpr std::array<PaintEntry, 11> kPainters{{
     {NativeWidgetPreset::GlassClock, &PaintGlassClock},
     {NativeWidgetPreset::TodayTasks, &PaintTodayTasks},
     {NativeWidgetPreset::WeatherGlass, &PaintWeatherGlass},
@@ -759,6 +831,10 @@ constexpr std::array<PaintEntry, 7> kPainters{{
     {NativeWidgetPreset::BatteryStatus, &PaintBatteryStatus},
     {NativeWidgetPreset::SystemMeter, &PaintSystemMeter},
     {NativeWidgetPreset::DeskPet, &PaintDeskPet},
+    {NativeWidgetPreset::NowPlaying, &PaintNowPlaying},
+    {NativeWidgetPreset::StockQuote, &PaintStockQuote},
+    {NativeWidgetPreset::WebPanel, &PaintWebPanel},
+    {NativeWidgetPreset::VideoPanel, &PaintVideoPanel},
 }};
 
 } // namespace

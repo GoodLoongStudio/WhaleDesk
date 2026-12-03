@@ -22,7 +22,7 @@ bool WideEqualsIgnoreCase(std::wstring_view left, std::wstring_view right) noexc
     return true;
 }
 
-constexpr std::array<NativeWidgetDefinition, 7> kDefinitions{{
+constexpr std::array<NativeWidgetDefinition, 11> kDefinitions{{
     // Fractions are relative to the target monitor. On a 16:9 desktop these
     // produce the intended product proportions: wide clock/weather cards and a
     // taller task card rather than the old uniformly wide demo rectangles.
@@ -40,8 +40,12 @@ constexpr std::array<NativeWidgetDefinition, 7> kDefinitions{{
     {NativeWidgetPreset::BatteryStatus, L"native:battery", L"系统电池", 0.22f, 0.20f, 15000},
     {NativeWidgetPreset::SystemMeter, L"native:system-meter", L"系统监控", 0.26f, 0.22f, 2000},
     {NativeWidgetPreset::DeskPet, L"native:desk-pet", L"桌面宠物", 0.16f, 0.24f, 1000},
+    {NativeWidgetPreset::NowPlaying, L"native:now-playing", L"正在播放", 0.28f, 0.18f, 2000},
+    {NativeWidgetPreset::StockQuote, L"native:stock-quote", L"股票行情", 0.24f, 0.20f, 60000},
+    {NativeWidgetPreset::WebPanel, L"native:web-panel", L"网页", 0.34f, 0.28f, 0},
+    {NativeWidgetPreset::VideoPanel, L"native:video-panel", L"视频", 0.34f, 0.24f, 0},
 }};
-static_assert(kDefinitions.size() == 7, "Update the built-in native widget acceptance set when the catalog changes.");
+static_assert(kDefinitions.size() == 11, "Update the built-in native widget acceptance set when the catalog changes.");
 
 } // namespace
 

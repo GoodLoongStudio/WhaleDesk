@@ -108,6 +108,10 @@ constexpr UINT kMenuWidgetCalendar = 6224;
 constexpr UINT kMenuWidgetBattery = 6225;
 constexpr UINT kMenuWidgetSystem = 6226;
 constexpr UINT kMenuWidgetPet = 6227;
+constexpr UINT kMenuWidgetMusic = 6228;
+constexpr UINT kMenuWidgetStock = 6229;
+constexpr UINT kMenuWidgetWeb = 6240;
+constexpr UINT kMenuWidgetVideo = 6241;
 constexpr UINT kMenuWidgetAuto = 6223;
 constexpr UINT kMenuWidgetToggle = 6230;
 constexpr UINT kMenuWidgetRemove = 6231;
@@ -1535,6 +1539,14 @@ struct WallpaperLibraryWindow::Impl {
                     NativePresetTitle(NativeWidgetPreset::SystemMeter));
         AppendMenuW(menu, MF_STRING, kMenuWidgetPet,
                     NativePresetTitle(NativeWidgetPreset::DeskPet));
+        AppendMenuW(menu, MF_STRING, kMenuWidgetMusic,
+                    NativePresetTitle(NativeWidgetPreset::NowPlaying));
+        AppendMenuW(menu, MF_STRING, kMenuWidgetStock,
+                    NativePresetTitle(NativeWidgetPreset::StockQuote));
+        AppendMenuW(menu, MF_STRING, kMenuWidgetWeb,
+                    NativePresetTitle(NativeWidgetPreset::WebPanel));
+        AppendMenuW(menu, MF_STRING, kMenuWidgetVideo,
+                    NativePresetTitle(NativeWidgetPreset::VideoPanel));
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kMenuWidgetAuto, L"自动轮换下一个");
         TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, rect.right, rect.bottom, 0, window, nullptr);
@@ -2111,6 +2123,10 @@ struct WallpaperLibraryWindow::Impl {
             else if (id == kMenuWidgetBattery) self->CreateWidgetPreset(desktop::WidgetFixedPreset::BatteryStatus);
             else if (id == kMenuWidgetSystem) self->CreateWidgetPreset(desktop::WidgetFixedPreset::SystemMeter);
             else if (id == kMenuWidgetPet) self->CreateWidgetPreset(desktop::WidgetFixedPreset::DeskPet);
+            else if (id == kMenuWidgetMusic) self->CreateWidgetPreset(desktop::WidgetFixedPreset::NowPlaying);
+            else if (id == kMenuWidgetStock) self->CreateWidgetPreset(desktop::WidgetFixedPreset::StockQuote);
+            else if (id == kMenuWidgetWeb) self->CreateWidgetPreset(desktop::WidgetFixedPreset::WebPanel);
+            else if (id == kMenuWidgetVideo) self->CreateWidgetPreset(desktop::WidgetFixedPreset::VideoPanel);
             else if (id == kMenuWidgetAuto) {
                 DesktopWidget created;
                 const auto result = self->widgetController.CreateClock(self->PrimaryMonitorId(), &created);
