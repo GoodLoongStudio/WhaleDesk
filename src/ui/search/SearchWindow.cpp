@@ -1083,7 +1083,10 @@ void SearchWindow::KeepOnDesktop() {
     RECT rect{};
     const bool hasRect = GetWindowRect(hwnd_, &rect) != FALSE;
     const bool parked = hasRect && (rect.left <= -32000 || rect.top <= -32000);
-    if (!IsIconic(hwnd_) && IsWindowVisible(hwnd_) && !parked) return;
+    const bool iconic = IsIconic(hwnd_) != FALSE;
+    // 登录启动时窗口本来就不显示。只在被收到屏幕外或最小化之后拉回，
+    // 不能因为“当前不可见”就把静默启动的搜索框弹出来。
+    if (!iconic && !parked) return;
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     PositionWindow();
 }
@@ -1512,7 +1515,7 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
         // Win+D 不一定带 SWP_HIDEWINDOW。更常见的是把窗口挪到 (-32000,-32000),
         // 再按一次才挪回来。这两种都拒绝,窗口留在原位,视觉上不受影响。
         auto* pos = reinterpret_cast<WINDOWPOS*>(lParam);
-        if (pos && hwnd_ && !exiting_) {
+        if (pos && hwnd_ && !exiting_ && (IsWindowVisible(hwnd_) || IsIconic(hwnd_))) {
             const bool hiding = (pos->flags & SWP_HIDEWINDOW) != 0;
             const bool iconic = (pos->flags & SWP_NOMOVE) == 0 &&
                                 (pos->x <= -32000 || pos->y <= -32000);
