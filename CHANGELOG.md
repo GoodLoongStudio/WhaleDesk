@@ -15,7 +15,21 @@ WhaleDesK 所有显著变更均记录于此文件。
 
 ## [未发布]
 
-> 当前内容以 `main` 为准。RC 版本号尚未提升；最终 version bump 只在 Issue #60 的真机验收、参考机性能基线和同一 SHA 发布链验证完成后执行。
+> 当前内容以 `main` 为准。RC 版本号尚未提升;最终 version bump 只在 Issue #60 的真机验收、参考机性能基线和同一 SHA 发布链验证完成后执行。
+
+### 2026-12-04 · 组件运行时:音乐、行情、网页、视频与 D3D 文字
+
+此前这五样都只能写进 manifest,没有执行器。现在:
+
+- `WidgetFeatureRuntime` 读 Windows 媒体会话和公开行情;原生卡片新增 `native:now-playing`、`native:stock-quote`。
+- 网页卡片走独立 WebView2 表面。跨进程 `CreateWindowEx(WS_CHILD)` 在本机不会到达 `WM_NCCREATE`,所以它和原生组件一样遵循
+  "先建顶层窗口、再由 `DesktopShellHost::EnsureSurface` 做 SetParent"的桌面带事务。
+- 视频卡片拿到一个兄弟窗口,由 Media Foundation 直接画;分层卡片表面无法承载视频。
+- 内容包新增 `music.read` / `stock.read` 和 `music.*` / `stock.*` 数据前缀,目录由 68 条增至 72 条。
+- D3D11 在 Present 前用 DirectWrite 画 `TextRenderer`,目录里 `scene.textRenderer` 不再对 D3D 报 BackendUnsupported。
+- 视频文件与网页地址写进 `wallpaper.ini` 的 `[WidgetMedia]`,产品里不再硬编码演示片路径。
+
+边界与配置见 `docs/WIDGET_RUNTIME_FEATURES.md`。`scene.script` 与 `scene.videoRenderer` 仍是仅声明。
 
 ### 2026-10-04 · 执行记录：P0-08 剩下那一半的诊断（单实例锁不可恢复）
 
