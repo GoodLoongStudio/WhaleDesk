@@ -31,7 +31,7 @@ namespace fs = std::filesystem;
 namespace whaledesk::wallpaper {
 namespace {
 
-constexpr wchar_t kWebSurfaceChildClass[] = L"WhaleDesK.Native.WebWallpaperHost";
+constexpr wchar_t kWebSurfaceChildClass[] = L"WhaleDesK.Native.WebSurfaceChild";
 constexpr wchar_t kLocalVirtualHost[] = L"whaledesk-surface.local";
 constexpr UINT kPauseMessage = WM_APP + 901;
 constexpr UINT kResumeMessage = WM_APP + 902;
@@ -254,7 +254,11 @@ public:
         wc.lpszClassName = kWebSurfaceChildClass;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-        if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        const ATOM classAtom = RegisterClassExW(&wc);
+        const DWORD classError = GetLastError();
+        DebugWebChildCreate(L"class atom=" + std::to_wstring(classAtom) + L" err=" +
+                            std::to_wstring(classError));
+        if (!classAtom && classError != ERROR_CLASS_ALREADY_EXISTS) {
             exitCode_ = 62;
             return false;
         }
