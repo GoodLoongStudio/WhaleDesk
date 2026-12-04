@@ -314,7 +314,7 @@ bool ShowNativeWidgetSettingsDialog(
     title += NativePresetTitle(preset);
 
     const HWND window = CreateWindowExW(
-        WS_EX_DLGMODALFRAME, kDialogClass, title.c_str(),
+        WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, kDialogClass, title.c_str(),
         WS_POPUP | WS_CAPTION | WS_SYSMENU,
         CW_USEDEFAULT, CW_USEDEFAULT, width, height,
         owner, nullptr, instance, &state);
