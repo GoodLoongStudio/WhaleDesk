@@ -753,6 +753,7 @@ struct WhaleSceneD3D11Renderer::Impl {
     unsigned width{};
     unsigned height{};
     float previousTime{};
+    bool hasPreviousTime{};
     POINT previousMouse{};
     bool hasPreviousMouse{};
     // 文字叠加只有 D2D/DirectWrite 一条路;工厂建一次,不随帧重建。
@@ -2045,7 +2046,7 @@ struct WhaleSceneD3D11Renderer::Impl {
 
         FrameConstants frame{};
         frame.time = timeSeconds;
-        frame.deltaTime = previousTime > 0.0f ? std::max(0.0f, timeSeconds - previousTime) : 0.0f;
+        frame.deltaTime = hasPreviousTime ? std::max(0.0f, timeSeconds - previousTime) : 0.0f;
         frame.resolution[0] = static_cast<float>(width);
         frame.resolution[1] = static_cast<float>(height);
         frame.mousePosition[0] = mouseX;
@@ -2057,6 +2058,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         frame.audioMid = static_cast<float>(std::clamp(ReadFloat(runtime.GetInput(inputbus::kAudioMid), 0.0), 0.0, 1.0));
         frame.audioTreble = static_cast<float>(std::clamp(ReadFloat(runtime.GetInput(inputbus::kAudioTreble), 0.0), 0.0, 1.0));
         previousTime = timeSeconds;
+        hasPreviousTime = true;
 
         if (!definition.particleEmitters.empty()) {
             ParticleSimulationInputs simInputs{};
@@ -2182,6 +2184,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         width = 0;
         height = 0;
         previousTime = 0.0f;
+        hasPreviousTime = false;
         previousMouse = {};
         hasPreviousMouse = false;
         hasProgrammableMaterial = false;
