@@ -24,6 +24,7 @@
 #include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhalePerMonitorPerformancePolicy.h"
+#include "whaledesk/WhaleAudioDuckingPolicy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -989,6 +990,46 @@ void TestPerMonitorPerformancePolicy() {
           "锁屏系统保护在按屏独立模式下仍强制停止所有显示器");
 }
 
+// ---------------------------------------------------------------------------
+// 十一、WE-C3 其他应用发声自动静音与平滑恢复状态机
+// ---------------------------------------------------------------------------
+
+void TestAudioDuckingPolicy() {
+    using namespace whaledesk::wallpaper;
+    Check(ParseOtherAppAudioAction(L"mute") == OtherAppAudioAction::Mute, "parse mute");
+    Check(ParseOtherAppAudioAction(L"pause") == OtherAppAudioAction::Pause, "parse pause");
+    Check(ParseOtherAppAudioAction(L"keep") == OtherAppAudioAction::KeepPlaying, "parse keep");
+
+    const AudioSessionProbeSample onlySelf[] = {
+        {100u, true, false, 0.5f},
+        {200u, true, true, 0.5f},   // system sounds ignored
+        {300u, false, false, 0.5f}, // inactive ignored
+        {400u, true, false, 0.0001f}, // below peak threshold ignored
+    };
+    Check(!HasOtherActiveAudioSession(onlySelf, 100u), "自身进程/系统音/静音会话不触发自动静音");
+
+    const AudioSessionProbeSample otherPlaying[] = {
+        {100u, true, false, 0.5f},
+        {555u, true, false, 0.2f},
+    };
+    Check(HasOtherActiveAudioSession(otherPlaying, 100u), "其他活跃音频会话触发自动静音");
+
+    WallpaperAudioDuckingState duck;
+    duck.Update(true, 1000.0);
+    Check(duck.Ducked() && duck.EffectiveMuted(false, OtherAppAudioAction::Mute),
+          "其他应用发声立即静音");
+    CheckNear(duck.EffectiveVolume(0.8f, OtherAppAudioAction::Mute, 1000.0), 0.0, 1e-6,
+              "静音态有效音量为 0");
+    duck.Update(false, 1400.0); // only 400ms elapsed (< 800ms hysteresis)
+    Check(duck.Ducked(), "停声 400ms 内保持滞回防抖不误恢复");
+    duck.Update(false, 1900.0); // 900ms elapsed (>= 800ms) -> unmuted at 1900ms
+    Check(!duck.Ducked(), "连续静音超 800ms 后退出自动静音");
+    const double midVol = duck.EffectiveVolume(1.0f, OtherAppAudioAction::Mute, 2075.0); // 175ms / 350ms = 0.5
+    CheckNear(midVol, 0.5, 0.02, "恢复期 175ms 平滑淡入至 50% 音量");
+    CheckNear(duck.EffectiveVolume(1.0f, OtherAppAudioAction::Mute, 2500.0), 1.0, 1e-6,
+              "恢复完成后回到目标音量 1.0");
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -1013,6 +1054,7 @@ int wmain() {
     TestFontAssetAndTextStylePolicy();
     TestSpriteEffectPolicy();
     TestPerMonitorPerformancePolicy();
+    TestAudioDuckingPolicy();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

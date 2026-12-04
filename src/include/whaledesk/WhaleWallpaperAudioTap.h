@@ -57,6 +57,14 @@ public:
     // first frame arrives (which takes one FFT window, ~43 ms at the default config).
     bool LatestFrame(content::inputbus::AudioSpectrumFrame* out) const;
 
+    // WE-C3: True when another process (excluding this process and system sounds)
+    // holds an active render audio session on the default playback device.
+    bool OtherAppsPlayingAudio() const noexcept;
+
+    // Standalone one-shot probe for callers (such as VideoWallpaperPlayer hosts)
+    // that do not run a continuous loopback capture thread.
+    static bool QueryOtherAppsPlayingAudio() noexcept;
+
     std::wstring LastErrorText() const;
 
 private:

@@ -1,8 +1,11 @@
 #include "whaledesk/WhaleWallpaperAudioTap.h"
+#include "whaledesk/WhaleAudioDuckingPolicy.h"
 
 #include <windows.h>
 #include <audioclient.h>
+#include <audiopolicy.h>
 #include <combaseapi.h>
+#include <endpointvolume.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #include <objbase.h>
@@ -30,6 +33,50 @@ constexpr CLSID kClsIdMMDeviceEnumerator = __uuidof(MMDeviceEnumerator);
 constexpr IID kIIdIMMDeviceEnumerator = __uuidof(IMMDeviceEnumerator);
 constexpr IID kIIdIAudioClient = __uuidof(IAudioClient);
 constexpr IID kIIdIAudioCaptureClient = __uuidof(IAudioCaptureClient);
+constexpr IID kIIdIAudioSessionManager2 = __uuidof(IAudioSessionManager2);
+
+bool ProbeOtherActiveAudioSessionsOnDevice(IMMDevice* device, std::uint32_t selfPid) noexcept {
+    if (!device) return false;
+    ComPtr<IAudioSessionManager2> manager;
+    if (FAILED(device->Activate(kIIdIAudioSessionManager2, CLSCTX_ALL, nullptr,
+                                reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager)
+        return false;
+    ComPtr<IAudioSessionEnumerator> enumerator;
+    if (FAILED(manager->GetSessionEnumerator(enumerator.GetAddressOf())) || !enumerator)
+        return false;
+    int count = 0;
+    if (FAILED(enumerator->GetCount(&count)) || count <= 0) return false;
+
+    std::vector<AudioSessionProbeSample> samples;
+    samples.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        ComPtr<IAudioSessionControl> control;
+        if (FAILED(enumerator->GetSession(i, control.GetAddressOf())) || !control) continue;
+        AudioSessionState state = AudioSessionStateInactive;
+        if (FAILED(control->GetState(&state)) || state != AudioSessionStateActive) continue;
+
+        ComPtr<IAudioSessionControl2> control2;
+        if (FAILED(control.As(&control2)) || !control2) continue;
+        DWORD pid = 0;
+        if (FAILED(control2->GetProcessId(&pid))) continue;
+        const bool isSystem = (control2->IsSystemSoundsSession() == S_OK);
+
+        float peak = -1.0f;
+        ComPtr<IAudioMeterInformation> meter;
+        if (SUCCEEDED(control.As(&meter)) && meter) {
+            float value = 0.0f;
+            if (SUCCEEDED(meter->GetPeakValue(&value))) peak = value;
+        }
+
+        samples.push_back(AudioSessionProbeSample{
+            static_cast<std::uint32_t>(pid),
+            true,
+            isSystem,
+            peak,
+        });
+    }
+    return HasOtherActiveAudioSession(samples, selfPid);
+}
 
 bool IsFloatMixFormat(const WAVEFORMATEX* format) {
     // WASAPI shared-mode mix format is float32, but a machine can surprise us, and
@@ -115,6 +162,7 @@ struct WhaleWallpaperAudioTap::Impl {
     }
 
     bool Running() const noexcept { return running.load(); }
+    bool OtherAppsPlayingAudio() const noexcept { return otherAppsPlaying.load(std::memory_order_acquire); }
 
     bool LatestFrame(content::inputbus::AudioSpectrumFrame* out) const {
         if (!out) return false;
@@ -273,6 +321,8 @@ private:
         REFERENCE_TIME periodHns = 0;
         client->GetDevicePeriod(&periodHns, nullptr);
         const DWORD waitMs = static_cast<DWORD>(std::max<REFERENCE_TIME>(1, periodHns / 10'000));
+        const std::uint32_t selfPid = static_cast<std::uint32_t>(GetCurrentProcessId());
+        ULONGLONG lastSessionProbeMs = 0;
 
         while (!stopRequested.load() && !events.deviceChanged.load()) {
             if (WaitForSingleObject(packetReady, waitMs) != WAIT_OBJECT_0 && !eventDriven) {
@@ -280,8 +330,16 @@ private:
                 std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
             }
             DrainPackets(capture.Get(), mixFormat);
+            const ULONGLONG nowMs = GetTickCount64();
+            if (lastSessionProbeMs == 0 || nowMs - lastSessionProbeMs >= 250) {
+                lastSessionProbeMs = nowMs;
+                otherAppsPlaying.store(
+                    ProbeOtherActiveAudioSessionsOnDevice(device.Get(), selfPid),
+                    std::memory_order_release);
+            }
             if (events.deviceChanged.load() || stopRequested.load()) break;
         }
+        otherAppsPlaying.store(false, std::memory_order_release);
         client->Stop();
     }
 
@@ -319,6 +377,7 @@ private:
     std::thread worker;
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> running{false};
+    std::atomic<bool> otherAppsPlaying{false};
     // True when Initialize succeeded with AUDCLNT_STREAMFLAGS_EVENTCALLBACK and the
     // wait can block on the event; false on the polling fallback path.
     bool eventDriven{false};
@@ -345,6 +404,27 @@ void WhaleWallpaperAudioTap::Stop() { if (impl_) impl_->Stop(); }
 bool WhaleWallpaperAudioTap::Running() const noexcept { return impl_ && impl_->Running(); }
 bool WhaleWallpaperAudioTap::LatestFrame(content::inputbus::AudioSpectrumFrame* out) const {
     return impl_ && impl_->LatestFrame(out);
+}
+bool WhaleWallpaperAudioTap::OtherAppsPlayingAudio() const noexcept {
+    return impl_ && impl_->OtherAppsPlayingAudio();
+}
+bool WhaleWallpaperAudioTap::QueryOtherAppsPlayingAudio() noexcept {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool ownsCom = SUCCEEDED(com);
+    bool active = false;
+    {
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        if (SUCCEEDED(CoCreateInstance(kClsIdMMDeviceEnumerator, nullptr, CLSCTX_ALL,
+                                       kIIdIMMDeviceEnumerator, &enumerator)) && enumerator) {
+            ComPtr<IMMDevice> device;
+            if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) && device) {
+                active = ProbeOtherActiveAudioSessionsOnDevice(
+                    device.Get(), static_cast<std::uint32_t>(GetCurrentProcessId()));
+            }
+        }
+    }
+    if (ownsCom) CoUninitialize();
+    return active;
 }
 std::wstring WhaleWallpaperAudioTap::LastErrorText() const {
     return impl_ ? impl_->LastErrorText() : std::wstring();

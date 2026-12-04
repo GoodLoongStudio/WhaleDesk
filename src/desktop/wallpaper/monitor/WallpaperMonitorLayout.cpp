@@ -211,12 +211,10 @@ std::wstring StableMonitorKey(const MonitorInfo& monitor) {
 }
 
 LayoutMode ParseLayoutMode(const std::wstring& value) noexcept {
+    if (_wcsicmp(value.c_str(), L"span") == 0) return LayoutMode::Span;
+    if (_wcsicmp(value.c_str(), L"clone") == 0) return LayoutMode::Clone;
     if (_wcsicmp(value.c_str(), L"independent") == 0 || _wcsicmp(value.c_str(), L"per-monitor") == 0) return LayoutMode::Independent;
     if (_wcsicmp(value.c_str(), L"primary") == 0 || _wcsicmp(value.c_str(), L"primary-only") == 0) return LayoutMode::PrimaryOnly;
-
-    // Current product contract: one wallpaper selection may paint only one
-    // display. Legacy span/clone/unknown config values therefore migrate to the
-    // primary display instead of silently painting multiple monitors.
     return LayoutMode::PrimaryOnly;
 }
 
@@ -314,8 +312,8 @@ bool SelfTestMonitorLayoutGeometry() noexcept {
     if (regions[1].left != 0 || regions[1].top != 0 || regions[1].right != 1920 || regions[1].bottom != 1080) return false;
     if (regions[2].left != 3840 || regions[2].top != 240 || regions[2].right != 5760 || regions[2].bottom != 2400) return false;
 
-    return ParseLayoutMode(L"clone") == LayoutMode::PrimaryOnly &&
-           ParseLayoutMode(L"span") == LayoutMode::PrimaryOnly &&
+    return ParseLayoutMode(L"clone") == LayoutMode::Clone &&
+           ParseLayoutMode(L"span") == LayoutMode::Span &&
            ParseLayoutMode(L"unknown") == LayoutMode::PrimaryOnly &&
            ParseLayoutMode(L"independent") == LayoutMode::Independent &&
            ParseLayoutMode(L"primary") == LayoutMode::PrimaryOnly;

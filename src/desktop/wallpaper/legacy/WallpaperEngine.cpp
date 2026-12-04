@@ -25,6 +25,8 @@
 #include "whaledesk/WallpaperPerformancePolicy.h"
 #include "whaledesk/WallpaperScaling.h"
 #include "whaledesk/WallpaperWebRuntimeCoordinator.h"
+#include "whaledesk/WhaleAudioDuckingPolicy.h"
+#include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/RuntimeLogger.h"
 
 #include <algorithm>
@@ -116,6 +118,7 @@ struct Config {
     whaledesk::wallpaper::PerformanceAction idleAction{whaledesk::wallpaper::PerformanceAction::Throttle};
     DWORD idleThresholdSeconds{120};
     bool perMonitorPolicy{true};
+    whaledesk::wallpaper::OtherAppAudioAction otherAppAudioAction{whaledesk::wallpaper::OtherAppAudioAction::Mute};
     bool videoLoop{true};
     bool videoMuted{true};
     float videoVolume{0.0f};
@@ -187,6 +190,8 @@ void SaveConfig(const Config& config) {
     WritePrivateProfileStringW(L"Wallpaper", L"IdleAction", whaledesk::wallpaper::PerformanceActionKey(config.idleAction), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"IdleThresholdSeconds", idleSeconds.c_str(), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"PerMonitorPolicy", config.perMonitorPolicy ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(L"Wallpaper", L"OtherAppAudioAction",
+                               whaledesk::wallpaper::OtherAppAudioActionKey(config.otherAppAudioAction), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"VideoLoop", config.videoLoop ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"VideoMuted", config.videoMuted ? L"1" : L"0", path.c_str());
     const auto videoVolume = FloatText(std::clamp(config.videoVolume, 0.0f, 1.0f));
@@ -219,6 +224,8 @@ Config LoadConfig() {
     const int idleSeconds = static_cast<int>(GetPrivateProfileIntW(L"Wallpaper", L"IdleThresholdSeconds", 120, path.c_str()));
     config.idleThresholdSeconds = static_cast<DWORD>(std::clamp(idleSeconds, 30, 3600));
     config.perMonitorPolicy = GetPrivateProfileIntW(L"Wallpaper", L"PerMonitorPolicy", 1, path.c_str()) != 0;
+    config.otherAppAudioAction = whaledesk::wallpaper::ParseOtherAppAudioAction(
+        ReadProfileText(path, L"OtherAppAudioAction", L"mute"));
 
     if (version >= 7) {
         config.fullscreenAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"FullscreenAction", L"pause"));
@@ -1121,6 +1128,46 @@ private:
 
         if (effective.action == whaledesk::wallpaper::PerformanceAction::Pause) return;
 
+        // WE-C3: Automatically mute or pause wallpaper video audio when another app plays audio.
+        bool audioPaused = false;
+        if (config_.otherAppAudioAction != whaledesk::wallpaper::OtherAppAudioAction::KeepPlaying &&
+            !config_.videoMuted && (videoSet_.Active() || independentHost_.HasVideo())) {
+            const ULONGLONG nowMs = GetTickCount64();
+            if (lastAudioSessionProbeMs_ == 0 || nowMs - lastAudioSessionProbeMs_ >= 400) {
+                lastAudioSessionProbeMs_ = nowMs;
+                const bool otherActive = whaledesk::wallpaper::WhaleWallpaperAudioTap::QueryOtherAppsPlayingAudio();
+                audioDuckingState_.Update(otherActive, static_cast<double>(nowMs));
+            }
+            const bool effMuted = audioDuckingState_.EffectiveMuted(config_.videoMuted, config_.otherAppAudioAction);
+            const float effVolume = audioDuckingState_.EffectiveVolume(
+                config_.videoVolume, config_.otherAppAudioAction, static_cast<double>(nowMs));
+            audioPaused = audioDuckingState_.ShouldPause(config_.otherAppAudioAction);
+            if (!hasAppliedAudioDucking_ || effMuted != appliedAudioMuted_ ||
+                std::fabs(effVolume - appliedAudioVolume_) > 0.01f) {
+                hasAppliedAudioDucking_ = true;
+                appliedAudioMuted_ = effMuted;
+                appliedAudioVolume_ = effVolume;
+                if (videoSet_.Active()) {
+                    videoSet_.SetMuted(effMuted);
+                    videoSet_.SetVolume(effVolume);
+                }
+                if (independentHost_.HasVideo()) {
+                    auto vs = CurrentIndependentVideoSettings();
+                    vs.muted = effMuted;
+                    vs.volume = effVolume;
+                    independentHost_.SetVideoSettings(vs);
+                }
+            }
+            if (audioPaused) {
+                videoSet_.SetPaused(true);
+                independentHost_.SetPaused(true);
+                return;
+            }
+        } else if (hasAppliedAudioDucking_) {
+            hasAppliedAudioDucking_ = false;
+            audioDuckingState_.Reset();
+        }
+
         if (IsIndependent()) {
             independentHost_.Tick(std::max(1, effective.targetFps));
         } else if (config_.scene == L"video") {
@@ -1847,6 +1894,11 @@ private:
     bool trayAdded_{};
     bool mountOk_{};
     bool performanceStopped_{};
+    ULONGLONG lastAudioSessionProbeMs_{};
+    whaledesk::wallpaper::WallpaperAudioDuckingState audioDuckingState_;
+    bool hasAppliedAudioDucking_{};
+    bool appliedAudioMuted_{true};
+    float appliedAudioVolume_{0.0f};
     UINT taskbarCreated_{};
     UINT renderTimerIntervalMs_{};
     unsigned healthTicks_{};
