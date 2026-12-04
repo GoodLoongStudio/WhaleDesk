@@ -175,6 +175,51 @@ bool WriteThreeStepMaskPng(IWICImagingFactory* factory, const fs::path& path) {
     return SUCCEEDED(encoder->Commit());
 }
 
+// Writes an 8x2 two-frame horizontal spritesheet PNG:
+//   left half  (x=0..3, frame 0): opaque pure RED   (B=0, G=0, R=255, A=255)
+//   right half (x=4..7, frame 1): opaque pure GREEN (B=0, G=255, R=0, A=255)
+bool WriteTwoFrameParticleSheetPng(IWICImagingFactory* factory, const fs::path& path) {
+    if (!factory) return false;
+    ComPtr<IWICBitmap> bitmap;
+    if (FAILED(factory->CreateBitmap(8, 2, GUID_WICPixelFormat32bppPBGRA,
+                                     WICBitmapCacheOnLoad, bitmap.GetAddressOf())))
+        return false;
+    WICRect rect{0, 0, 8, 2};
+    ComPtr<IWICBitmapLock> lock;
+    if (FAILED(bitmap->Lock(&rect, WICBitmapLockWrite, lock.GetAddressOf()))) return false;
+    UINT stride = 0;
+    UINT bytes = 0;
+    BYTE* data = nullptr;
+    if (FAILED(lock->GetStride(&stride)) || FAILED(lock->GetDataPointer(&bytes, &data)) || !data)
+        return false;
+    for (UINT y = 0; y < 2; ++y) {
+        for (UINT x = 0; x < 8; ++x) {
+            BYTE* pixel = data + static_cast<std::size_t>(y) * stride + static_cast<std::size_t>(x) * 4u;
+            pixel[0] = 0x00;
+            pixel[1] = x < 4 ? 0x00 : 0xFF;
+            pixel[2] = x < 4 ? 0xFF : 0x00;
+            pixel[3] = 0xFF;
+        }
+    }
+    lock.Reset();
+
+    ComPtr<IWICStream> stream;
+    if (FAILED(factory->CreateStream(stream.GetAddressOf()))) return false;
+    if (FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE))) return false;
+    ComPtr<IWICBitmapEncoder> encoder;
+    if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.GetAddressOf())))
+        return false;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    ComPtr<IPropertyBag2> options;
+    if (FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache))) return false;
+    if (FAILED(encoder->CreateNewFrame(frame.GetAddressOf(), options.GetAddressOf()))) return false;
+    if (FAILED(frame->Initialize(nullptr))) return false;
+    if (FAILED(frame->SetSize(8, 2))) return false;
+    if (FAILED(frame->WriteSource(bitmap.Get(), nullptr))) return false;
+    if (FAILED(frame->Commit())) return false;
+    return SUCCEEDED(encoder->Commit());
+}
+
 } // namespace
 
 int wmain() {
@@ -1069,6 +1114,106 @@ int wmain() {
     const bool corruptLoaded = wroteCorruptFont && renderer.Load(root, window, &error);
     Step(wroteCorruptFont && !corruptLoaded && !error.empty(),
          "损坏的字体资产在 Load 期被明确拒绝并给出诊断错误");
+
+    // Phase 8 (WE-B1/B2): Textured spritesheet additive particle rendering in D3D11.
+    //   Background: dark blue (0, 0, 0.5) -> (0, 0, 128)
+    //   Emitter: 1 particle at (32, 32), size=24, 2x1 spritesheet (frame 0=red, frame 1=green),
+    //            spriteFps=4.0, blendMode="additive".
+    //   t=0.0  -> dt=0 (no spawn)
+    //   t=0.25 -> dt=0.25 -> spawns particle at age=0 (frame 0 RED) + blue bg -> magenta (R>200, G<20, B>100)
+    //   t=0.50 -> dt=0.25 -> particle ages to 0.25s (frame 1 GREEN) + blue bg -> cyan (R<20, G>200, B>100)
+    Phase("验证 D3D11 纹理序列帧加法粒子与帧切换(WE-B1/B2)");
+    renderer.Reset();
+    const bool wroteParticleSheet = WriteTwoFrameParticleSheetPng(
+        wic.Get(), root / L"assets" / L"particle_sheet.png");
+    Step(wroteParticleSheet, "写出 8x2 双帧红/绿粒子序列帧 PNG");
+
+    constexpr std::string_view particleSheetSceneJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-particle-sheet","kind":"wallpaper","profile":"wallpaper","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[]},
+        {"id":"node://bg","name":"BgBlue","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://bg/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://bg/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[0.0,0.0,0.5,1.0]},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]}
+      ],
+      "assets":[{"id":"asset://particle/sheet","type":"image","source":"assets/particle_sheet.png"}],
+      "shaders":[],
+      "materials":[{"id":"material://white","model":"builtin","builtinName":"solidColor","properties":[
+        {"name":"color","type":"color","default":[1.0,1.0,1.0,1.0]}],"textures":[]}],
+      "inputs":[{"id":"input://frame/time","type":"float","default":0.0}],
+      "bindings":[],"animations":[],
+      "particleEmitters":[
+        {"id":"particle://sheet-test","enabled":true,"mode":"simulated",
+         "maxParticles":1,"spawnRate":10.0,"lifetimeMin":4.0,"lifetimeMax":4.0,
+         "position":[32.0,32.0],"positionSpread":[0.0,0.0],
+         "velocity":[0.0,0.0],"velocitySpread":[0.0,0.0],"acceleration":[0.0,0.0],
+         "sizeStart":24.0,"sizeEnd":24.0,
+         "colorStart":[1.0,1.0,1.0,1.0],"colorEnd":[1.0,1.0,1.0,1.0],
+         "textureAssetId":"asset://particle/sheet",
+         "spriteCols":2,"spriteRows":1,"spriteFps":4.0,
+         "blendMode":"additive","seed":7}
+      ]
+    })json";
+
+    const bool wroteParticleScene = wroteParticleSheet && WriteTextFile(root / L"scene.json", particleSheetSceneJson);
+    Step(wroteParticleScene, "写出含 2x1 序列帧加法粒子的场景");
+
+    error.clear();
+    const bool particleLoaded = wroteParticleScene && renderer.Load(root, window, &error);
+    if (!particleLoaded && !error.empty()) std::printf("      Load 失败: %ls\n", error.c_str());
+    Step(particleLoaded, "加载序列帧粒子 D3D11 场景");
+
+    const bool pDraw0 = particleLoaded && renderer.Draw(0.0f, &error);
+    const bool pDraw1 = pDraw0 && renderer.Draw(0.25f, &error);
+    pump();
+    if (!pDraw1 && !error.empty()) std::printf("      Draw(0.25) 失败: %ls\n", error.c_str());
+    Step(pDraw1, "推进至 t=0.25s 生成第 0 帧粒子");
+
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool pRead1 = pDraw1 && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    const bool pFramed1 = pRead1 && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    Step(pFramed1, "读回第 0 帧粒子画面");
+    if (pFramed1) {
+        const auto [cB, cG, cR, cA] = pixelAt(32, 32);
+        const auto [bgB, bgG, bgR, bgA] = pixelAt(2, 2);
+        std::printf("      particle frame0 center=(%u,%u,%u) corner=(%u,%u,%u)\n", cR, cG, cB, bgR, bgG, bgB);
+        Step(cA == 0xFF && cR > 200 && cG < 20 && cB > 100,
+             "frame 0 中心为品红(红贴图 additive 叠加暗蓝底色)");
+        Step(bgA == 0xFF && bgR < 15 && bgG < 15 && bgB > 100,
+             "角点 (2,2) 维持暗蓝背景，未溢出");
+    }
+
+    const bool pDraw2 = pDraw1 && renderer.Draw(0.50f, &error);
+    pump();
+    if (!pDraw2 && !error.empty()) std::printf("      Draw(0.50) 失败: %ls\n", error.c_str());
+    Step(pDraw2, "推进至 t=0.50s 切换至序列帧第 1 帧");
+
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool pRead2 = pDraw2 && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    const bool pFramed2 = pRead2 && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    Step(pFramed2, "读回第 1 帧粒子画面");
+    if (pFramed2) {
+        const auto [cB, cG, cR, cA] = pixelAt(32, 32);
+        std::printf("      particle frame1 center=(%u,%u,%u)\n", cR, cG, cB);
+        Step(cA == 0xFF && cG > 200 && cR < 20 && cB > 100,
+             "frame 1 中心切换为青色(绿贴图 additive 叠加暗蓝底色)");
+    }
 
     Phase("销毁渲染器(离开作用域)");
     Phase("释放 COM 对象(必须在 CoUninitialize 之前)");

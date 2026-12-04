@@ -1,6 +1,7 @@
 #include "whaledesk/WhaleSceneRuntimeModel.h"
 
 #include "whaledesk/WhaleAnalyticParticleField.h"
+#include "whaledesk/WhaleSpriteBlendMode.h"
 
 #include <cmath>
 #include <unordered_map>
@@ -329,6 +330,60 @@ bool ValidateParticleEmitter(
             emitter.colorStart.a < 0.0 || emitter.colorStart.a > 1.0 ||
             emitter.colorEnd.a < 0.0 || emitter.colorEnd.a > 1.0)
             return Fail(error, L"Particle emitter colors must be finite with alpha in [0, 1]: " + emitter.id);
+
+        // WE-B1: texture, spritesheet, rotation, blendMode, velocity stretch.
+        if (!emitter.textureAssetId.empty()) {
+            const auto* asset = FindAsset(runtime.scene, emitter.textureAssetId);
+            if (!asset || asset->type != AssetType::Image)
+                return Fail(error, L"Particle emitter textureAssetId must reference an Image asset: " + emitter.id);
+        }
+        if (emitter.spriteCols == 0 || emitter.spriteCols > 32 ||
+            emitter.spriteRows == 0 || emitter.spriteRows > 32)
+            return Fail(error, L"Particle emitter spriteCols/spriteRows must be in [1, 32]: " + emitter.id);
+        if (!std::isfinite(emitter.spriteFps) || emitter.spriteFps < 0.0 || emitter.spriteFps > 240.0)
+            return Fail(error, L"Particle emitter spriteFps must be in [0, 240]: " + emitter.id);
+        if (!std::isfinite(emitter.rotationStartDegrees) || !std::isfinite(emitter.rotationSpreadDegrees) ||
+            !std::isfinite(emitter.angularVelocityDegrees) || !std::isfinite(emitter.angularVelocitySpreadDegrees))
+            return Fail(error, L"Particle emitter rotation values must be finite: " + emitter.id);
+        SpriteBlendMode parsedBlend = SpriteBlendMode::Normal;
+        if (!emitter.blendMode.empty() && !ParseSpriteBlendMode(emitter.blendMode, &parsedBlend))
+            return Fail(error, L"Particle emitter blendMode must be normal, additive, multiply, or screen: " + emitter.id);
+        if (!std::isfinite(emitter.velocityStretch) || emitter.velocityStretch < 0.0 || emitter.velocityStretch > 10.0)
+            return Fail(error, L"Particle emitter velocityStretch must be in [0, 10]: " + emitter.id);
+
+        // WE-B2: forces, turbulence, vortex, mouse/audio reactivity, boundsMode.
+        if (!std::isfinite(emitter.drag) || emitter.drag < 0.0 || emitter.drag > 20.0)
+            return Fail(error, L"Particle emitter drag must be in [0, 20]: " + emitter.id);
+        if (!Vec2Finite(emitter.wind) || !Vec2Finite(emitter.vortexCenter))
+            return Fail(error, L"Particle emitter wind/vortexCenter must be finite: " + emitter.id);
+        if (!std::isfinite(emitter.turbulenceStrength) || emitter.turbulenceStrength < 0.0 ||
+            emitter.turbulenceStrength > 5000.0)
+            return Fail(error, L"Particle emitter turbulenceStrength must be in [0, 5000]: " + emitter.id);
+        if (!std::isfinite(emitter.turbulenceFrequency) || emitter.turbulenceFrequency <= 0.0 ||
+            emitter.turbulenceFrequency > 1.0)
+            return Fail(error, L"Particle emitter turbulenceFrequency must be in (0, 1]: " + emitter.id);
+        if (!std::isfinite(emitter.vortexStrength) || emitter.vortexStrength < -5000.0 ||
+            emitter.vortexStrength > 5000.0)
+            return Fail(error, L"Particle emitter vortexStrength must be in [-5000, 5000]: " + emitter.id);
+        if (!std::isfinite(emitter.attractStrength) || emitter.attractStrength < -5000.0 ||
+            emitter.attractStrength > 5000.0)
+            return Fail(error, L"Particle emitter attractStrength must be in [-5000, 5000]: " + emitter.id);
+        if (!std::isfinite(emitter.mouseForceStrength) || emitter.mouseForceStrength < -5000.0 ||
+            emitter.mouseForceStrength > 5000.0)
+            return Fail(error, L"Particle emitter mouseForceStrength must be in [-5000, 5000]: " + emitter.id);
+        if (!std::isfinite(emitter.mouseForceRadius) || emitter.mouseForceRadius < 1.0 ||
+            emitter.mouseForceRadius > 4000.0)
+            return Fail(error, L"Particle emitter mouseForceRadius must be in [1, 4000]: " + emitter.id);
+        if (!std::isfinite(emitter.audioSpawnBoost) || emitter.audioSpawnBoost < 0.0 ||
+            emitter.audioSpawnBoost > 20.0)
+            return Fail(error, L"Particle emitter audioSpawnBoost must be in [0, 20]: " + emitter.id);
+        if (!std::isfinite(emitter.audioVelocityBoost) || emitter.audioVelocityBoost < 0.0 ||
+            emitter.audioVelocityBoost > 10.0)
+            return Fail(error, L"Particle emitter audioVelocityBoost must be in [0, 10]: " + emitter.id);
+        if (!emitter.boundsMode.empty() &&
+            emitter.boundsMode != L"none" && emitter.boundsMode != L"wrap" &&
+            emitter.boundsMode != L"bounce" && emitter.boundsMode != L"kill")
+            return Fail(error, L"Particle emitter boundsMode must be none, wrap, bounce, or kill: " + emitter.id);
     }
     if (!emitter.materialId.empty() && !WhaleSceneRuntimeModel::FindMaterial(runtime, emitter.materialId))
         return Fail(error, L"Particle emitter materialId does not resolve: " + emitter.id);

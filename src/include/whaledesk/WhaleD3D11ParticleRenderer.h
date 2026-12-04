@@ -45,7 +45,8 @@ public:
         std::uint32_t height,
         const WhaleParticleRuntime& particles,
         std::span<const AnalyticParticleSample> analyticSamples = {},
-        std::wstring* error = nullptr);
+        std::wstring* error = nullptr,
+        std::span<ID3D11ShaderResourceView* const> emitterTextures = {});
 
     void Reset() noexcept;
     bool Initialized() const noexcept;

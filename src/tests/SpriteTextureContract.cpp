@@ -190,9 +190,10 @@ int wmain() {
     std::printf("\n9. asset.font 扩展名与 TextRenderer fontAsset 校验(WE-A4)\n");
     {
         SceneDefinition scene = Base();
-        Sprite(scene).kind = ComponentKind::TextRenderer;
+        auto& text = Sprite(scene);
+        text.kind = ComponentKind::TextRenderer;
         scene.assets.push_back(AssetDefinition{L"asset://font/title", AssetType::Font, L"assets/title.ttf"});
-        Sprite(scene).properties.push_back(
+        text.properties.push_back(
             PropertyDefinition{L"fontAsset", PropertyType::AssetReference, AssetReference{L"asset://font/title"}});
         Check(WhaleSceneModel::Validate(scene, &error), "TextRenderer fontAsset 指向 .ttf Font 资产 -> 通过");
     }
@@ -203,16 +204,18 @@ int wmain() {
     }
     {
         SceneDefinition scene = Base();
-        Sprite(scene).kind = ComponentKind::TextRenderer;
-        Sprite(scene).properties.push_back(
+        auto& text = Sprite(scene);
+        text.kind = ComponentKind::TextRenderer;
+        text.properties.push_back(
             PropertyDefinition{L"fontAsset", PropertyType::AssetReference, AssetReference{L"asset://font/missing"}});
         Check(!WhaleSceneModel::Validate(scene, &error), "TextRenderer fontAsset 指向缺失资产 -> 拒绝");
     }
     {
         SceneDefinition scene = Base();
-        Sprite(scene).kind = ComponentKind::TextRenderer;
+        auto& text = Sprite(scene);
+        text.kind = ComponentKind::TextRenderer;
         scene.assets.push_back(AssetDefinition{L"asset://pic", AssetType::Image, L"assets/pic.png"});
-        Sprite(scene).properties.push_back(
+        text.properties.push_back(
             PropertyDefinition{L"fontAsset", PropertyType::AssetReference, AssetReference{L"asset://pic"}});
         Check(!WhaleSceneModel::Validate(scene, &error), "TextRenderer fontAsset 指向非 Font 资产 -> 拒绝");
     }

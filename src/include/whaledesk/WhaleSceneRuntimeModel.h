@@ -266,6 +266,33 @@ struct ParticleEmitterDefinition {
     std::wstring materialId;
     std::uint32_t seed{1};
 
+    // WE-B1: Optional textured / spritesheet / rotated / blended particle rendering.
+    std::wstring textureAssetId;
+    std::uint32_t spriteCols{1};
+    std::uint32_t spriteRows{1};
+    double spriteFps{0.0};
+    double rotationStartDegrees{0.0};
+    double rotationSpreadDegrees{0.0};
+    double angularVelocityDegrees{0.0};
+    double angularVelocitySpreadDegrees{0.0};
+    std::wstring blendMode{L"normal"};
+    bool alignToVelocity{false};
+    double velocityStretch{0.0};
+
+    // WE-B2: Optional force fields, bounds, and audio/mouse interactivity.
+    double drag{0.0};
+    Vec2 wind{};
+    double turbulenceStrength{0.0};
+    double turbulenceFrequency{0.01};
+    double vortexStrength{0.0};
+    double attractStrength{0.0};
+    Vec2 vortexCenter{};
+    double mouseForceStrength{0.0};
+    double mouseForceRadius{180.0};
+    double audioSpawnBoost{0.0};
+    double audioVelocityBoost{0.0};
+    std::wstring boundsMode{L"none"};
+
     // Analytic-field fields. Ignored by Simulated.
     //
     // `count` is a sample count, not a pool size: an analytic field is evaluated

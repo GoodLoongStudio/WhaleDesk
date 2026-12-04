@@ -1173,7 +1173,34 @@ bool ParseSceneRoot(const JsonValue& root, SceneRuntimeDefinition* runtime, std:
                 !ReadUint32(emitterValue, "analyticCount", emitter.analyticCount, &emitter.analyticCount, false, error) ||
                 !ReadColorField(emitterValue, "analyticColor", emitter.analyticColor, &emitter.analyticColor, false, error) ||
                 !ReadNumber(emitterValue, "analyticSpeed", emitter.analyticSpeed, &emitter.analyticSpeed, false, error) ||
-                !ReadNumber(emitterValue, "analyticOpacity", emitter.analyticOpacity, &emitter.analyticOpacity, false, error)) return false;
+                !ReadNumber(emitterValue, "analyticOpacity", emitter.analyticOpacity, &emitter.analyticOpacity, false, error) ||
+                // WE-B1: optional textured/spritesheet/rotation/blend/velocity-stretch fields.
+                !ReadString(emitterValue, "textureAssetId", &emitter.textureAssetId, false, error) ||
+                !ReadUint32(emitterValue, "spriteCols", emitter.spriteCols, &emitter.spriteCols, false, error) ||
+                !ReadUint32(emitterValue, "spriteRows", emitter.spriteRows, &emitter.spriteRows, false, error) ||
+                !ReadNumber(emitterValue, "spriteFps", emitter.spriteFps, &emitter.spriteFps, false, error) ||
+                !ReadNumber(emitterValue, "rotationStartDegrees", emitter.rotationStartDegrees, &emitter.rotationStartDegrees, false, error) ||
+                !ReadNumber(emitterValue, "rotationSpreadDegrees", emitter.rotationSpreadDegrees, &emitter.rotationSpreadDegrees, false, error) ||
+                !ReadNumber(emitterValue, "angularVelocityDegrees", emitter.angularVelocityDegrees, &emitter.angularVelocityDegrees, false, error) ||
+                !ReadNumber(emitterValue, "angularVelocitySpreadDegrees", emitter.angularVelocitySpreadDegrees, &emitter.angularVelocitySpreadDegrees, false, error) ||
+                !ReadString(emitterValue, "blendMode", &emitter.blendMode, false, error) ||
+                !ReadBool(emitterValue, "alignToVelocity", emitter.alignToVelocity, &emitter.alignToVelocity, error) ||
+                !ReadNumber(emitterValue, "velocityStretch", emitter.velocityStretch, &emitter.velocityStretch, false, error) ||
+                // WE-B2: optional force fields, bounds, and audio/mouse interactivity.
+                !ReadNumber(emitterValue, "drag", emitter.drag, &emitter.drag, false, error) ||
+                !ReadVec2Field(emitterValue, "wind", emitter.wind, &emitter.wind, false, error) ||
+                !ReadNumber(emitterValue, "turbulenceStrength", emitter.turbulenceStrength, &emitter.turbulenceStrength, false, error) ||
+                !ReadNumber(emitterValue, "turbulenceFrequency", emitter.turbulenceFrequency, &emitter.turbulenceFrequency, false, error) ||
+                !ReadNumber(emitterValue, "vortexStrength", emitter.vortexStrength, &emitter.vortexStrength, false, error) ||
+                !ReadNumber(emitterValue, "attractStrength", emitter.attractStrength, &emitter.attractStrength, false, error) ||
+                !ReadVec2Field(emitterValue, "vortexCenter", emitter.vortexCenter, &emitter.vortexCenter, false, error) ||
+                !ReadNumber(emitterValue, "mouseForceStrength", emitter.mouseForceStrength, &emitter.mouseForceStrength, false, error) ||
+                !ReadNumber(emitterValue, "mouseForceRadius", emitter.mouseForceRadius, &emitter.mouseForceRadius, false, error) ||
+                !ReadNumber(emitterValue, "audioSpawnBoost", emitter.audioSpawnBoost, &emitter.audioSpawnBoost, false, error) ||
+                !ReadNumber(emitterValue, "audioVelocityBoost", emitter.audioVelocityBoost, &emitter.audioVelocityBoost, false, error) ||
+                !ReadString(emitterValue, "boundsMode", &emitter.boundsMode, false, error)) return false;
+            if (emitter.blendMode.empty()) emitter.blendMode = L"normal";
+            if (emitter.boundsMode.empty()) emitter.boundsMode = L"none";
             runtime->particleEmitters.push_back(std::move(emitter));
         }
     }
@@ -1368,12 +1395,35 @@ bool EquivalentEmitter(const ParticleEmitterDefinition& a,
     const auto near = [](double x, double y) {
         return std::fabs(x - y) <= 1e-9 * (1.0 + std::fabs(x) + std::fabs(y));
     };
+    const auto nearVec2 = [&](const Vec2& x, const Vec2& y) {
+        return near(x.x, y.x) && near(x.y, y.y);
+    };
     return a.id == b.id && a.enabled == b.enabled && a.mode == b.mode &&
            a.maxParticles == b.maxParticles && near(a.spawnRate, b.spawnRate) &&
            near(a.lifetimeMinSeconds, b.lifetimeMinSeconds) &&
            near(a.lifetimeMaxSeconds, b.lifetimeMaxSeconds) &&
            near(a.sizeStart, b.sizeStart) && near(a.sizeEnd, b.sizeEnd) &&
            a.materialId == b.materialId && a.seed == b.seed &&
+           a.textureAssetId == b.textureAssetId &&
+           a.spriteCols == b.spriteCols && a.spriteRows == b.spriteRows &&
+           near(a.spriteFps, b.spriteFps) &&
+           near(a.rotationStartDegrees, b.rotationStartDegrees) &&
+           near(a.rotationSpreadDegrees, b.rotationSpreadDegrees) &&
+           near(a.angularVelocityDegrees, b.angularVelocityDegrees) &&
+           near(a.angularVelocitySpreadDegrees, b.angularVelocitySpreadDegrees) &&
+           a.blendMode == b.blendMode && a.alignToVelocity == b.alignToVelocity &&
+           near(a.velocityStretch, b.velocityStretch) &&
+           near(a.drag, b.drag) && nearVec2(a.wind, b.wind) &&
+           near(a.turbulenceStrength, b.turbulenceStrength) &&
+           near(a.turbulenceFrequency, b.turbulenceFrequency) &&
+           near(a.vortexStrength, b.vortexStrength) &&
+           near(a.attractStrength, b.attractStrength) &&
+           nearVec2(a.vortexCenter, b.vortexCenter) &&
+           near(a.mouseForceStrength, b.mouseForceStrength) &&
+           near(a.mouseForceRadius, b.mouseForceRadius) &&
+           near(a.audioSpawnBoost, b.audioSpawnBoost) &&
+           near(a.audioVelocityBoost, b.audioVelocityBoost) &&
+           a.boundsMode == b.boundsMode &&
            a.analyticCount == b.analyticCount &&
            near(a.analyticColor.r, b.analyticColor.r) &&
            near(a.analyticColor.g, b.analyticColor.g) &&
@@ -1591,7 +1641,33 @@ bool WhaleSceneSerializer::SerializeScene(
                ",\"analyticCount\":" + std::to_string(emitter.analyticCount) +
                ",\"analyticColor\":" + SerializeColor(emitter.analyticColor) +
                ",\"analyticSpeed\":" + Number(emitter.analyticSpeed) +
-               ",\"analyticOpacity\":" + Number(emitter.analyticOpacity) + "}";
+               ",\"analyticOpacity\":" + Number(emitter.analyticOpacity);
+        // WE-B1/B2 fields are emitted only when non-default so existing serialized
+        // fixtures remain byte-for-byte unchanged.
+        if (!emitter.textureAssetId.empty()) out += ",\"textureAssetId\":" + Quote(emitter.textureAssetId);
+        if (emitter.spriteCols != 1u) out += ",\"spriteCols\":" + std::to_string(emitter.spriteCols);
+        if (emitter.spriteRows != 1u) out += ",\"spriteRows\":" + std::to_string(emitter.spriteRows);
+        if (emitter.spriteFps != 0.0) out += ",\"spriteFps\":" + Number(emitter.spriteFps);
+        if (emitter.rotationStartDegrees != 0.0) out += ",\"rotationStartDegrees\":" + Number(emitter.rotationStartDegrees);
+        if (emitter.rotationSpreadDegrees != 0.0) out += ",\"rotationSpreadDegrees\":" + Number(emitter.rotationSpreadDegrees);
+        if (emitter.angularVelocityDegrees != 0.0) out += ",\"angularVelocityDegrees\":" + Number(emitter.angularVelocityDegrees);
+        if (emitter.angularVelocitySpreadDegrees != 0.0) out += ",\"angularVelocitySpreadDegrees\":" + Number(emitter.angularVelocitySpreadDegrees);
+        if (!emitter.blendMode.empty() && emitter.blendMode != L"normal") out += ",\"blendMode\":" + Quote(emitter.blendMode);
+        if (emitter.alignToVelocity) out += ",\"alignToVelocity\":true";
+        if (emitter.velocityStretch != 0.0) out += ",\"velocityStretch\":" + Number(emitter.velocityStretch);
+        if (emitter.drag != 0.0) out += ",\"drag\":" + Number(emitter.drag);
+        if (emitter.wind.x != 0.0 || emitter.wind.y != 0.0) out += ",\"wind\":" + SerializeVec2(emitter.wind);
+        if (emitter.turbulenceStrength != 0.0) out += ",\"turbulenceStrength\":" + Number(emitter.turbulenceStrength);
+        if (emitter.turbulenceFrequency != 0.01) out += ",\"turbulenceFrequency\":" + Number(emitter.turbulenceFrequency);
+        if (emitter.vortexStrength != 0.0) out += ",\"vortexStrength\":" + Number(emitter.vortexStrength);
+        if (emitter.attractStrength != 0.0) out += ",\"attractStrength\":" + Number(emitter.attractStrength);
+        if (emitter.vortexCenter.x != 0.0 || emitter.vortexCenter.y != 0.0) out += ",\"vortexCenter\":" + SerializeVec2(emitter.vortexCenter);
+        if (emitter.mouseForceStrength != 0.0) out += ",\"mouseForceStrength\":" + Number(emitter.mouseForceStrength);
+        if (emitter.mouseForceRadius != 180.0) out += ",\"mouseForceRadius\":" + Number(emitter.mouseForceRadius);
+        if (emitter.audioSpawnBoost != 0.0) out += ",\"audioSpawnBoost\":" + Number(emitter.audioSpawnBoost);
+        if (emitter.audioVelocityBoost != 0.0) out += ",\"audioVelocityBoost\":" + Number(emitter.audioVelocityBoost);
+        if (!emitter.boundsMode.empty() && emitter.boundsMode != L"none") out += ",\"boundsMode\":" + Quote(emitter.boundsMode);
+        out += "}";
     }
     out += "],\n";
 

@@ -1,14 +1,17 @@
 #include "whaledesk/WhaleD3D11ParticleRenderer.h"
+#include "whaledesk/WhaleSpriteBlendMode.h"
 
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -58,7 +61,8 @@ constexpr std::string_view kParticleShader = R"HLSL(
 cbuffer WhaleParticleFrame : register(b0)
 {
     float2 WhaleParticleResolution;
-    float2 WhaleParticleReserved;
+    uint WhaleParticleBaseInstance;
+    uint WhaleParticleReserved;
 };
 
 struct WhaleParticleInstance
@@ -66,18 +70,25 @@ struct WhaleParticleInstance
     float2 position;
     float2 size;
     float4 color;
+    float rotation;
     float shape;
-    float3 reserved;
+    float premultiply;
+    float reserved;
+    float4 uvRect;
 };
 
+Texture2D WhaleParticleTexture : register(t1);
+SamplerState WhaleParticleLinearSampler : register(s0);
 StructuredBuffer<WhaleParticleInstance> WhaleParticles : register(t2);
 
 struct WhaleParticleVsOut
 {
     float4 position : SV_Position;
     float2 local : TEXCOORD0;
+    float2 uv : TEXCOORD1;
     float4 color : COLOR0;
-    nointerpolation float shape : TEXCOORD1;
+    nointerpolation float shape : TEXCOORD2;
+    nointerpolation float premultiply : TEXCOORD3;
 };
 
 WhaleParticleVsOut WhaleParticleVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
@@ -87,9 +98,13 @@ WhaleParticleVsOut WhaleParticleVS(uint vertexId : SV_VertexID, uint instanceId 
         float2(-0.5, 0.5), float2(0.5, -0.5), float2(0.5, 0.5)
     };
 
-    const WhaleParticleInstance item = WhaleParticles[instanceId];
+    const WhaleParticleInstance item = WhaleParticles[WhaleParticleBaseInstance + instanceId];
     const float2 corner = corners[vertexId];
-    const float2 pixel = item.position + corner * item.size;
+    const float2 scaled = corner * item.size;
+    const float c = cos(item.rotation);
+    const float s = sin(item.rotation);
+    const float2 rotated = float2(scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c);
+    const float2 pixel = item.position + rotated;
     const float2 safeResolution = max(WhaleParticleResolution, float2(1.0, 1.0));
 
     WhaleParticleVsOut output;
@@ -99,19 +114,33 @@ WhaleParticleVsOut WhaleParticleVS(uint vertexId : SV_VertexID, uint instanceId 
         0.0,
         1.0);
     output.local = corner;
+    output.uv = lerp(item.uvRect.xy, item.uvRect.zw, corner + 0.5);
     output.color = item.color;
     output.shape = item.shape;
+    output.premultiply = item.premultiply;
     return output;
 }
 
 float4 WhaleParticlePS(WhaleParticleVsOut input) : SV_Target
 {
-    // shape=1 is an engine-generated cross stroke rectangle. Unlike the soft
-    // ellipse, it must keep its 1px body opaque all the way to the rectangle edge.
-    if (input.shape > 0.5) return input.color;
-    const float distanceFromCenter = length(input.local);
-    const float edge = 1.0 - smoothstep(0.38, 0.5, distanceFromCenter);
-    return float4(input.color.rgb, input.color.a * edge);
+    float4 outColor = input.color;
+    if (input.shape > 1.5)
+    {
+        // shape=2: textured / spritesheet quad sampled from t1.
+        outColor *= WhaleParticleTexture.Sample(WhaleParticleLinearSampler, input.uv);
+    }
+    else if (input.shape <= 0.5)
+    {
+        // shape=0: soft ellipse. shape=1 is an opaque solid rectangle.
+        const float distanceFromCenter = length(input.local);
+        const float edge = 1.0 - smoothstep(0.38, 0.5, distanceFromCenter);
+        outColor.a *= edge;
+    }
+    if (input.premultiply > 0.5)
+    {
+        outColor.rgb *= outColor.a;
+    }
+    return outColor;
 }
 )HLSL";
 
@@ -146,7 +175,8 @@ float4 WhaleParticleCopyPS(WhaleCopyVsOut input) : SV_Target
 
 struct alignas(16) ParticleFrameConstants {
     float resolution[2]{};
-    float reserved[2]{};
+    std::uint32_t baseInstance{};
+    std::uint32_t reserved{};
 };
 static_assert(sizeof(ParticleFrameConstants) == 16);
 
@@ -154,10 +184,20 @@ struct alignas(16) ParticleGpuInstance {
     float position[2]{};
     float size[2]{};
     float color[4]{};
+    float rotation{};
     float shape{};
-    float reserved[3]{};
+    float premultiply{};
+    float reserved{};
+    float uvRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
 };
-static_assert(sizeof(ParticleGpuInstance) == 48);
+static_assert(sizeof(ParticleGpuInstance) == 64);
+
+struct ParticleDrawBatch {
+    std::uint32_t baseInstance{};
+    std::uint32_t count{};
+    SpriteBlendMode blendMode{SpriteBlendMode::Normal};
+    ID3D11ShaderResourceView* texture{};
+};
 
 } // namespace
 
@@ -171,7 +211,7 @@ struct WhaleD3D11ParticleRenderer::Impl {
     ComPtr<ID3D11VertexShader> copyVertexShader;
     ComPtr<ID3D11PixelShader> copyPixelShader;
     ComPtr<ID3D11SamplerState> linearSampler;
-    ComPtr<ID3D11BlendState> alphaBlend;
+    std::array<ComPtr<ID3D11BlendState>, kSpriteBlendModeCount> blendStates;
     std::uint32_t capacity{};
     bool initialized{};
 
@@ -250,24 +290,49 @@ struct WhaleD3D11ParticleRenderer::Impl {
         if (FAILED(device->CreateSamplerState(&sampler, linearSampler.GetAddressOf())))
             return Error(error, L"Cannot create Whale particle sampler.");
 
-        D3D11_BLEND_DESC blend{};
-        blend.RenderTarget[0].BlendEnable = TRUE;
-        blend.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
-        blend.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-        blend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-        blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-        blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-        blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-        blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-        if (FAILED(device->CreateBlendState(&blend, alphaBlend.GetAddressOf())))
-            return Error(error, L"Cannot create Whale particle blend state.");
+        auto makeBlendState = [&](SpriteBlendMode mode,
+                                  D3D11_BLEND srcColor, D3D11_BLEND dstColor,
+                                  D3D11_BLEND srcAlpha, D3D11_BLEND dstAlpha) -> bool {
+            D3D11_BLEND_DESC blend{};
+            blend.RenderTarget[0].BlendEnable = TRUE;
+            blend.RenderTarget[0].SrcBlend = srcColor;
+            blend.RenderTarget[0].DestBlend = dstColor;
+            blend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+            blend.RenderTarget[0].SrcBlendAlpha = srcAlpha;
+            blend.RenderTarget[0].DestBlendAlpha = dstAlpha;
+            blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            if (FAILED(device->CreateBlendState(
+                    &blend, blendStates[SpriteBlendModeIndex(mode)].GetAddressOf())))
+                return Error(error, L"Cannot create Whale particle blend state.");
+            return true;
+        };
+
+        if (!makeBlendState(SpriteBlendMode::Normal,
+                            D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA,
+                            D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA)) return false;
+        if (!makeBlendState(SpriteBlendMode::Additive,
+                            D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ONE,
+                            D3D11_BLEND_ZERO, D3D11_BLEND_ONE)) return false;
+        if (!makeBlendState(SpriteBlendMode::Multiply,
+                            D3D11_BLEND_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA,
+                            D3D11_BLEND_ZERO, D3D11_BLEND_ONE)) return false;
+        if (!makeBlendState(SpriteBlendMode::Screen,
+                            D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ONE,
+                            D3D11_BLEND_ZERO, D3D11_BLEND_ONE)) return false;
         return true;
     }
 
-    bool UploadFrame(ID3D11DeviceContext* context, std::uint32_t width, std::uint32_t height, std::wstring* error) {
+    bool UploadFrame(
+        ID3D11DeviceContext* context,
+        std::uint32_t width,
+        std::uint32_t height,
+        std::uint32_t baseInstance,
+        std::wstring* error) {
         ParticleFrameConstants constants{};
         constants.resolution[0] = static_cast<float>(std::max(1u, width));
         constants.resolution[1] = static_cast<float>(std::max(1u, height));
+        constants.baseInstance = baseInstance;
         D3D11_MAPPED_SUBRESOURCE mapped{};
         if (FAILED(context->Map(frameBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
             return Error(error, L"Cannot upload Whale particle frame constants.");
@@ -280,9 +345,10 @@ struct WhaleD3D11ParticleRenderer::Impl {
         ID3D11DeviceContext* context,
         const WhaleParticleRuntime& runtime,
         std::span<const AnalyticParticleSample> analyticSamples,
-        UINT* uploadedCount,
+        std::span<ID3D11ShaderResourceView* const> emitterTextures,
+        std::vector<ParticleDrawBatch>* batches,
         std::wstring* error) {
-        if (uploadedCount) *uploadedCount = 0;
+        if (batches) batches->clear();
 
         std::size_t analyticInstances = 0;
         for (const auto& sample : analyticSamples)
@@ -300,7 +366,8 @@ struct WhaleD3D11ParticleRenderer::Impl {
         std::size_t index = 0;
 
         auto write = [&](double x, double y, double width, double height,
-                         const Color4& color, float shape) {
+                         const Color4& color, float rotation, float shape,
+                         float premultiply, float u0, float v0, float u1, float v1) {
             auto& gpu = output[index++];
             gpu.position[0] = static_cast<float>(x);
             gpu.position[1] = static_cast<float>(y);
@@ -310,30 +377,92 @@ struct WhaleD3D11ParticleRenderer::Impl {
             gpu.color[1] = static_cast<float>(color.g);
             gpu.color[2] = static_cast<float>(color.b);
             gpu.color[3] = static_cast<float>(color.a);
+            gpu.rotation = rotation;
             gpu.shape = shape;
+            gpu.premultiply = premultiply;
+            gpu.reserved = 0.0f;
+            gpu.uvRect[0] = u0;
+            gpu.uvRect[1] = v0;
+            gpu.uvRect[2] = u1;
+            gpu.uvRect[3] = v1;
         };
 
-        for (const auto& particle : particles) {
-            const double size = std::max(0.0, particle.size);
-            write(particle.position.x, particle.position.y, size, size,
-                  particle.color, 0.0f);
+        const std::size_t emitterCount = runtime.EmitterCount();
+        std::vector<std::vector<std::size_t>> grouped(emitterCount);
+        for (std::size_t i = 0; i < particles.size(); ++i) {
+            const std::size_t emitterIdx = particles[i].emitterIndex;
+            if (emitterIdx < grouped.size()) grouped[emitterIdx].push_back(i);
         }
 
-        for (const auto& sample : analyticSamples) {
-            const double rx = std::max(0.0, sample.radiusX);
-            const double ry = std::max(0.0, sample.radiusY);
-            write(sample.x, sample.y, rx * 2.0, ry * 2.0, sample.color, 0.0f);
-            if (sample.cross) {
-                const double radius = std::max(rx, ry);
-                // D2D uses DrawLine(..., 1.0f) from -radius*3 to +radius*3.
-                // Two opaque 1px rectangles are the D3D11 equivalent.
-                write(sample.x, sample.y, radius * 6.0, 1.0, sample.color, 1.0f);
-                write(sample.x, sample.y, 1.0, radius * 6.0, sample.color, 1.0f);
+        for (std::size_t emitterIdx = 0; emitterIdx < grouped.size(); ++emitterIdx) {
+            const auto& bucket = grouped[emitterIdx];
+            if (bucket.empty()) continue;
+            const auto* emitter = runtime.EmitterDefinition(emitterIdx);
+            SpriteBlendMode blendMode = SpriteBlendMode::Normal;
+            if (emitter && !emitter->blendMode.empty()) {
+                ParseSpriteBlendMode(emitter->blendMode, &blendMode);
+            }
+            const float premultiply = SpriteBlendModeRequiresPremultipliedRgb(blendMode) ? 1.0f : 0.0f;
+            ID3D11ShaderResourceView* tex = emitterIdx < emitterTextures.size() ? emitterTextures[emitterIdx] : nullptr;
+            const float shape = tex ? 2.0f : 0.0f;
+            const std::uint32_t cols = emitter ? std::max<std::uint32_t>(1u, emitter->spriteCols) : 1u;
+            const std::uint32_t rows = emitter ? std::max<std::uint32_t>(1u, emitter->spriteRows) : 1u;
+            const std::uint32_t totalFrames = cols * rows;
+            const float invCols = 1.0f / static_cast<float>(cols);
+            const float invRows = 1.0f / static_cast<float>(rows);
+
+            const auto batchBase = static_cast<std::uint32_t>(index);
+            for (const std::size_t particleIdx : bucket) {
+                const auto& particle = particles[particleIdx];
+                const double baseSize = std::max(0.0, particle.size);
+                const double stretch = std::max(1.0, particle.stretchFactor);
+                const std::uint32_t frame = particle.spriteFrame % totalFrames;
+                const std::uint32_t col = frame % cols;
+                const std::uint32_t row = frame / cols;
+                const float u0 = static_cast<float>(col) * invCols;
+                const float v0 = static_cast<float>(row) * invRows;
+                const float u1 = static_cast<float>(col + 1u) * invCols;
+                const float v1 = static_cast<float>(row + 1u) * invRows;
+                write(particle.position.x, particle.position.y,
+                      baseSize * stretch, baseSize,
+                      particle.color, static_cast<float>(particle.rotationRadians),
+                      shape, premultiply, u0, v0, u1, v1);
+            }
+            if (batches) {
+                batches->push_back(ParticleDrawBatch{
+                    batchBase,
+                    static_cast<std::uint32_t>(index - batchBase),
+                    blendMode,
+                    tex,
+                });
+            }
+        }
+
+        if (!analyticSamples.empty()) {
+            const auto analyticBase = static_cast<std::uint32_t>(index);
+            for (const auto& sample : analyticSamples) {
+                const double rx = std::max(0.0, sample.radiusX);
+                const double ry = std::max(0.0, sample.radiusY);
+                write(sample.x, sample.y, rx * 2.0, ry * 2.0, sample.color, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f);
+                if (sample.cross) {
+                    const double radius = std::max(rx, ry);
+                    // D2D uses DrawLine(..., 1.0f) from -radius*3 to +radius*3.
+                    // Two opaque 1px rectangles are the D3D11 equivalent.
+                    write(sample.x, sample.y, radius * 6.0, 1.0, sample.color, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f);
+                    write(sample.x, sample.y, 1.0, radius * 6.0, sample.color, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f);
+                }
+            }
+            if (batches && index > analyticBase) {
+                batches->push_back(ParticleDrawBatch{
+                    analyticBase,
+                    static_cast<std::uint32_t>(index - analyticBase),
+                    SpriteBlendMode::Normal,
+                    nullptr,
+                });
             }
         }
 
         context->Unmap(particleBuffer.Get(), 0);
-        if (uploadedCount) *uploadedCount = static_cast<UINT>(index);
         return true;
     }
 
@@ -354,12 +483,12 @@ struct WhaleD3D11ParticleRenderer::Impl {
         std::uint32_t height,
         const WhaleParticleRuntime& particles,
         std::span<const AnalyticParticleSample> analyticSamples,
+        std::span<ID3D11ShaderResourceView* const> emitterTextures,
         std::wstring* error) {
         if (!initialized || !context || !output || !sceneColor || !particles.Initialized())
             return Error(error, L"Whale particle renderer draw state is incomplete.");
-        UINT liveCount = 0;
-        if (!UploadFrame(context, width, height, error) ||
-            !UploadParticles(context, particles, analyticSamples, &liveCount, error))
+        std::vector<ParticleDrawBatch> batches;
+        if (!UploadParticles(context, particles, analyticSamples, emitterTextures, &batches, error))
             return false;
 
         ID3D11ShaderResourceView* nullSrvs[3]{};
@@ -371,7 +500,7 @@ struct WhaleD3D11ParticleRenderer::Impl {
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
         // First copy the previous scene color into this pass's single-writer
-        // output target. Particle instances are then alpha-composited on top.
+        // output target. Particle instances are then composited per emitter batch.
         context->VSSetShader(copyVertexShader.Get(), nullptr, 0);
         context->PSSetShader(copyPixelShader.Get(), nullptr, 0);
         context->PSSetShaderResources(0, 1, &sceneColor);
@@ -382,18 +511,35 @@ struct WhaleD3D11ParticleRenderer::Impl {
         ID3D11ShaderResourceView* nullScene{};
         context->PSSetShaderResources(0, 1, &nullScene);
 
-        if (liveCount > 0) {
+        if (!batches.empty()) {
             context->VSSetShader(particleVertexShader.Get(), nullptr, 0);
             context->PSSetShader(particlePixelShader.Get(), nullptr, 0);
             ID3D11Buffer* frame = frameBuffer.Get();
             context->VSSetConstantBuffers(0, 1, &frame);
             ID3D11ShaderResourceView* particleView = particleBufferView.Get();
             context->VSSetShaderResources(2, 1, &particleView);
+            context->PSSetSamplers(0, 1, &sampler);
             const float blendFactor[4]{};
-            context->OMSetBlendState(alphaBlend.Get(), blendFactor, 0xFFFFFFFFu);
-            context->DrawInstanced(6, liveCount, 0, 0);
-            ID3D11ShaderResourceView* nullParticle{};
-            context->VSSetShaderResources(2, 1, &nullParticle);
+
+            for (const auto& batch : batches) {
+                if (batch.count == 0) continue;
+                if (!UploadFrame(context, width, height, batch.baseInstance, error)) {
+                    ID3D11ShaderResourceView* nullTex{};
+                    context->PSSetShaderResources(1, 1, &nullTex);
+                    context->VSSetShaderResources(2, 1, &nullTex);
+                    context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+                    return false;
+                }
+                ID3D11BlendState* blendState = blendStates[SpriteBlendModeIndex(batch.blendMode)].Get();
+                context->OMSetBlendState(blendState, blendFactor, 0xFFFFFFFFu);
+                ID3D11ShaderResourceView* batchTex = batch.texture;
+                context->PSSetShaderResources(1, 1, &batchTex);
+                context->DrawInstanced(6, batch.count, 0, 0);
+            }
+
+            ID3D11ShaderResourceView* nullTex{};
+            context->PSSetShaderResources(1, 1, &nullTex);
+            context->VSSetShaderResources(2, 1, &nullTex);
         }
 
         context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
@@ -402,7 +548,7 @@ struct WhaleD3D11ParticleRenderer::Impl {
     }
 
     void Reset() noexcept {
-        alphaBlend.Reset();
+        for (auto& state : blendStates) state.Reset();
         linearSampler.Reset();
         copyPixelShader.Reset();
         copyVertexShader.Reset();
@@ -450,9 +596,10 @@ bool WhaleD3D11ParticleRenderer::Draw(
     std::uint32_t height,
     const WhaleParticleRuntime& particles,
     std::span<const AnalyticParticleSample> analyticSamples,
-    std::wstring* error) {
+    std::wstring* error,
+    std::span<ID3D11ShaderResourceView* const> emitterTextures) {
     return impl_->Draw(
-        context, output, sceneColor, width, height, particles, analyticSamples, error);
+        context, output, sceneColor, width, height, particles, analyticSamples, emitterTextures, error);
 }
 
 void WhaleD3D11ParticleRenderer::Reset() noexcept { impl_->Reset(); }
@@ -460,7 +607,7 @@ bool WhaleD3D11ParticleRenderer::Initialized() const noexcept { return impl_->in
 std::uint32_t WhaleD3D11ParticleRenderer::Capacity() const noexcept { return impl_->capacity; }
 
 bool WhaleD3D11ParticleRenderer::SelfTest() {
-    return sizeof(ParticleGpuInstance) == 48 &&
+    return sizeof(ParticleGpuInstance) == 64 &&
            WhaleSceneRuntimeModel::kMaxParticlesPerScene >= WhaleSceneRuntimeModel::kMaxParticlesPerEmitter &&
            kMaxGpuInstances >= WhaleSceneRuntimeModel::kMaxParticlesPerScene;
 }

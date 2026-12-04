@@ -625,6 +625,7 @@ struct WhaleSceneD3D11Renderer::Impl {
     ComPtr<ID3D11RasterizerState> scissorRasterizerState;
     std::array<ComPtr<ID3D11BlendState>, kSpriteBlendModeCount> blendStates;
     std::unordered_map<std::wstring, ComPtr<ID3D11ShaderResourceView>> textureCache;
+    std::vector<ComPtr<ID3D11ShaderResourceView>> emitterTextures;
 
     PostProcessRenderPlan postProcessPlan;
     RenderGraphDefinition renderGraph;
@@ -1094,6 +1095,20 @@ struct WhaleSceneD3D11Renderer::Impl {
                     return false;
             }
         }
+
+        emitterTextures.clear();
+        emitterTextures.resize(definition.particleEmitters.size());
+        for (std::size_t i = 0; i < definition.particleEmitters.size(); ++i) {
+            const auto& emitter = definition.particleEmitters[i];
+            if (emitter.mode != ParticleEmitterMode::Simulated || emitter.textureAssetId.empty()) continue;
+            if (!LoadCachedImageTexture(
+                    emitter.textureAssetId,
+                    L"Particle emitter textureAssetId is missing from the package: ",
+                    L"Particle emitter textureAssetId must reference an Image asset: ",
+                    emitterTextures[i],
+                    error))
+                return false;
+        }
         return true;
     }
 
@@ -1517,9 +1532,15 @@ struct WhaleSceneD3D11Renderer::Impl {
         std::wstring particleError;
         const std::span<const AnalyticParticleSample> analyticSpan(
             analyticSamples.data(), analyticSamples.size());
+        std::vector<ID3D11ShaderResourceView*> rawEmitterTextures;
+        rawEmitterTextures.reserve(emitterTextures.size());
+        for (const auto& tex : emitterTextures) rawEmitterTextures.push_back(tex.Get());
+        const std::span<ID3D11ShaderResourceView* const> emitterTextureSpan(
+            rawEmitterTextures.data(), rawEmitterTextures.size());
         if (!particleRenderer.Draw(
                 context.Get(), output->RenderTargetView(), input->ShaderResourceView(),
-                output->Width(), output->Height(), particleRuntime, analyticSpan, &particleError))
+                output->Width(), output->Height(), particleRuntime, analyticSpan, &particleError,
+                emitterTextureSpan))
             return Error(error, particleError.empty() ? L"Whale Scene particle pass failed." : particleError);
         return true;
     }
@@ -1836,11 +1857,24 @@ struct WhaleSceneD3D11Renderer::Impl {
         frame.mousePosition[1] = mouseY;
         frame.mouseVelocity[0] = velocityX;
         frame.mouseVelocity[1] = velocityY;
+        frame.audioVolume = static_cast<float>(std::clamp(ReadFloat(runtime.GetInput(inputbus::kAudioLevel), 0.0), 0.0, 1.0));
+        frame.audioBass = static_cast<float>(std::clamp(ReadFloat(runtime.GetInput(inputbus::kAudioBass), 0.0), 0.0, 1.0));
+        frame.audioMid = static_cast<float>(std::clamp(ReadFloat(runtime.GetInput(inputbus::kAudioMid), 0.0), 0.0, 1.0));
+        frame.audioTreble = static_cast<float>(std::clamp(ReadFloat(runtime.GetInput(inputbus::kAudioTreble), 0.0), 0.0, 1.0));
         previousTime = timeSeconds;
 
         if (!definition.particleEmitters.empty()) {
+            ParticleSimulationInputs simInputs{};
+            simInputs.surfaceWidth = static_cast<double>(width);
+            simInputs.surfaceHeight = static_cast<double>(height);
+            simInputs.timeSeconds = static_cast<double>(timeSeconds);
+            simInputs.mouseX = static_cast<double>(mouseX);
+            simInputs.mouseY = static_cast<double>(mouseY);
+            simInputs.hasMouse = hasPreviousMouse;
+            simInputs.audioLevel = static_cast<double>(frame.audioVolume);
+            simInputs.audioBass = static_cast<double>(frame.audioBass);
             std::wstring particleError;
-            if (!particleRuntime.Advance(static_cast<double>(frame.deltaTime), &particleError))
+            if (!particleRuntime.Advance(static_cast<double>(frame.deltaTime), simInputs, &particleError))
                 return Error(error, particleError);
         }
 
@@ -1920,6 +1954,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         particleRuntime.Reset();
         packageFonts.Reset();
         sprites.clear();
+        emitterTextures.clear();
         textureCache.clear();
         for (auto& shader : postProcessShaders) shader.Reset();
         renderTargets.Reset();
