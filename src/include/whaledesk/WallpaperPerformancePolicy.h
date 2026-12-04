@@ -71,12 +71,6 @@ struct PerformanceConfig {
     bool perMonitorPolicy{true};
 };
 
-struct MonitorPerformanceSnapshot {
-    HMONITOR monitor{};
-    std::wstring monitorId;
-    PerformanceSnapshot snapshot;
-};
-
 struct PerformanceSnapshot {
     bool fullscreen{};
     bool maximized{};
@@ -87,6 +81,12 @@ struct PerformanceSnapshot {
     PerformanceAction action{PerformanceAction::Normal};
     int targetFps{30};
     std::wstring reason;
+};
+
+struct MonitorPerformanceSnapshot {
+    HMONITOR monitor{};
+    std::wstring monitorId;
+    PerformanceSnapshot snapshot;
 };
 
 int NormalizeFpsCap(int fps) noexcept;
