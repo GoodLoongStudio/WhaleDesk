@@ -12,6 +12,7 @@
 #include "whaledesk/WhaleD2DTextureLoader.h"
 #include "whaledesk/WhaleSceneRuntime.h"
 #include "whaledesk/WhaleSceneSerializer.h"
+#include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
 
 #include <windows.h>
@@ -868,7 +869,7 @@ struct WhaleSceneD2DRenderer::Impl {
 
         bool drew = false;
         for (const auto& node : definition.scene.nodes) {
-            if (!node.enabled) continue;
+            if (!IsNodeEffectivelyEnabled(definition.scene, node)) continue;
             bool clipPushed = false;
             if (const auto* transform = FindTransform(node)) {
                 const PropertyValue* live = runtime.GetProperty(PropertyAddress{transform->id, L"clipRect"});

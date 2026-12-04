@@ -541,6 +541,128 @@ int wmain() {
              "PetalFall 之外仍是黑底");
     }
 
+    // Phase 4 (WE-A1): multi-sprite layering, mixed solidColor + textured sprites, and
+    // disabled-ancestor hiding in one 64x64 frame:
+    //   Layer 0: full-screen solid green (background)
+    //   Layer 1: disabled group + enabled full-screen red child (must NOT draw)
+    //   Layer 2: 0.5x textured magenta sprite (middle ring)
+    //   Layer 3: 0.25x solid cyan sprite (center)
+    Phase("恢复 64x64 窗口并验证 D3D11 多精灵分层渲染(WE-A1)");
+    renderer.Reset();
+    SetWindowPos(window, nullptr, 0, 0, static_cast<int>(kSurfaceSize), static_cast<int>(kSurfaceSize),
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    pump();
+
+    constexpr std::string_view multiSpriteSceneJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-multisprite","kind":"wallpaper","profile":"wallpaper","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[]},
+        {"id":"node://bg","name":"Background","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://bg/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://bg/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[1.0,1.0,1.0,1.0]},
+            {"name":"materialId","type":"string","default":"material://green"}]}
+        ]},
+        {"id":"node://hidden-group","name":"HiddenGroup","parentId":"node://root","enabled":false,"components":[]},
+        {"id":"node://hidden-child","name":"HiddenChild","parentId":"node://hidden-group","enabled":true,"components":[
+          {"id":"component://hidden/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://hidden/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[1.0,1.0,1.0,1.0]},
+            {"name":"materialId","type":"string","default":"material://red"}]}
+        ]},
+        {"id":"node://mid","name":"MidTextured","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://mid/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[0.5,0.5]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://mid/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[1.0,1.0,1.0,1.0]},
+            {"name":"texture","type":"assetReference","default":"asset://panel/texture"}]}
+        ]},
+        {"id":"node://top","name":"TopCyan","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://top/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[0.25,0.25]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://top/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[1.0,1.0,1.0,1.0]},
+            {"name":"materialId","type":"string","default":"material://cyan"}]}
+        ]}
+      ],
+      "assets":[{"id":"asset://panel/texture","type":"image","source":"assets/panel.png"}],
+      "shaders":[],
+      "materials":[
+        {"id":"material://green","model":"builtin","builtinName":"solidColor","properties":[
+          {"name":"color","type":"color","default":[0.0,0.75,0.0,1.0]}],"textures":[]},
+        {"id":"material://red","model":"builtin","builtinName":"solidColor","properties":[
+          {"name":"color","type":"color","default":[1.0,0.0,0.0,1.0]}],"textures":[]},
+        {"id":"material://cyan","model":"builtin","builtinName":"solidColor","properties":[
+          {"name":"color","type":"color","default":[0.0,0.9,0.9,1.0]}],"textures":[]}
+      ],
+      "inputs":[{"id":"input://frame/time","type":"float","default":0.0}],
+      "bindings":[],"animations":[]
+    })json";
+
+    const bool wroteMultiScene = WriteTextFile(root / L"scene.json", multiSpriteSceneJson);
+    Step(wroteMultiScene, "写出 3 层可见 + 1 层禁用子树的多精灵混合场景");
+
+    error.clear();
+    const bool multiLoaded = wroteMultiScene && renderer.Load(root, window, &error);
+    if (!multiLoaded && !error.empty()) std::printf("      Load 失败: %ls\n", error.c_str());
+    Step(multiLoaded, "加载多精灵 D3D11 场景(solidColor + textured 共存)");
+
+    const bool multiDrew = multiLoaded && renderer.Draw(0.0f, &error);
+    pump();
+    if (!multiDrew && !error.empty()) std::printf("      Draw 失败: %ls\n", error.c_str());
+    Step(multiDrew, "绘制多精灵一帧");
+
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool multiRead = multiDrew && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    if (!multiRead && !error.empty()) std::printf("      ReadBack 失败: %ls\n", error.c_str());
+    const bool multiFramed = multiRead && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    Step(multiFramed, "把 64x64 多精灵场景读回 CPU");
+
+    if (multiFramed) {
+        const auto [bgB, bgG, bgR, bgA] = pixelAt(2, 2);
+        const auto [midB, midG, midR, midA] = pixelAt(20, 32);
+        const auto [topB, topG, topR, topA] = pixelAt(32, 32);
+        unsigned leakedRed = 0;
+        for (unsigned y = 0; y < height; ++y) {
+            for (unsigned x = 0; x < width; ++x) {
+                const auto [b, g, r, a] = pixelAt(x, y);
+                if (a == 0xFF && r > 0xC0 && g < 0x20 && b < 0x20) ++leakedRed;
+            }
+        }
+        std::printf("      corner=(%u,%u,%u) mid=(%u,%u,%u) center=(%u,%u,%u) leakedRed=%u\n",
+                    bgR, bgG, bgB, midR, midG, midB, topR, topG, topB, leakedRed);
+        Step(bgA == 0xFF && bgG > 150 && bgR < 20 && bgB < 20,
+             "角点 (2,2) 为底层纯绿 —— 第 0 层 solidColor 正确绘制");
+        Step(midA == 0xFF && midR > 0x60 && midB > 0x60 && midG < 0x40,
+             "中环 (20,32) 为第 2 层贴图品红 —— textured 精灵覆盖在底层之上");
+        Step(topA == 0xFF && topG > 180 && topB > 180 && topR < 20,
+             "中心 (32,32) 为第 3 层纯青 —— 多精灵严格按后画覆前画顺序合成");
+        Step(leakedRed == 0,
+             "全帧无纯红像素 —— 禁用父节点隐藏了启用子节点");
+    }
+
     Phase("销毁渲染器(离开作用域)");
     Phase("释放 COM 对象(必须在 CoUninitialize 之前)");
     if (window) DestroyWindow(window);

@@ -2,7 +2,7 @@
 
 - 更新：2026-10-03；替代 2026-09-20 的过期差距快照，旧内容由 Git 追溯。
 - 目标：动态壁纸达到 Wallpaper Engine 水平，是专业版完成条件。
-- 上游：[产品愿景](PRODUCT_VISION.md)、[总体规划](PROFESSIONAL_DESKTOP_PLAN.md)；任务状态在 [持续开发面板](CONTINUOUS_DEVELOPMENT_BOARD.md)。
+- 上游：[产品愿景](PRODUCT_VISION.md)、[总体规划](PROFESSIONAL_DESKTOP_PLAN.md)；任务状态在 [持续开发面板](CONTINUOUS_DEVELOPMENT_BOARD.md)；A–D 细粒度优化拆解见 [壁纸运行态优化计划](WALLPAPER_ENGINE_OPTIMIZATION_PLAN.md)。
 - 本次核对官方资料与代码，未做两款产品同机实测，不宣称已达标。
 
 ## 1. 官方依据

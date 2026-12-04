@@ -17,6 +17,7 @@
 #include "whaledesk/WhaleRenderGraph.h"
 #include "whaledesk/WhaleSceneRuntime.h"
 #include "whaledesk/WhaleSceneSerializer.h"
+#include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleShaderContract.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
 
@@ -38,6 +39,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -96,27 +98,6 @@ std::wstring Utf8Diagnostic(const void* data, std::size_t size) {
     std::wstring out(static_cast<std::size_t>(needed), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, bytes, static_cast<int>(size), out.data(), needed);
     return out;
-}
-
-const SceneComponentDefinition* FindRenderable(const SceneRuntimeDefinition& definition) {
-    for (const auto& node : definition.scene.nodes) {
-        if (!node.enabled) continue;
-        for (const auto& component : node.components) {
-            if (component.kind == ComponentKind::SpriteRenderer) return &component;
-        }
-    }
-    return nullptr;
-}
-
-const SceneNodeDefinition* FindComponentNode(
-    const SceneDefinition& scene,
-    std::wstring_view componentId) noexcept {
-    for (const auto& node : scene.nodes) {
-        for (const auto& component : node.components) {
-            if (component.id == componentId) return &node;
-        }
-    }
-    return nullptr;
 }
 
 const SceneComponentDefinition* FindTransform(const SceneNodeDefinition& node) noexcept {
@@ -507,6 +488,18 @@ static_assert(sizeof(WhaleGpuParameterBlock) == 16 * 16);
 } // namespace
 
 struct WhaleSceneD3D11Renderer::Impl {
+    struct PreparedSprite {
+        const SceneNodeDefinition* node{};
+        const SceneComponentDefinition* component{};
+        const MaterialDefinition* material{};
+        SpriteDrawPath drawPath{SpriteDrawPath::SolidColor};
+        std::wstring textureAssetId;
+        bool vertexUsesQuad{true};
+        ComPtr<ID3D11VertexShader> customVertexShader;
+        ComPtr<ID3D11PixelShader> customPixelShader;
+        std::array<ComPtr<ID3D11ShaderResourceView>, 16> textureViews;
+    };
+
     HWND window{};
     LoadedWhaleContentPackage package;
     SceneRuntimeDefinition definition;
@@ -514,9 +507,7 @@ struct WhaleSceneD3D11Renderer::Impl {
     WhaleSceneRuntime runtime;
     WhaleParticleRuntime particleRuntime;
     WhaleD3D11ParticleRenderer particleRenderer;
-    const SceneComponentDefinition* renderable{};
-    const SceneNodeDefinition* renderableNode{};
-    const MaterialDefinition* material{};
+    std::vector<PreparedSprite> sprites;
 
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -525,8 +516,9 @@ struct WhaleSceneD3D11Renderer::Impl {
     WhaleD3D11RenderTargetPool renderTargets;
 
     ComPtr<ID3D11VertexShader> fullscreenVertexShader;
-    ComPtr<ID3D11VertexShader> sceneVertexShader;
-    ComPtr<ID3D11PixelShader> scenePixelShader;
+    ComPtr<ID3D11VertexShader> builtinSceneVertexShader;
+    ComPtr<ID3D11PixelShader> builtinSolidPixelShader;
+    ComPtr<ID3D11PixelShader> builtinTexturedPixelShader;
     ComPtr<ID3D11PixelShader> copyPixelShader;
     std::array<ComPtr<ID3D11PixelShader>, kPostProcessEffectCount> postProcessShaders;
     ComPtr<ID3D11Buffer> frameBuffer;
@@ -535,7 +527,7 @@ struct WhaleSceneD3D11Renderer::Impl {
     ComPtr<ID3D11Buffer> postProcessBuffer;
     ComPtr<ID3D11SamplerState> linearSampler;
     ComPtr<ID3D11BlendState> alphaBlend;
-    std::array<ComPtr<ID3D11ShaderResourceView>, 16> textureViews;
+    std::unordered_map<std::wstring, ComPtr<ID3D11ShaderResourceView>> textureCache;
 
     PostProcessRenderPlan postProcessPlan;
     RenderGraphDefinition renderGraph;
@@ -549,12 +541,7 @@ struct WhaleSceneD3D11Renderer::Impl {
     // 文字叠加只有 D2D/DirectWrite 一条路;工厂建一次,不随帧重建。
     ComPtr<ID2D1Factory> textD2DFactory;
     ComPtr<IDWriteFactory> textDWrite;
-    bool programmable{};
-    // The sprite's own `texture` assetReference, drawn by a builtin textured pixel shader
-    // instead of `solidColor`. Only reachable for a non-programmable material: the two
-    // would both want t0 (see ResolveSceneMaterial).
-    bool textured{};
-    bool sceneVertexUsesQuad{};
+    bool hasProgrammableMaterial{};
     bool loaded{};
 
     bool Error(std::wstring* error, std::wstring message) {
@@ -582,7 +569,7 @@ struct WhaleSceneD3D11Renderer::Impl {
     bool BuildRenderGraph(std::wstring* error) {
         postProcessPlan = {};
         std::wstring compileError;
-        if (!WhalePostProcessCompiler::Build(definition, programmable, &postProcessPlan, &compileError))
+        if (!WhalePostProcessCompiler::Build(definition, hasProgrammableMaterial, &postProcessPlan, &compileError))
             return Error(error, compileError.empty() ? L"Cannot compile Whale Scene post-process render graph." : compileError);
         renderGraph = postProcessPlan.graph;
         compiledGraph = postProcessPlan.compiledGraph;
@@ -776,14 +763,14 @@ struct WhaleSceneD3D11Renderer::Impl {
         return true;
     }
 
-    // Reads the sprite's own `texture` assetReference, without decoding anything: the
+    // Reads a sprite's own `texture` assetReference, without decoding anything: the
     // value may come from the live runtime (an animation driving it) or from the
     // declared default, and by this point we only need to know *whether* one exists.
     // Mirrors D2D's ResolveSpriteTexture, which reads the same property.
-    AssetReference SpriteTextureReference() const {
-        const auto* value = runtime.GetProperty(PropertyAddress{renderable->id, L"texture"});
+    AssetReference SpriteTextureReference(const SceneComponentDefinition& component) const {
+        const auto* value = runtime.GetProperty(PropertyAddress{component.id, L"texture"});
         if (!value) {
-            if (const auto* declared = FindComponentProperty(*renderable, L"texture"))
+            if (const auto* declared = FindComponentProperty(component, L"texture"))
                 value = &declared->defaultValue;
         }
         const auto* reference = value ? std::get_if<AssetReference>(value) : nullptr;
@@ -791,73 +778,103 @@ struct WhaleSceneD3D11Renderer::Impl {
         return *reference;
     }
 
-    // The material and the sprite texture are two different ways to reach t0. That is a
-    // resource conflict, not a style preference, and the two backends must not disagree
-    // about it — see WhaleSpriteMaterialPolicy.h for the case that forced this to be shared.
-    bool ResolveSceneMaterial(std::wstring* error) {
-        renderable = FindRenderable(definition);
-        if (!renderable) return Error(error, L"Scene has no SpriteRenderer for the D3D11 MVP backend.");
-        renderableNode = FindComponentNode(definition.scene, renderable->id);
-        if (!renderableNode) return Error(error, L"Scene SpriteRenderer has no owning node.");
-        const auto materialId = MaterialIdFor(*renderable, runtime);
+    // Collects every visible SpriteRenderer in back-to-front painter's order and
+    // resolves each one through the shared material policy so D3D11 and D2D agree on
+    // every layer of a multi-sprite scene.
+    bool ResolveSceneSprites(std::wstring* error) {
+        sprites.clear();
+        hasProgrammableMaterial = false;
+        const auto visible = CollectVisibleSprites(definition.scene);
+        if (visible.empty())
+            return Error(error, L"Scene has no SpriteRenderer for the D3D11 backend.");
 
-        SpriteMaterialInput input;
-        input.materialId = materialId;
-        // The scene's materials, not a pre-resolved pointer: the policy owns the lookup so
-        // both backends resolve the same content the same way. D2D had a
-        // "scene's first builtin" fallback that this backend lacked, so a sprite with no
-        // materialId and no texture drew on D2D and was refused to load here.
-        input.sceneMaterials = &definition.materials;
-        const auto texture = SpriteTextureReference();
-        input.textureAssetId = texture.id;
-        input.componentId = renderable->id;
+        sprites.reserve(visible.size());
+        for (const auto& item : visible) {
+            if (!item.node || !item.component) continue;
+            const auto materialId = MaterialIdFor(*item.component, runtime);
+            const auto texture = SpriteTextureReference(*item.component);
 
-        const MaterialDefinition* resolved = nullptr;
-        SpriteDrawPath path = SpriteDrawPath::SolidColor;
-        if (!ResolveSpriteDrawPath(input, /*backendHasShaderPath=*/true, &resolved, &path, error))
-            return false;
+            SpriteMaterialInput input;
+            input.materialId = materialId;
+            input.sceneMaterials = &definition.materials;
+            input.textureAssetId = texture.id;
+            input.componentId = item.component->id;
 
-        material = resolved;
-        programmable = path == SpriteDrawPath::ProgrammableMaterial;
-        textured = path == SpriteDrawPath::SpriteTexture;
+            const MaterialDefinition* resolved = nullptr;
+            SpriteDrawPath path = SpriteDrawPath::SolidColor;
+            if (!ResolveSpriteDrawPath(input, /*backendHasShaderPath=*/true, &resolved, &path, error))
+                return false;
+
+            PreparedSprite prepared;
+            prepared.node = item.node;
+            prepared.component = item.component;
+            prepared.material = resolved;
+            prepared.drawPath = path;
+            prepared.textureAssetId = texture.id;
+            if (path == SpriteDrawPath::ProgrammableMaterial) hasProgrammableMaterial = true;
+            sprites.push_back(std::move(prepared));
+        }
+        return !sprites.empty();
+    }
+
+    bool LoadCachedImageTexture(
+        const std::wstring& assetId,
+        const wchar_t* missingPrefix,
+        const wchar_t* nonImagePrefix,
+        ComPtr<ID3D11ShaderResourceView>& target,
+        std::wstring* error) {
+        const auto* asset = assets.Find(assetId);
+        if (!asset) return Error(error, std::wstring(missingPrefix) + assetId);
+        if (asset->type != AssetType::Image)
+            return Error(error, std::wstring(nonImagePrefix) + assetId);
+
+        if (const auto cached = textureCache.find(assetId); cached != textureCache.end()) {
+            target = cached->second;
+            return true;
+        }
+
+        ComPtr<ID3D11ShaderResourceView> loadedView;
+        std::wstring loadError;
+        if (!WhaleD3D11TextureLoader::LoadImageW(
+                device.Get(), asset->resolvedPath, loadedView.GetAddressOf(), &loadError))
+            return Error(error, loadError);
+        textureCache.emplace(assetId, loadedView);
+        target = std::move(loadedView);
         return true;
     }
 
     bool CreateTextures(std::wstring* error) {
-        for (auto& view : textureViews) view.Reset();
-        if (textured) {
-            const AssetReference texture = SpriteTextureReference();
-            const auto* asset = assets.Find(texture.id);
-            if (!asset) return Error(error, L"SpriteRenderer texture asset is missing from the package: " + texture.id);
-            if (asset->type != AssetType::Image)
-                return Error(error, L"SpriteRenderer texture must reference an Image asset: " + texture.id);
-            // t0 is where the builtin textured pixel shader samples. It is also the slot a
-            // programmable material would use for `input`, which is why the two are mutually
-            // exclusive and why this can only run on the non-programmable branch.
-            std::wstring loadError;
-            if (!WhaleD3D11TextureLoader::LoadImageW(
-                    device.Get(), asset->resolvedPath,
-                    textureViews[static_cast<std::size_t>(WhaleShaderContract::kInputTextureRegister)]
-                        .GetAddressOf(),
-                    &loadError))
-                return Error(error, loadError);
-            return true;
-        }
-        for (const auto& binding : material->textures) {
-            const int registerIndex = TextureRegisterForSlot(binding.slot);
-            if (registerIndex < 0 || registerIndex >= static_cast<int>(textureViews.size()))
-                return Error(error, L"Unknown Whale Shader texture slot: " + binding.slot);
-            if (textureViews[static_cast<std::size_t>(registerIndex)])
-                return Error(error, L"Duplicate Whale Shader texture register: " + binding.slot);
-            const auto* asset = assets.Find(binding.asset.id);
-            if (!asset) return Error(error, L"Material texture asset is missing: " + binding.asset.id);
-            if (asset->type != AssetType::Image)
-                return Error(error, L"D3D11 v1 texture binding currently accepts image assets only: " + binding.asset.id);
-            std::wstring loadError;
-            if (!WhaleD3D11TextureLoader::LoadImageW(
-                    device.Get(), asset->resolvedPath,
-                    textureViews[static_cast<std::size_t>(registerIndex)].GetAddressOf(), &loadError))
-                return Error(error, loadError);
+        textureCache.clear();
+        for (auto& sprite : sprites) {
+            for (auto& view : sprite.textureViews) view.Reset();
+            if (sprite.drawPath == SpriteDrawPath::SpriteTexture) {
+                // t0 is where the builtin textured pixel shader samples. It is also the slot a
+                // programmable material would use for `input`, which is why the two are mutually
+                // exclusive and why this can only run on the non-programmable branch.
+                if (!LoadCachedImageTexture(
+                        sprite.textureAssetId,
+                        L"SpriteRenderer texture asset is missing from the package: ",
+                        L"SpriteRenderer texture must reference an Image asset: ",
+                        sprite.textureViews[static_cast<std::size_t>(WhaleShaderContract::kInputTextureRegister)],
+                        error))
+                    return false;
+                continue;
+            }
+            if (!sprite.material) continue;
+            for (const auto& binding : sprite.material->textures) {
+                const int registerIndex = TextureRegisterForSlot(binding.slot);
+                if (registerIndex < 0 || registerIndex >= static_cast<int>(sprite.textureViews.size()))
+                    return Error(error, L"Unknown Whale Shader texture slot: " + binding.slot);
+                if (sprite.textureViews[static_cast<std::size_t>(registerIndex)])
+                    return Error(error, L"Duplicate Whale Shader texture register: " + binding.slot);
+                if (!LoadCachedImageTexture(
+                        binding.asset.id,
+                        L"Material texture asset is missing: ",
+                        L"D3D11 v1 texture binding currently accepts image assets only: ",
+                        sprite.textureViews[static_cast<std::size_t>(registerIndex)],
+                        error))
+                    return false;
+            }
         }
         return true;
     }
@@ -886,8 +903,6 @@ struct WhaleSceneD3D11Renderer::Impl {
 
     bool CreateShaders(std::wstring* error) {
         ComPtr<ID3DBlob> fullscreenVsCode;
-        ComPtr<ID3DBlob> sceneVsCode;
-        ComPtr<ID3DBlob> scenePsCode;
         ComPtr<ID3DBlob> copyPsCode;
 
         const auto fullscreenSource = EngineFullscreenVertexShader();
@@ -897,45 +912,84 @@ struct WhaleSceneD3D11Renderer::Impl {
                 fullscreenVertexShader.GetAddressOf())))
             return Error(error, L"Cannot create Whale Scene fullscreen vertex shader.");
 
-        sceneVertexUsesQuad = false;
-        if (programmable && !material->vertexShaderId.empty()) {
-            std::string source;
-            std::string entry;
-            if (!LoadShaderSource(material->vertexShaderId, ShaderStage::Vertex, &source, &entry, error)) return false;
-            if (!CompileShader(source, entry, "vs_5_0", &sceneVsCode, error)) return false;
-            if (FAILED(device->CreateVertexShader(
-                    sceneVsCode->GetBufferPointer(), sceneVsCode->GetBufferSize(), nullptr,
-                    sceneVertexShader.GetAddressOf())))
-                return Error(error, L"Cannot create programmable Whale Scene vertex shader.");
-        } else {
+        builtinSceneVertexShader.Reset();
+        builtinSolidPixelShader.Reset();
+        builtinTexturedPixelShader.Reset();
+
+        bool needBuiltinSceneVs = false;
+        bool needBuiltinSolidPs = false;
+        bool needBuiltinTexturedPs = false;
+
+        for (auto& sprite : sprites) {
+            sprite.customVertexShader.Reset();
+            sprite.customPixelShader.Reset();
+            sprite.vertexUsesQuad = true;
+
+            if (sprite.drawPath == SpriteDrawPath::ProgrammableMaterial) {
+                if (!sprite.material)
+                    return Error(error, L"Programmable SpriteRenderer is missing its resolved material.");
+                if (!sprite.material->vertexShaderId.empty()) {
+                    std::string source;
+                    std::string entry;
+                    ComPtr<ID3DBlob> vsCode;
+                    if (!LoadShaderSource(sprite.material->vertexShaderId, ShaderStage::Vertex, &source, &entry, error))
+                        return false;
+                    if (!CompileShader(source, entry, "vs_5_0", &vsCode, error)) return false;
+                    if (FAILED(device->CreateVertexShader(
+                            vsCode->GetBufferPointer(), vsCode->GetBufferSize(), nullptr,
+                            sprite.customVertexShader.GetAddressOf())))
+                        return Error(error, L"Cannot create programmable Whale Scene vertex shader.");
+                    sprite.vertexUsesQuad = false;
+                } else {
+                    needBuiltinSceneVs = true;
+                }
+
+                std::string source;
+                std::string entry;
+                ComPtr<ID3DBlob> psCode;
+                if (!LoadShaderSource(sprite.material->pixelShaderId, ShaderStage::Pixel, &source, &entry, error))
+                    return false;
+                if (!CompileShader(source, entry, "ps_5_0", &psCode, error)) return false;
+                if (FAILED(device->CreatePixelShader(
+                        psCode->GetBufferPointer(), psCode->GetBufferSize(), nullptr,
+                        sprite.customPixelShader.GetAddressOf())))
+                    return Error(error, L"Cannot create programmable Whale Scene pixel shader.");
+            } else if (sprite.drawPath == SpriteDrawPath::SpriteTexture) {
+                needBuiltinSceneVs = true;
+                needBuiltinTexturedPs = true;
+            } else {
+                needBuiltinSceneVs = true;
+                needBuiltinSolidPs = true;
+            }
+        }
+
+        if (needBuiltinSceneVs) {
+            ComPtr<ID3DBlob> sceneVsCode;
             const auto sceneSource = EngineSceneVertexShader();
             if (!CompileShader(sceneSource, "WhaleBuiltinSceneVertex", "vs_5_0", &sceneVsCode, error)) return false;
             if (FAILED(device->CreateVertexShader(
                     sceneVsCode->GetBufferPointer(), sceneVsCode->GetBufferSize(), nullptr,
-                    sceneVertexShader.GetAddressOf())))
+                    builtinSceneVertexShader.GetAddressOf())))
                 return Error(error, L"Cannot create transformed Whale Scene vertex shader.");
-            sceneVertexUsesQuad = true;
         }
-
-        if (programmable) {
-            std::string source;
-            std::string entry;
-            if (!LoadShaderSource(material->pixelShaderId, ShaderStage::Pixel, &source, &entry, error)) return false;
-            if (!CompileShader(source, entry, "ps_5_0", &scenePsCode, error)) return false;
-        } else if (textured) {
-            // Samples t0, which CreateTextures filled from the sprite's own texture
-            // assetReference. Everything else about the pass (world matrix, opacity,
-            // parameter block, the post-process graph) is unchanged.
+        if (needBuiltinTexturedPs) {
+            ComPtr<ID3DBlob> texturedPsCode;
             const auto source = EngineTexturedPixelShader();
-            if (!CompileShader(source, "WhaleBuiltinTextured", "ps_5_0", &scenePsCode, error)) return false;
-        } else {
-            const auto source = EngineSolidPixelShader();
-            if (!CompileShader(source, "WhaleBuiltinSolid", "ps_5_0", &scenePsCode, error)) return false;
+            if (!CompileShader(source, "WhaleBuiltinTextured", "ps_5_0", &texturedPsCode, error)) return false;
+            if (FAILED(device->CreatePixelShader(
+                    texturedPsCode->GetBufferPointer(), texturedPsCode->GetBufferSize(), nullptr,
+                    builtinTexturedPixelShader.GetAddressOf())))
+                return Error(error, L"Cannot create Whale Scene textured pixel shader.");
         }
-        if (FAILED(device->CreatePixelShader(
-                scenePsCode->GetBufferPointer(), scenePsCode->GetBufferSize(), nullptr,
-                scenePixelShader.GetAddressOf())))
-            return Error(error, L"Cannot create Whale Scene pixel shader.");
+        if (needBuiltinSolidPs) {
+            ComPtr<ID3DBlob> solidPsCode;
+            const auto source = EngineSolidPixelShader();
+            if (!CompileShader(source, "WhaleBuiltinSolid", "ps_5_0", &solidPsCode, error)) return false;
+            if (FAILED(device->CreatePixelShader(
+                    solidPsCode->GetBufferPointer(), solidPsCode->GetBufferSize(), nullptr,
+                    builtinSolidPixelShader.GetAddressOf())))
+                return Error(error, L"Cannot create Whale Scene solid pixel shader.");
+        }
 
         const auto copySource = EngineCopyPixelShader();
         if (!CompileShader(copySource, "WhaleBuiltinCopy", "ps_5_0", &copyPsCode, error)) return false;
@@ -992,7 +1046,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (!assets.Build(package.root, definition, &lastError)) return Error(error, lastError);
         if (!runtime.Initialize(definition, &lastError)) return Error(error, lastError);
         if (!particleRuntime.Initialize(definition, &lastError)) return Error(error, lastError);
-        if (!ResolveSceneMaterial(error)) return false;
+        if (!ResolveSceneSprites(error)) return false;
         if (!BuildRenderGraph(error)) return false;
         if (!CreateDeviceAndSwapChain(error)) return false;
         if (!CreateStates(error)) return false;
@@ -1028,19 +1082,55 @@ struct WhaleSceneD3D11Renderer::Impl {
         return true;
     }
 
-    bool BindSceneState(
+    ObjectConstants BuildSpriteObjectConstants(const PreparedSprite& sprite) const noexcept {
+        ObjectConstants object{};
+        BuildNodeWorld(definition.scene, *sprite.node, runtime, width, height, object.world);
+        object.size[0] = static_cast<float>(width);
+        object.size[1] = static_cast<float>(height);
+        Color4 color{1.0, 1.0, 1.0, 1.0};
+        if (const auto* tint = runtime.GetProperty(PropertyAddress{sprite.component->id, L"tint"}))
+            color = ReadColor(tint, color);
+        if (sprite.drawPath != SpriteDrawPath::ProgrammableMaterial) {
+            if (const auto* property = sprite.material ? FindMaterialProperty(*sprite.material, L"color") : nullptr) {
+                const auto materialColor = ReadColor(&property->defaultValue, Color4{1.0, 1.0, 1.0, 1.0});
+                color.r *= materialColor.r;
+                color.g *= materialColor.g;
+                color.b *= materialColor.b;
+                color.a *= materialColor.a;
+            }
+        }
+        object.color[0] = static_cast<float>(color.r);
+        object.color[1] = static_cast<float>(color.g);
+        object.color[2] = static_cast<float>(color.b);
+        object.color[3] = static_cast<float>(color.a);
+        object.opacity = static_cast<float>(std::clamp(
+            ReadFloat(runtime.GetProperty(PropertyAddress{sprite.component->id, L"opacity"}), 1.0) *
+                ResolveNodeOpacity(definition.scene, *sprite.node, runtime),
+            0.0,
+            1.0));
+        return object;
+    }
+
+    bool ExecuteScenePass(
         const FrameConstants& frame,
-        const ObjectConstants& object,
         const WhaleGpuParameterBlock& parameters,
         std::wstring* error) {
+        if (sprites.empty()) return Error(error, L"Whale Scene D3D11 sprite list is empty.");
+        auto* sceneColor = renderTargets.Find(kSceneColorResource);
+        if (!sceneColor || !sceneColor->Valid()) return Error(error, L"SceneColor render target is unavailable.");
+
+        UnbindShaderResources();
+        ID3D11RenderTargetView* target = sceneColor->RenderTargetView();
+        context->OMSetRenderTargets(1, &target, nullptr);
+        const float clear[4]{0.0f, 0.0f, 0.0f, 1.0f};
+        context->ClearRenderTargetView(target, clear);
+        SetViewport(sceneColor->Width(), sceneColor->Height());
+
         if (!Upload(frameBuffer.Get(), frame, error)) return false;
-        if (!Upload(objectBuffer.Get(), object, error)) return false;
         if (!Upload(parameterBuffer.Get(), parameters, error)) return false;
 
         context->IASetInputLayout(nullptr);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context->VSSetShader(sceneVertexShader.Get(), nullptr, 0);
-        context->PSSetShader(scenePixelShader.Get(), nullptr, 0);
 
         ID3D11Buffer* frameCb = frameBuffer.Get();
         ID3D11Buffer* objectCb = objectBuffer.Get();
@@ -1052,35 +1142,45 @@ struct WhaleSceneD3D11Renderer::Impl {
         context->PSSetConstantBuffers(WhaleShaderContract::kObjectCBufferRegister, 1, &objectCb);
         context->PSSetConstantBuffers(WhaleShaderContract::kParameterCBufferRegister, 1, &parameterCb);
 
-        ID3D11ShaderResourceView* standardTextures[2]{textureViews[0].Get(), textureViews[1].Get()};
-        context->PSSetShaderResources(0, 2, standardTextures);
-        ID3D11ShaderResourceView* userTextures[8]{};
-        for (std::size_t i = 0; i < 8; ++i) userTextures[i] = textureViews[8 + i].Get();
-        context->PSSetShaderResources(WhaleShaderContract::kFirstUserTextureRegister, 8, userTextures);
-
         ID3D11SamplerState* sampler = linearSampler.Get();
         context->PSSetSamplers(WhaleShaderContract::kLinearSamplerRegister, 1, &sampler);
         const float blendFactor[4]{};
         context->OMSetBlendState(alphaBlend.Get(), blendFactor, 0xFFFFFFFFu);
-        return true;
-    }
 
-    bool ExecuteScenePass(
-        const FrameConstants& frame,
-        const ObjectConstants& object,
-        const WhaleGpuParameterBlock& parameters,
-        std::wstring* error) {
-        auto* sceneColor = renderTargets.Find(kSceneColorResource);
-        if (!sceneColor || !sceneColor->Valid()) return Error(error, L"SceneColor render target is unavailable.");
+        for (const auto& sprite : sprites) {
+            if (!sprite.node || !sprite.component) continue;
+            const ObjectConstants object = BuildSpriteObjectConstants(sprite);
+            if (sprite.drawPath != SpriteDrawPath::ProgrammableMaterial && object.opacity <= 0.0f) continue;
+            if (!Upload(objectBuffer.Get(), object, error)) return false;
 
-        UnbindShaderResources();
-        ID3D11RenderTargetView* target = sceneColor->RenderTargetView();
-        context->OMSetRenderTargets(1, &target, nullptr);
-        const float clear[4]{0.0f, 0.0f, 0.0f, 1.0f};
-        context->ClearRenderTargetView(target, clear);
-        SetViewport(sceneColor->Width(), sceneColor->Height());
-        if (!BindSceneState(frame, object, parameters, error)) return false;
-        context->Draw(sceneVertexUsesQuad ? 6u : 3u, 0);
+            ID3D11VertexShader* vs = sprite.customVertexShader
+                ? sprite.customVertexShader.Get()
+                : builtinSceneVertexShader.Get();
+            ID3D11PixelShader* ps = nullptr;
+            if (sprite.drawPath == SpriteDrawPath::ProgrammableMaterial) {
+                ps = sprite.customPixelShader.Get();
+            } else if (sprite.drawPath == SpriteDrawPath::SpriteTexture) {
+                ps = builtinTexturedPixelShader.Get();
+            } else {
+                ps = builtinSolidPixelShader.Get();
+            }
+            if (!vs || !ps)
+                return Error(error, L"Whale Scene D3D11 sprite shader is unavailable for " + sprite.component->id);
+
+            context->VSSetShader(vs, nullptr, 0);
+            context->PSSetShader(ps, nullptr, 0);
+
+            ID3D11ShaderResourceView* standardTextures[2]{
+                sprite.textureViews[0].Get(),
+                sprite.textureViews[1].Get(),
+            };
+            context->PSSetShaderResources(0, 2, standardTextures);
+            ID3D11ShaderResourceView* userTextures[8]{};
+            for (std::size_t i = 0; i < 8; ++i) userTextures[i] = sprite.textureViews[8 + i].Get();
+            context->PSSetShaderResources(WhaleShaderContract::kFirstUserTextureRegister, 8, userTextures);
+
+            context->Draw(sprite.vertexUsesQuad ? 6u : 3u, 0);
+        }
         return true;
     }
 
@@ -1236,7 +1336,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         target->BeginDraw();
         float cursorY = 24.0f;
         for (const auto& node : definition.scene.nodes) {
-            if (!node.enabled) continue;
+            if (!IsNodeEffectivelyEnabled(definition.scene, node)) continue;
             for (const auto& component : node.components) {
                 if (component.kind != ComponentKind::TextRenderer) continue;
                 const auto* value = runtime.GetProperty(PropertyAddress{component.id, L"value"});
@@ -1328,35 +1428,6 @@ struct WhaleSceneD3D11Renderer::Impl {
                 return Error(error, particleError);
         }
 
-        ObjectConstants object{};
-        if (!renderableNode) return Error(error, L"Whale Scene D3D11 renderable node is unavailable.");
-        BuildNodeWorld(definition.scene, *renderableNode, runtime, width, height, object.world);
-        object.size[0] = static_cast<float>(width);
-        object.size[1] = static_cast<float>(height);
-        Color4 color{1.0, 1.0, 1.0, 1.0};
-        if (const auto* tint = runtime.GetProperty(PropertyAddress{renderable->id, L"tint"}))
-            color = ReadColor(tint, color);
-        if (!programmable) {
-            // `material` can be null here: a textured sprite needs no material (see
-            // ResolveSceneMaterial, which now mirrors the D2D backend on this point).
-            if (const auto* property = material ? FindMaterialProperty(*material, L"color") : nullptr) {
-                const auto materialColor = ReadColor(&property->defaultValue, Color4{1.0, 1.0, 1.0, 1.0});
-                color.r *= materialColor.r;
-                color.g *= materialColor.g;
-                color.b *= materialColor.b;
-                color.a *= materialColor.a;
-            }
-        }
-        object.color[0] = static_cast<float>(color.r);
-        object.color[1] = static_cast<float>(color.g);
-        object.color[2] = static_cast<float>(color.b);
-        object.color[3] = static_cast<float>(color.a);
-        object.opacity = static_cast<float>(std::clamp(
-            ReadFloat(runtime.GetProperty(PropertyAddress{renderable->id, L"opacity"}), 1.0) *
-                ResolveNodeOpacity(definition.scene, *renderableNode, runtime),
-            0.0,
-            1.0));
-
         WhaleGpuParameterBlock parameters{};
         std::wstring parameterError;
         if (!WhaleGpuParameterPacker::Pack(definition, runtime, &parameters, &parameterError))
@@ -1368,7 +1439,7 @@ struct WhaleSceneD3D11Renderer::Impl {
             switch (pass.kind) {
                 case RenderPassKind::Scene2D:
                 case RenderPassKind::Programmable:
-                    if (!ExecuteScenePass(frame, object, parameters, error)) return false;
+                    if (!ExecuteScenePass(frame, parameters, error)) return false;
                     break;
                 case RenderPassKind::Particle:
                     if (!ExecuteParticlePass(pass, static_cast<double>(timeSeconds), error)) return false;
@@ -1430,7 +1501,8 @@ struct WhaleSceneD3D11Renderer::Impl {
         }
         particleRenderer.Reset();
         particleRuntime.Reset();
-        for (auto& view : textureViews) view.Reset();
+        sprites.clear();
+        textureCache.clear();
         for (auto& shader : postProcessShaders) shader.Reset();
         renderTargets.Reset();
         alphaBlend.Reset();
@@ -1440,8 +1512,9 @@ struct WhaleSceneD3D11Renderer::Impl {
         objectBuffer.Reset();
         frameBuffer.Reset();
         copyPixelShader.Reset();
-        scenePixelShader.Reset();
-        sceneVertexShader.Reset();
+        builtinTexturedPixelShader.Reset();
+        builtinSolidPixelShader.Reset();
+        builtinSceneVertexShader.Reset();
         fullscreenVertexShader.Reset();
         backbufferRenderTargetView.Reset();
         swapChain.Reset();
@@ -1451,9 +1524,6 @@ struct WhaleSceneD3D11Renderer::Impl {
         assets.Clear();
         definition = {};
         package = {};
-        renderable = nullptr;
-        renderableNode = nullptr;
-        material = nullptr;
         postProcessPlan = {};
         renderGraph = {};
         compiledGraph = {};
@@ -1463,9 +1533,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         previousTime = 0.0f;
         previousMouse = {};
         hasPreviousMouse = false;
-        programmable = false;
-        textured = false;
-        sceneVertexUsesQuad = false;
+        hasProgrammableMaterial = false;
         loaded = false;
         window = nullptr;
     }
@@ -1494,7 +1562,9 @@ WhaleSceneRuntime* WhaleSceneD3D11Renderer::Runtime() noexcept {
     return impl_ && impl_->loaded ? &impl_->runtime : nullptr;
 }
 bool WhaleSceneD3D11Renderer::Loaded() const noexcept { return impl_->loaded; }
-bool WhaleSceneD3D11Renderer::UsesProgrammableMaterial() const noexcept { return impl_->programmable; }
+bool WhaleSceneD3D11Renderer::UsesProgrammableMaterial() const noexcept {
+    return impl_->hasProgrammableMaterial;
+}
 
 std::wstring WhaleSceneD3D11Renderer::PackageId() const {
     if (!impl_->loaded) return {};

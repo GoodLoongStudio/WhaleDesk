@@ -49,7 +49,7 @@ constexpr std::array<CapabilityEntry, 72> kCatalog{{
      "父链相乘;两个后端一致"},
     {"scene.spriteRenderer", 1, CapabilityCarrier::SceneComponent, kBoth,
      {true, true, true, true, false}, "25 MiB/图;cornerRadius 仅 D2D", "asset.image",
-     "D3D11 只画第一个可见的 sprite(FindRenderable),多精灵会静默丢失"},
+     "双后端均按节点与组件声明顺序绘制全部可见 sprite(父节点禁用会隐藏整棵子树);cornerRadius 仅 D2D"},
     {"scene.textRenderer", 1, CapabilityCarrier::SceneComponent, kBoth,
      {true, true, true, true, false}, "fontSize 1..512;支持 {{data.path}} 模板", "",
      "D2D 用 DirectWrite;D3D11 在 Present 前把 TextRenderer 的 value 用 DirectWrite 画到 BGRA 交换链(暂不含节点变换)"},

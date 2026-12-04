@@ -23,6 +23,7 @@
 ## 能力基准
 
 - [WALLPAPER_ENGINE_BENCHMARK.md](WALLPAPER_ENGINE_BENCHMARK.md) — 官方来源、当前能力与缺口、对照方法、G1～G9 旧编号迁移；修正已有接线/推帧/Skill 的过期结论。
+- [WALLPAPER_ENGINE_OPTIMIZATION_PLAN.md](WALLPAPER_ENGINE_OPTIMIZATION_PLAN.md) — 面向 Wallpaper Engine 的阶段 A–D 细粒度优化计划（WE-A1～D5：渲染底座、2.5D 表现与粒子、媒体/Web/多屏性能、高阶 3D 与生态；明确不含桌面可视化编辑器）。
 - [MACOS_WIDGET_BENCHMARK.md](MACOS_WIDGET_BENCHMARK.md) — Apple 官方依据、Windows 适配、布局/数据/动作/节能/无障碍能力矩阵、固定用户任务与 WPRO 映射。
 
 ## 唯一基线

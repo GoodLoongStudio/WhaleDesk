@@ -18,6 +18,7 @@
 // 好输入必须成功 —— 少了后半,"永远 false" 的残废实现也能全绿。
 #include "whaledesk/WhaleAnchorPolicy.h"
 #include "whaledesk/WhaleClipGeometry.h"
+#include "whaledesk/WhaleSceneSpriteOrder.h"
 
 #include <algorithm>
 #include <cmath>
@@ -109,6 +110,33 @@ bool SelfCheck() {
     {
         const Vec2 offset = AnchorOffset(100.0, 50.0, Vec2{0.0, 0.0});
         ok = ok && offset.x == -50.0 && offset.y == -25.0;
+    }
+    {
+        SceneDefinition orderScene;
+        orderScene.id = L"scene://selfcheck-order";
+        orderScene.rootNodeId = L"node://root";
+        SceneNodeDefinition root;
+        root.id = L"node://root";
+        root.enabled = true;
+        SceneNodeDefinition hiddenParent;
+        hiddenParent.id = L"node://hidden";
+        hiddenParent.parentId = L"node://root";
+        hiddenParent.enabled = false;
+        SceneNodeDefinition hiddenChild;
+        hiddenChild.id = L"node://hidden-child";
+        hiddenChild.parentId = L"node://hidden";
+        hiddenChild.enabled = true;
+        hiddenChild.components.push_back(SceneComponentDefinition{
+            L"comp://hidden", ComponentKind::SpriteRenderer, {}});
+        SceneNodeDefinition visible;
+        visible.id = L"node://visible";
+        visible.parentId = L"node://root";
+        visible.enabled = true;
+        visible.components.push_back(SceneComponentDefinition{
+            L"comp://visible", ComponentKind::SpriteRenderer, {}});
+        orderScene.nodes = {root, hiddenParent, hiddenChild, visible};
+        const auto collected = CollectVisibleSprites(orderScene);
+        ok = ok && collected.size() == 1u && collected.front().component->id == L"comp://visible";
     }
     return ok;
 }
@@ -473,6 +501,151 @@ void TestClipRectTransform() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 五、WE-A1 / WALL-01 多精灵遍历顺序与父节点禁用继承
+// ---------------------------------------------------------------------------
+
+void TestSpriteOrderAndVisibility() {
+    // 1. 空场景与无精灵场景返回空列表。
+    {
+        SceneDefinition empty;
+        Check(CollectVisibleSprites(empty).empty(), "空场景 → 0 个可见精灵");
+
+        SceneNodeDefinition root;
+        root.id = L"node://root";
+        root.components.push_back(SceneComponentDefinition{
+            L"comp://root/transform", ComponentKind::Transform, {}});
+        root.components.push_back(SceneComponentDefinition{
+            L"comp://root/text", ComponentKind::TextRenderer, {}});
+        empty.nodes.push_back(root);
+        Check(CollectVisibleSprites(empty).empty(), "仅 Transform/TextRenderer → 0 个可见精灵");
+    }
+
+    // 2. 多节点、多精灵与同节点多 SpriteRenderer 按声明顺序严格保序(后画覆前画)。
+    {
+        SceneDefinition scene;
+        scene.id = L"scene://multi-sprite";
+        scene.rootNodeId = L"node://root";
+
+        SceneNodeDefinition root;
+        root.id = L"node://root";
+        scene.nodes.push_back(root);
+
+        SceneNodeDefinition bg;
+        bg.id = L"node://bg";
+        bg.parentId = L"node://root";
+        bg.components.push_back(SceneComponentDefinition{
+            L"comp://bg/transform", ComponentKind::Transform, {}});
+        bg.components.push_back(SceneComponentDefinition{
+            L"comp://bg/sprite", ComponentKind::SpriteRenderer, {}});
+        scene.nodes.push_back(bg);
+
+        SceneNodeDefinition group;
+        group.id = L"node://group";
+        group.parentId = L"node://root";
+        group.components.push_back(SceneComponentDefinition{
+            L"comp://group/sprite-a", ComponentKind::SpriteRenderer, {}});
+        group.components.push_back(SceneComponentDefinition{
+            L"comp://group/text", ComponentKind::TextRenderer, {}});
+        group.components.push_back(SceneComponentDefinition{
+            L"comp://group/sprite-b", ComponentKind::SpriteRenderer, {}});
+        scene.nodes.push_back(group);
+
+        SceneNodeDefinition fg;
+        fg.id = L"node://fg";
+        fg.parentId = L"node://group";
+        fg.components.push_back(SceneComponentDefinition{
+            L"comp://fg/sprite", ComponentKind::SpriteRenderer, {}});
+        scene.nodes.push_back(fg);
+
+        const auto sprites = CollectVisibleSprites(scene);
+        Check(sprites.size() == 4u, "多节点+同节点多精灵共收集 4 个可见精灵");
+        if (sprites.size() == 4u) {
+            Check(sprites[0].component->id == L"comp://bg/sprite" && sprites[0].node->id == L"node://bg",
+                  "第 0 层是 bg/sprite");
+            Check(sprites[1].component->id == L"comp://group/sprite-a", "第 1 层是 group/sprite-a");
+            Check(sprites[2].component->id == L"comp://group/sprite-b", "第 2 层是 group/sprite-b");
+            Check(sprites[3].component->id == L"comp://fg/sprite" && sprites[3].node->id == L"node://fg",
+                  "第 3 层是 fg/sprite");
+        }
+    }
+
+    // 3. 祖先禁用隐藏整棵子树(父/祖父禁用均生效),且不影响同级启用分支。
+    {
+        SceneDefinition scene;
+        scene.id = L"scene://visibility-tree";
+        scene.rootNodeId = L"node://root";
+
+        SceneNodeDefinition root;
+        root.id = L"node://root";
+        root.enabled = true;
+        scene.nodes.push_back(root);
+
+        SceneNodeDefinition disabledGroup;
+        disabledGroup.id = L"node://disabled-group";
+        disabledGroup.parentId = L"node://root";
+        disabledGroup.enabled = false;
+        disabledGroup.components.push_back(SceneComponentDefinition{
+            L"comp://disabled-group/sprite", ComponentKind::SpriteRenderer, {}});
+        scene.nodes.push_back(disabledGroup);
+
+        SceneNodeDefinition child;
+        child.id = L"node://child";
+        child.parentId = L"node://disabled-group";
+        child.enabled = true;
+        child.components.push_back(SceneComponentDefinition{
+            L"comp://child/sprite", ComponentKind::SpriteRenderer, {}});
+        scene.nodes.push_back(child);
+
+        SceneNodeDefinition grandChild;
+        grandChild.id = L"node://grandchild";
+        grandChild.parentId = L"node://child";
+        grandChild.enabled = true;
+        grandChild.components.push_back(SceneComponentDefinition{
+            L"comp://grandchild/sprite", ComponentKind::SpriteRenderer, {}});
+        scene.nodes.push_back(grandChild);
+
+        SceneNodeDefinition sibling;
+        sibling.id = L"node://sibling";
+        sibling.parentId = L"node://root";
+        sibling.enabled = true;
+        sibling.components.push_back(SceneComponentDefinition{
+            L"comp://sibling/sprite", ComponentKind::SpriteRenderer, {}});
+        scene.nodes.push_back(sibling);
+
+        Check(!IsNodeEffectivelyEnabled(scene, scene.nodes[1]), "禁用节点本身不可见");
+        Check(!IsNodeEffectivelyEnabled(scene, scene.nodes[2]), "禁用父节点的启用子节点不可见");
+        Check(!IsNodeEffectivelyEnabled(scene, scene.nodes[3]), "禁用祖父节点的孙节点不可见");
+        Check(IsNodeEffectivelyEnabled(scene, scene.nodes[4]), "同级启用兄弟节点仍可见");
+
+        const auto sprites = CollectVisibleSprites(scene);
+        Check(sprites.size() == 1u && sprites.front().component->id == L"comp://sibling/sprite",
+              "仅保留同级启用分支的 1 个精灵");
+    }
+
+    // 4. 畸形环形 parentId 链必须安全终止且拒绝绘制,不能死循环。
+    {
+        SceneDefinition cyclic;
+        cyclic.id = L"scene://cyclic";
+        SceneNodeDefinition a;
+        a.id = L"node://a";
+        a.parentId = L"node://b";
+        a.enabled = true;
+        a.components.push_back(SceneComponentDefinition{
+            L"comp://a/sprite", ComponentKind::SpriteRenderer, {}});
+        SceneNodeDefinition b;
+        b.id = L"node://b";
+        b.parentId = L"node://a";
+        b.enabled = true;
+        b.components.push_back(SceneComponentDefinition{
+            L"comp://b/sprite", ComponentKind::SpriteRenderer, {}});
+        cyclic.nodes = {a, b};
+
+        Check(!IsNodeEffectivelyEnabled(cyclic, cyclic.nodes[0]), "环形父链节点 A 安全返回不可见");
+        Check(CollectVisibleSprites(cyclic).empty(), "环形父链不输出任何精灵且无死循环");
+    }
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -491,11 +664,12 @@ int wmain() {
     TestAnchorPivotCoverComposition();
     TestClipRectBasics();
     TestClipRectTransform();
+    TestSpriteOrderAndVisibility();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);
         return 1;
     }
-    std::printf("\nWALL-01 锚点/裁切几何:全部 %d 项通过 (ALL CHECKS PASSED)\n", g_checks);
+    std::printf("\nWALL-01 锚点/裁切/多精灵排序:全部 %d 项通过 (ALL CHECKS PASSED)\n", g_checks);
     return 0;
 }
