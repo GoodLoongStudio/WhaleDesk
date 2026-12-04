@@ -10,6 +10,8 @@
 #include "whaledesk/WhaleD3D11ParticleRenderer.h"
 #include "whaledesk/WhaleD3D11RenderTarget.h"
 #include "whaledesk/WhaleD3D11TextureLoader.h"
+#include "whaledesk/WhaleDWritePackageFonts.h"
+#include "whaledesk/WhaleFontAssetPolicy.h"
 #include "whaledesk/WhaleGpuParameterBlock.h"
 #include "whaledesk/WhaleParticleRuntime.h"
 #include "whaledesk/WhaleParticleSerializer.h"
@@ -28,6 +30,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <d2d1.h>
+#include <d2d1helper.h>
 #include <dwrite.h>
 #include <dxgi.h>
 #include <wrl/client.h>
@@ -153,6 +156,34 @@ Vec2 ReadVec2(const PropertyValue* value, Vec2 fallback) {
 double ReadFloat(const PropertyValue* value, double fallback) {
     const auto* number = value ? std::get_if<double>(value) : nullptr;
     return number && std::isfinite(*number) ? *number : fallback;
+}
+
+std::int64_t ReadInt(const PropertyValue* value, std::int64_t fallback) {
+    const auto* integer = value ? std::get_if<std::int64_t>(value) : nullptr;
+    return integer ? *integer : fallback;
+}
+
+std::wstring ReadString(const PropertyValue* value, std::wstring fallback = {}) {
+    const auto* text = value ? std::get_if<std::wstring>(value) : nullptr;
+    return text ? *text : std::move(fallback);
+}
+
+DWRITE_TEXT_ALIGNMENT ToDWriteTextAlignment(SceneTextAlign align) noexcept {
+    switch (align) {
+    case SceneTextAlign::Center: return DWRITE_TEXT_ALIGNMENT_CENTER;
+    case SceneTextAlign::Trailing: return DWRITE_TEXT_ALIGNMENT_TRAILING;
+    case SceneTextAlign::Leading: break;
+    }
+    return DWRITE_TEXT_ALIGNMENT_LEADING;
+}
+
+DWRITE_PARAGRAPH_ALIGNMENT ToDWriteParagraphAlignment(SceneTextVerticalAlign align) noexcept {
+    switch (align) {
+    case SceneTextVerticalAlign::Center: return DWRITE_PARAGRAPH_ALIGNMENT_CENTER;
+    case SceneTextVerticalAlign::Far: return DWRITE_PARAGRAPH_ALIGNMENT_FAR;
+    case SceneTextVerticalAlign::Near: break;
+    }
+    return DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
 }
 
 struct NodeTransformState {
@@ -288,6 +319,37 @@ double ResolveNodeOpacity(
         current = WhaleSceneModel::FindNode(scene, current->parentId);
     }
     return std::clamp(opacity, 0.0, 1.0);
+}
+
+D2D1_MATRIX_3X2_F LocalD2DTransformMatrix(
+    const NodeTransformState& transform,
+    const D2D1_SIZE_F& size) noexcept {
+    const Vec2 anchorOffset = AnchorOffset(size.width, size.height, transform.anchor);
+    const float pivotX = transform.hasAnchorPivot
+        ? size.width * 0.5f + static_cast<float>(anchorOffset.x)
+        : size.width * 0.5f;
+    const float pivotY = transform.hasAnchorPivot
+        ? size.height * 0.5f + static_cast<float>(anchorOffset.y)
+        : size.height * 0.5f;
+    const D2D1_POINT_2F center = D2D1::Point2F(pivotX, pivotY);
+    return D2D1::Matrix3x2F::Scale(static_cast<float>(transform.scale.x), static_cast<float>(transform.scale.y), center) *
+           D2D1::Matrix3x2F::Rotation(static_cast<float>(transform.rotationDegrees), center) *
+           D2D1::Matrix3x2F::Translation(static_cast<float>(transform.position.x), static_cast<float>(transform.position.y));
+}
+
+D2D1_MATRIX_3X2_F ResolveNodeD2DTransform(
+    const SceneDefinition& scene,
+    const SceneNodeDefinition& node,
+    const WhaleSceneRuntime& runtime,
+    const D2D1_SIZE_F& size) noexcept {
+    D2D1_MATRIX_3X2_F matrix = D2D1::Matrix3x2F::Identity();
+    const SceneNodeDefinition* current = &node;
+    for (std::size_t depth = 0; current && depth <= scene.nodes.size(); ++depth) {
+        matrix = matrix * LocalD2DTransformMatrix(ReadTransformState(*current, runtime), size);
+        if (current->parentId.empty()) break;
+        current = WhaleSceneModel::FindNode(scene, current->parentId);
+    }
+    return matrix;
 }
 
 bool TransformMathSelfTest() noexcept {
@@ -576,6 +638,7 @@ struct WhaleSceneD3D11Renderer::Impl {
     // 文字叠加只有 D2D/DirectWrite 一条路;工厂建一次,不随帧重建。
     ComPtr<ID2D1Factory> textD2DFactory;
     ComPtr<IDWriteFactory> textDWrite;
+    WhalePackageFontBundle packageFonts;
     bool hasProgrammableMaterial{};
     bool loaded{};
 
@@ -1199,6 +1262,21 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (!WhaleParticleSerializer::DeserializeEmitters(package.entrySourceUtf8, &definition, &lastError))
             return Error(error, lastError);
         if (!assets.Build(package.root, definition, &lastError)) return Error(error, lastError);
+        bool hasFontAssets = false;
+        for (const auto& asset : definition.scene.assets) {
+            if (asset.type == AssetType::Font) {
+                hasFontAssets = true;
+                break;
+            }
+        }
+        if (hasFontAssets) {
+            if (!textDWrite &&
+                FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                           reinterpret_cast<IUnknown**>(textDWrite.GetAddressOf()))))
+                return Error(error, L"Cannot create DirectWrite factory for Whale Scene font assets.");
+            if (!packageFonts.Build(textDWrite.Get(), definition.scene, assets, &lastError))
+                return Error(error, lastError);
+        }
         if (!runtime.Initialize(definition, &lastError)) return Error(error, lastError);
         if (!particleRuntime.Initialize(definition, &lastError)) return Error(error, lastError);
         if (!ResolveSceneSprites(error)) return false;
@@ -1529,63 +1607,182 @@ struct WhaleSceneD3D11Renderer::Impl {
         return true;
     }
 
-    void DrawTextOverlay() {
-        bool anyText = false;
-        for (const auto& node : definition.scene.nodes) {
-            for (const auto& component : node.components) {
-                if (component.kind == ComponentKind::TextRenderer) anyText = true;
-            }
+    std::wstring TextFontAssetId(const SceneComponentDefinition& component) const {
+        const auto* value = runtime.GetProperty(PropertyAddress{component.id, L"fontAsset"});
+        if (!value) {
+            if (const auto* declared = FindComponentProperty(component, L"fontAsset"))
+                value = &declared->defaultValue;
         }
-        if (!anyText || !swapChain || !context) return;
-        if (!textD2DFactory &&
-            FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, textD2DFactory.GetAddressOf()))) return;
-        if (!textDWrite &&
-            FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                       reinterpret_cast<IUnknown**>(textDWrite.GetAddressOf())))) return;
-        context->OMSetRenderTargets(0, nullptr, nullptr);
-        ComPtr<IDXGISurface> surface;
-        if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(surface.GetAddressOf())))) return;
-        const auto props = D2D1::RenderTargetProperties(
-            D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-        ComPtr<ID2D1RenderTarget> target;
-        if (FAILED(textD2DFactory->CreateDxgiSurfaceRenderTarget(surface.Get(), props, target.GetAddressOf()))) return;
-        ComPtr<ID2D1SolidColorBrush> brush;
-        if (FAILED(target->CreateSolidColorBrush(D2D1::ColorF(1.f, 1.f, 1.f, 1.f), brush.GetAddressOf()))) return;
-        target->BeginDraw();
-        float cursorY = 24.0f;
+        const auto* reference = value ? std::get_if<AssetReference>(value) : nullptr;
+        return reference ? reference->id : std::wstring{};
+    }
+
+    bool DrawTextOverlayOnTarget(std::wstring_view targetResourceId, std::wstring* error) {
+        bool anyText = false;
         for (const auto& node : definition.scene.nodes) {
             if (!IsNodeEffectivelyEnabled(definition.scene, node)) continue;
             for (const auto& component : node.components) {
+                if (component.kind == ComponentKind::TextRenderer) {
+                    anyText = true;
+                    break;
+                }
+            }
+            if (anyText) break;
+        }
+        if (!anyText) return true;
+        if (!context) return Error(error, L"Whale Scene D3D11 context is unavailable for text overlay.");
+
+        auto* colorTarget = renderTargets.Find(targetResourceId);
+        if (!colorTarget || !colorTarget->Valid() || !colorTarget->Texture())
+            return Error(error, L"Whale Scene text overlay render target is unavailable.");
+
+        if (!textD2DFactory &&
+            FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, textD2DFactory.GetAddressOf())))
+            return Error(error, L"Cannot create Direct2D factory for D3D11 text overlay.");
+        if (!textDWrite &&
+            FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                       reinterpret_cast<IUnknown**>(textDWrite.GetAddressOf()))))
+            return Error(error, L"Cannot create DirectWrite factory for D3D11 text overlay.");
+
+        UnbindShaderResources();
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+
+        ComPtr<IDXGISurface> surface;
+        if (FAILED(colorTarget->Texture()->QueryInterface(IID_PPV_ARGS(surface.GetAddressOf()))))
+            return Error(error, L"Cannot obtain DXGI surface for D3D11 text overlay.");
+
+        const auto props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f,
+            96.0f);
+        ComPtr<ID2D1RenderTarget> target;
+        if (FAILED(textD2DFactory->CreateDxgiSurfaceRenderTarget(surface.Get(), props, target.GetAddressOf())))
+            return Error(error, L"Cannot create Direct2D surface render target for D3D11 text overlay.");
+        ComPtr<ID2D1SolidColorBrush> brush;
+        if (FAILED(target->CreateSolidColorBrush(D2D1::ColorF(1.f, 1.f, 1.f, 1.f), brush.GetAddressOf())))
+            return Error(error, L"Cannot create Direct2D brush for D3D11 text overlay.");
+
+        const D2D1_SIZE_F surfaceSize = D2D1::SizeF(
+            static_cast<float>(colorTarget->Width()),
+            static_cast<float>(colorTarget->Height()));
+        const D2D1_MATRIX_3X2_F identity = D2D1::Matrix3x2F::Identity();
+
+        target->BeginDraw();
+        bool failed = false;
+        std::wstring textError;
+        for (const auto& node : definition.scene.nodes) {
+            if (!IsNodeEffectivelyEnabled(definition.scene, node)) continue;
+            bool nodeHasText = false;
+            for (const auto& component : node.components) {
+                if (component.kind == ComponentKind::TextRenderer) {
+                    nodeHasText = true;
+                    break;
+                }
+            }
+            if (!nodeHasText) continue;
+
+            bool clipPushed = false;
+            if (const Vec4* clipValue = FindNodeClipRect(node)) {
+                const NodeTransformState transformState = ReadTransformState(node, runtime);
+                ClipRectQuery query;
+                query.rect = ClipRectFromVec4(*clipValue);
+                query.position = transformState.position;
+                query.scale = transformState.scale;
+                query.canvasWidth = surfaceSize.width;
+                query.canvasHeight = surfaceSize.height;
+                ClipRectIntersection hit;
+                if (!ResolveClipRect(query, &hit)) continue;
+                target->SetTransform(identity);
+                target->PushAxisAlignedClip(
+                    D2D1::RectF(static_cast<float>(hit.x),
+                                static_cast<float>(hit.y),
+                                static_cast<float>(hit.x + hit.width),
+                                static_cast<float>(hit.y + hit.height)),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                clipPushed = true;
+            }
+
+            const D2D1_MATRIX_3X2_F nodeTransform =
+                ResolveNodeD2DTransform(definition.scene, node, runtime, surfaceSize);
+            const double nodeOpacity = ResolveNodeOpacity(definition.scene, node, runtime);
+
+            for (const auto& component : node.components) {
                 if (component.kind != ComponentKind::TextRenderer) continue;
-                const auto* value = runtime.GetProperty(PropertyAddress{component.id, L"value"});
-                const auto* text = value ? std::get_if<std::wstring>(value) : nullptr;
-                if (!text || text->empty()) continue;
-                const float fontSize = static_cast<float>(std::clamp(
-                    ReadFloat(runtime.GetProperty(PropertyAddress{component.id, L"fontSize"}), 24.0), 1.0, 512.0));
+                const std::wstring text = ReadString(runtime.GetProperty(PropertyAddress{component.id, L"value"}));
+                if (text.empty()) continue;
+
+                const float fontSize = static_cast<float>(ClampSceneFontSize(
+                    ReadFloat(runtime.GetProperty(PropertyAddress{component.id, L"fontSize"}), 24.0)));
                 const Color4 color = ReadColor(
                     runtime.GetProperty(PropertyAddress{component.id, L"color"}), Color4{1.0, 1.0, 1.0, 1.0});
                 const double opacity = std::clamp(
-                    ReadFloat(runtime.GetProperty(PropertyAddress{component.id, L"opacity"}), 1.0), 0.0, 1.0);
-                brush->SetColor(D2D1::ColorF(static_cast<float>(color.r), static_cast<float>(color.g),
-                                             static_cast<float>(color.b),
-                                             static_cast<float>(std::clamp(color.a, 0.0, 1.0) * opacity)));
+                    ReadFloat(runtime.GetProperty(PropertyAddress{component.id, L"opacity"}), 1.0) * nodeOpacity,
+                    0.0, 1.0);
+                if (opacity <= 0.0) continue;
+
+                const std::wstring align = ReadString(runtime.GetProperty(PropertyAddress{component.id, L"align"}), L"left");
+                const std::wstring verticalAlign =
+                    ReadString(runtime.GetProperty(PropertyAddress{component.id, L"verticalAlign"}), L"top");
+                const std::wstring requestedFamily =
+                    ReadString(runtime.GetProperty(PropertyAddress{component.id, L"fontFamily"}), L"");
+                const auto weight = static_cast<DWRITE_FONT_WEIGHT>(ClampSceneFontWeight(
+                    ReadInt(runtime.GetProperty(PropertyAddress{component.id, L"fontWeight"}), 400)));
+                const std::wstring fontAssetId = TextFontAssetId(component);
+
+                IDWriteFontCollection* fontCollection = nullptr;
+                std::wstring resolvedFamily;
+                if (!packageFonts.ResolveForText(
+                        fontAssetId, requestedFamily, &fontCollection, &resolvedFamily, &textError)) {
+                    failed = true;
+                    break;
+                }
+
                 ComPtr<IDWriteTextFormat> format;
-                if (FAILED(textDWrite->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                                                        fontSize, L"zh-CN", format.GetAddressOf()))) continue;
-                target->DrawText(text->c_str(), static_cast<UINT32>(text->size()), format.Get(),
-                                 D2D1::RectF(24.0f, cursorY, static_cast<float>(width) - 24.0f,
-                                             static_cast<float>(height) - 24.0f),
-                                 brush.Get());
-                cursorY += fontSize * 1.35f;
+                HRESULT hr = textDWrite->CreateTextFormat(
+                    resolvedFamily.c_str(), fontCollection, weight,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                    fontSize, L"zh-CN", format.GetAddressOf());
+                if (FAILED(hr) && !fontCollection && resolvedFamily != L"Segoe UI") {
+                    format.Reset();
+                    hr = textDWrite->CreateTextFormat(
+                        L"Segoe UI", nullptr, weight,
+                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                        fontSize, L"zh-CN", format.GetAddressOf());
+                }
+                if (FAILED(hr) || !format) {
+                    textError = L"Cannot create DirectWrite text format for D3D11 TextRenderer: " + component.id;
+                    failed = true;
+                    break;
+                }
+
+                format->SetTextAlignment(ToDWriteTextAlignment(ParseSceneTextAlign(align)));
+                format->SetParagraphAlignment(ToDWriteParagraphAlignment(ParseSceneTextVerticalAlign(verticalAlign)));
+                format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+
+                brush->SetColor(D2D1::ColorF(
+                    static_cast<float>(std::clamp(color.r, 0.0, 1.0)),
+                    static_cast<float>(std::clamp(color.g, 0.0, 1.0)),
+                    static_cast<float>(std::clamp(color.b, 0.0, 1.0)),
+                    static_cast<float>(std::clamp(color.a, 0.0, 1.0) * opacity)));
+
+                target->SetTransform(nodeTransform);
+                target->DrawText(
+                    text.c_str(), static_cast<UINT32>(text.size()), format.Get(),
+                    D2D1::RectF(0.0f, 0.0f, surfaceSize.width, surfaceSize.height),
+                    brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
             }
+            target->SetTransform(identity);
+            if (clipPushed) target->PopAxisAlignedClip();
+            if (failed) break;
         }
-        target->EndDraw();
+        const HRESULT endHr = target->EndDraw();
+        if (failed) return Error(error, std::move(textError));
+        if (FAILED(endHr)) return Error(error, L"Direct2D EndDraw failed during D3D11 text overlay.");
+        return true;
     }
 
     bool ExecutePresentPass(std::wstring* error) {
-        DrawTextOverlay();
         context->OMSetRenderTargets(0, nullptr, nullptr);
         const HRESULT present = swapChain->Present(0, 0);
         if (present == DXGI_ERROR_DEVICE_REMOVED || present == DXGI_ERROR_DEVICE_RESET) {
@@ -1672,6 +1869,7 @@ struct WhaleSceneD3D11Renderer::Impl {
                 case RenderPassKind::Composite:
                     if (pass.reads.size() != 1)
                         return Error(error, L"Whale Scene composite pass requires exactly one color input.");
+                    if (!DrawTextOverlayOnTarget(pass.reads.front(), error)) return false;
                     if (!ExecuteCompositePass(pass.reads.front(), error)) return false;
                     break;
                 case RenderPassKind::Present:
@@ -1720,6 +1918,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         }
         particleRenderer.Reset();
         particleRuntime.Reset();
+        packageFonts.Reset();
         sprites.clear();
         textureCache.clear();
         for (auto& shader : postProcessShaders) shader.Reset();

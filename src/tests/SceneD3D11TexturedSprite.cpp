@@ -953,6 +953,123 @@ int wmain() {
              "后续无 clipRect 的绿块 (16,48) 正常绘制 —— Scissor 状态已还原");
     }
 
+    // Phase 7 (WE-A4): D3D11 TextRenderer node transform + alignment + bundled asset.font
+    // loading via DirectWrite private font collection, plus corrupt font rejection.
+    Phase("验证 D3D11 文字节点变换与包内 asset.font 加载(WE-A4)");
+    renderer.Reset();
+
+    fs::path bundledFontDst = root / L"assets" / L"bundled.ttf";
+    bool copiedSystemFont = false;
+    {
+        wchar_t winDir[MAX_PATH]{};
+        const UINT len = GetWindowsDirectoryW(winDir, MAX_PATH);
+        if (len > 0 && len < MAX_PATH) {
+            const fs::path fontsDir = fs::path(winDir) / L"Fonts";
+            const wchar_t* candidates[4] = {L"segoeui.ttf", L"arial.ttf", L"consola.ttf", L"tahoma.ttf"};
+            for (const wchar_t* candidate : candidates) {
+                const fs::path src = fontsDir / candidate;
+                std::error_code copyEc;
+                if (fs::is_regular_file(src, copyEc) &&
+                    fs::copy_file(src, bundledFontDst, fs::copy_options::overwrite_existing, copyEc)) {
+                    copiedSystemFont = true;
+                    break;
+                }
+            }
+        }
+    }
+    Step(copiedSystemFont, "准备测试包内 TrueType 字体文件(assets/bundled.ttf)");
+
+    constexpr std::string_view textFontSceneJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-text-font","kind":"wallpaper","profile":"wallpaper","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[]},
+        {"id":"node://bg","name":"BgBlack","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://bg/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://bg/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[0.0,0.0,0.0,1.0]},
+            {"name":"materialId","type":"string","default":"material://black"}]}
+        ]},
+        {"id":"node://label","name":"BottomLabel","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://label/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,32.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://label/text","kind":"textRenderer","properties":[
+            {"name":"value","type":"string","default":"MMM"},
+            {"name":"fontSize","type":"float","default":26.0},
+            {"name":"fontWeight","type":"int","default":700},
+            {"name":"align","type":"string","default":"center"},
+            {"name":"verticalAlign","type":"string","default":"top"},
+            {"name":"color","type":"color","default":[0.0,1.0,0.0,1.0]},
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"fontAsset","type":"assetReference","default":"asset://font/bundled"}]}
+        ]}
+      ],
+      "assets":[{"id":"asset://font/bundled","type":"font","source":"assets/bundled.ttf"}],
+      "shaders":[],
+      "materials":[{"id":"material://black","model":"builtin","builtinName":"solidColor","properties":[
+        {"name":"color","type":"color","default":[0.0,0.0,0.0,1.0]}],"textures":[]}],
+      "inputs":[{"id":"input://frame/time","type":"float","default":0.0}],
+      "bindings":[],"animations":[]
+    })json";
+
+    const bool wroteTextScene = copiedSystemFont && WriteTextFile(root / L"scene.json", textFontSceneJson);
+    Step(wroteTextScene, "写出带 position=[0,32] 与 fontAsset 的文字场景");
+
+    error.clear();
+    const bool textLoaded = wroteTextScene && renderer.Load(root, window, &error);
+    if (!textLoaded && !error.empty()) std::printf("      Load 失败: %ls\n", error.c_str());
+    Step(textLoaded, "加载带包内 asset.font 的 D3D11 场景");
+
+    const bool textDrew = textLoaded && renderer.Draw(0.0f, &error);
+    pump();
+    if (!textDrew && !error.empty()) std::printf("      Draw 失败: %ls\n", error.c_str());
+    Step(textDrew, "绘制 D3D11 文字叠加帧");
+
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool textRead = textDrew && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    if (!textRead && !error.empty()) std::printf("      ReadBack 失败: %ls\n", error.c_str());
+    const bool textFramed = textRead && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    Step(textFramed, "把含 D3D11 文字叠加的最终目标读回 CPU");
+
+    if (textFramed) {
+        unsigned topGreen = 0;
+        unsigned bottomGreen = 0;
+        for (unsigned y = 0; y < height; ++y) {
+            for (unsigned x = 0; x < width; ++x) {
+                const auto [b, g, r, a] = pixelAt(x, y);
+                (void)b; (void)r;
+                if (a == 0xFF && g > 64) {
+                    if (y < 28u) ++topGreen;
+                    else if (y >= 32u) ++bottomGreen;
+                }
+            }
+        }
+        std::printf("      text green pixels: topHalf=%u bottomHalf=%u\n", topGreen, bottomGreen);
+        Step(topGreen == 0,
+             "上半幅 (y<28) 无文字像素 —— 节点 Transform position=[0,32] 生效(非硬编码左上角)");
+        Step(bottomGreen > 15,
+             "下半幅 (y>=32) 出现包内字体渲染的绿色文字像素");
+    }
+
+    // Corrupt font file must fail fast with a clear diagnostic during Load.
+    renderer.Reset();
+    const bool wroteCorruptFont = WriteTextFile(bundledFontDst, "NOT_A_REAL_FONT_HEADER");
+    error.clear();
+    const bool corruptLoaded = wroteCorruptFont && renderer.Load(root, window, &error);
+    Step(wroteCorruptFont && !corruptLoaded && !error.empty(),
+         "损坏的字体资产在 Load 期被明确拒绝并给出诊断错误");
+
     Phase("销毁渲染器(离开作用域)");
     Phase("释放 COM 对象(必须在 CoUninitialize 之前)");
     if (window) DestroyWindow(window);

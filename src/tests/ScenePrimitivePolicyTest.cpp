@@ -18,6 +18,7 @@
 // 好输入必须成功 —— 少了后半,"永远 false" 的残废实现也能全绿。
 #include "whaledesk/WhaleAnchorPolicy.h"
 #include "whaledesk/WhaleClipGeometry.h"
+#include "whaledesk/WhaleFontAssetPolicy.h"
 #include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
@@ -843,6 +844,49 @@ void TestSpriteMaskAndScissorQuantization() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 八、WE-A4 / WALL-01 包内字体资产策略与文字样式归一化
+// ---------------------------------------------------------------------------
+
+void TestFontAssetAndTextStylePolicy() {
+    Check(IsSupportedFontExtension(L"assets/title.ttf"), ".ttf 合法");
+    Check(IsSupportedFontExtension(L"assets/TITLE.TTF"), "大写 .TTF 合法");
+    Check(IsSupportedFontExtension(L"assets/display.otf"), ".otf 合法");
+    Check(IsSupportedFontExtension(L"assets/cjk.ttc"), ".ttc 合法");
+    Check(IsSupportedFontExtension(L"assets/cjk.otc"), ".otc 合法");
+    Check(!IsSupportedFontExtension(L"assets/web.woff2"), ".woff2 拒绝");
+    Check(!IsSupportedFontExtension(L"assets/pic.png"), ".png 拒绝");
+    Check(!IsSupportedFontExtension(L"assets/noext"), "无扩展名拒绝");
+    Check(!IsSupportedFontExtension(L""), "空路径拒绝");
+
+    const unsigned char ttfMagic[4] = {0x00u, 0x01u, 0x00u, 0x00u};
+    const unsigned char otfMagic[4] = {'O', 'T', 'T', 'O'};
+    const unsigned char appleMagic[4] = {'t', 'r', 'u', 'e'};
+    const unsigned char ttcMagic[4] = {'t', 't', 'c', 'f'};
+    const unsigned char pngMagic[4] = {0x89u, 'P', 'N', 'G'};
+    Check(IsValidFontMagicBytes(ttfMagic, 4u), "TrueType 头合法");
+    Check(IsValidFontMagicBytes(otfMagic, 4u), "OTTO 头合法");
+    Check(IsValidFontMagicBytes(appleMagic, 4u), "true 头合法");
+    Check(IsValidFontMagicBytes(ttcMagic, 4u), "ttcf 头合法");
+    Check(!IsValidFontMagicBytes(pngMagic, 4u), "PNG 头拒绝");
+    Check(!IsValidFontMagicBytes(ttfMagic, 3u), "不足 4 字节拒绝");
+    Check(!IsValidFontMagicBytes(nullptr, 4u), "空指针拒绝");
+
+    Check(ParseSceneTextAlign(L"center") == SceneTextAlign::Center, "align=center");
+    Check(ParseSceneTextAlign(L"right") == SceneTextAlign::Trailing, "align=right");
+    Check(ParseSceneTextAlign(L"trailing") == SceneTextAlign::Trailing, "align=trailing");
+    Check(ParseSceneTextAlign(L"left") == SceneTextAlign::Leading, "align=left");
+    Check(ParseSceneTextVerticalAlign(L"center") == SceneTextVerticalAlign::Center, "vAlign=center");
+    Check(ParseSceneTextVerticalAlign(L"bottom") == SceneTextVerticalAlign::Far, "vAlign=bottom");
+    Check(ParseSceneTextVerticalAlign(L"top") == SceneTextVerticalAlign::Near, "vAlign=top");
+    Check(ClampSceneFontWeight(50) == 100 && ClampSceneFontWeight(700) == 700 && ClampSceneFontWeight(2000) == 999,
+          "fontWeight 夹紧到 [100,999]");
+    CheckNear(ClampSceneFontSize(0.1), 1.0, kTolerance, "fontSize 下限 1");
+    CheckNear(ClampSceneFontSize(999.0), 512.0, kTolerance, "fontSize 上限 512");
+    Check(NormalizeSceneFontFamily(L"") == L"Segoe UI", "空字体族回退 Segoe UI");
+    Check(NormalizeSceneFontFamily(L"Consolas") == L"Consolas", "非空字体族原样保留");
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -864,11 +908,12 @@ int wmain() {
     TestSpriteOrderAndVisibility();
     TestSpriteBlendModes();
     TestSpriteMaskAndScissorQuantization();
+    TestFontAssetAndTextStylePolicy();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);
         return 1;
     }
-    std::printf("\nWALL-01 锚点/裁切/多精灵/混合/遮罩:全部 %d 项通过 (ALL CHECKS PASSED)\n", g_checks);
+    std::printf("\nWALL-01 锚点/裁切/多精灵/混合/遮罩/字体:全部 %d 项通过 (ALL CHECKS PASSED)\n", g_checks);
     return 0;
 }

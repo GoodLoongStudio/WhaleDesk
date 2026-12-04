@@ -1,3 +1,4 @@
+#include "whaledesk/WhaleFontAssetPolicy.h"
 #include "whaledesk/WhaleSceneModel.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
@@ -189,6 +190,21 @@ bool WhaleSceneModel::Validate(const SceneDefinition& scene, std::wstring* error
                             *text + L" (component " + component.id + L")");
                 }
             }
+            if (component.kind == ComponentKind::TextRenderer) {
+                const auto* fontAsset = FindProperty(component, L"fontAsset");
+                if (fontAsset) {
+                    const auto* reference = std::get_if<AssetReference>(&fontAsset->defaultValue);
+                    if (fontAsset->type != PropertyType::AssetReference || !reference)
+                        return Fail(error, L"TextRenderer fontAsset must be an assetReference: " + component.id);
+                    if (!reference->id.empty()) {
+                        const auto* asset = FindAsset(scene, reference->id);
+                        if (!asset)
+                            return Fail(error, L"TextRenderer fontAsset references a missing asset: " + reference->id);
+                        if (asset->type != AssetType::Font)
+                            return Fail(error, L"TextRenderer fontAsset must reference a Font asset: " + reference->id);
+                    }
+                }
+            }
         }
     }
 
@@ -235,10 +251,15 @@ bool WhaleSceneModel::Validate(const SceneDefinition& scene, std::wstring* error
     // is planned to accept. Declaring an unsupported extension is caught here rather
     // than surfacing later as a loader failure with no authoring context.
     for (const auto& asset : scene.assets) {
-        if (asset.type != AssetType::Mesh) continue;
-        const auto extension = Lower(fs::path(asset.source).extension().wstring());
-        if (extension != L".obj" && extension != L".fbx") {
-            return Fail(error, L"Mesh asset must use a .obj or .fbx source: " + asset.id);
+        if (asset.type == AssetType::Mesh) {
+            const auto extension = Lower(fs::path(asset.source).extension().wstring());
+            if (extension != L".obj" && extension != L".fbx") {
+                return Fail(error, L"Mesh asset must use a .obj or .fbx source: " + asset.id);
+            }
+        } else if (asset.type == AssetType::Font) {
+            if (!IsSupportedFontExtension(asset.source)) {
+                return Fail(error, L"Font asset must use a .ttf, .otf, .ttc, or .otc source: " + asset.id);
+            }
         }
     }
 

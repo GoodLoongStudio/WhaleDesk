@@ -29,7 +29,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | --- | --- | --- | --- | --- | --- | --- |
 | `transform` | 是 | 是 | 是 | 是 | 是（本轮补） | 两后端一致；`cornerRadius` 只有 D2D 一份实现（`WhaleSceneD2DRenderer.cpp` 的 `maxCornerRadius` 计算，:657-661） |
 | `spriteRenderer` | 是 | 是（多实例，仅 `normal` 混合，支持 `clipRect`） | 是（多实例，支持 `normal`/`additive`/`multiply`/`screen` 混合、`t1` `maskTexture` 遮罩与 `clipRect` Scissor 裁切；`WhaleSceneSpriteOrder.h` + `WhaleSpriteBlendMode.h` + `WhaleSpriteMaskPolicy.h` + `WhaleSceneD3D11Renderer.cpp`） | 是 | 是 | D3D11 `cornerRadius` 缺失 |
-| `textRenderer` | 是 | 是（`{{data.path}}` 模板） | **否** | 是 | 是（本轮补） | D3D11 无文字；长文本/换行/对齐规则未成文 |
+| `textRenderer` | 是 | 是（`{{data.path}}` 模板 + `asset.font`） | 是（支持节点 Transform、对齐/字重/`clipRect` 与 `asset.font`；`WhaleDWritePackageFonts.h` + `WhaleSceneD3D11Renderer.cpp`） | 是 | 是（本轮补） | 模板数据绑定暂在 D2D 主链，D3D11 文字侧待后续接入宿主数据快照 |
 | `videoRenderer` | 是 | **否** | **否** | 否 | 是（现在教成"不要用"） | 声明即通过校验但零像素；视频壁纸走壁纸库的媒体文件路径。此前 Skill 把它教成"单轨循环"，照那样生成的产物预览与桌面都是空白 |
 | `material` | 是 | 否 | 否 | 否 | 否 | 材质是顶层资源，本 kind 无数据 |
 | `particleSystem` | 是 | 否（分析型粒子除外） | 是（模拟型） | 是 | 是（本轮补） | 该 kind 只用于把包路由到 D3D11（`IndependentWallpaperHost.cpp` 的 `CanonicalSceneUsesGpu`，:55-77） |
@@ -49,7 +49,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | 分析型粒子 | 已实现（Sparkle / CometTrail / PetalFall，双后端） | `WhaleAnalyticParticleField.cpp` | 无风/力/碰撞 |
 | 模拟型粒子 | 已实现，**仅 D3D11** | `WhaleParticleRuntime.cpp:43-181` | D2D 无此路径；无重力/吸引子/湍流 |
 | 后处理 | 已实现 8 效果、真实多 Pass、Bloom 真分支，**仅 D3D11** | `WhalePostProcessCompiler.cpp:38-178` | 无折射/色调/水体；**D2D 静默忽略** `postProcesses` |
-| 自定义 HLSL | 已实现且**对内容包开放**（D3D11 vs/ps） | `WhaleShaderContract.cpp:8-85`、`WhaleSceneD3D11Renderer.cpp:1037-1177` | 与 ADV-04"先隔离后开放 AI Shader"冲突；`userAuthored` 不门禁 |
+| 自定义 HLSL | 已实现且**对内容包开放**（D3D11 vs/ps） | `WhaleShaderContract.cpp:8-85`、`WhaleSceneD3D11Renderer.cpp:1100-1240` | 与 ADV-04"先隔离后开放 AI Shader"冲突；`userAuthored` 不门禁 |
 | 音频输入 | 已实现（WASAPI loopback → 5 频段 + 电平 + 节拍边沿） | `WhaleWallpaperAudioTap.cpp`、`WhaleInputBus.h:207-302` | 16 段频谱算得出但从未发布；HLSL `WhaleAudio*` 常量全为 0 |
 | 指针输入 | 已实现（归属、归一化、事件边沿） | `IndependentWallpaperHost.cpp:363-423` | D3D11 走私有直读路径，未经归一化 |
 | 事件/脉冲 | `input://event/pulse` 无生产者 | `WhaleSceneFrameScheduler.cpp:141` | 声明即通过 |
@@ -57,7 +57,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | 多显示器 | 已实现（每显示器一个 host 槽位） | `IndependentWallpaperHost.cpp:505-536` | 真机未验 |
 | 画幅适配 | D2D 已实现 authored-canvas cover（按背景图尺寸推导） | `WhaleSceneD2DRenderer.cpp:532-587` | D3D11 是另一套坐标模型；`fitMode` 无渲染器读取 |
 | 数据绑定源 | 仅 `Parameter` / `Input` 两种 | `WhaleSceneRuntimeModel.h:19-22` | 无 clock/media 源 kind |
-| 3D 空间 | 声明 + 校验 + 序列化，渲染器明确拒绝 | `WhaleSceneD2DRenderer.cpp:386-392`、`WhaleSceneD3D11Renderer.cpp:1193-1198` | S6 建设项 |
+| 3D 空间 | 声明 + 校验 + 序列化，渲染器明确拒绝 | `WhaleSceneD2DRenderer.cpp:386-392`、`WhaleSceneD3D11Renderer.cpp:1256-1261` | S6 建设项 |
 
 ## 3. 组件能力台账
 

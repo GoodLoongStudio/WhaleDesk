@@ -51,8 +51,8 @@ constexpr std::array<CapabilityEntry, 72> kCatalog{{
      {true, true, true, true, false}, "25 MiB/图;cornerRadius 仅 D2D;blendMode 与 maskTexture 仅 D3D11", "asset.image",
      "双后端支持多精灵与 clipRect 裁切(父节点禁用隐藏子树);D3D11 支持 normal/additive/multiply/screen 混合与 t1 遮罩贴图"},
     {"scene.textRenderer", 1, CapabilityCarrier::SceneComponent, kBoth,
-     {true, true, true, true, false}, "fontSize 1..512;支持 {{data.path}} 模板", "",
-     "D2D 用 DirectWrite;D3D11 在 Present 前把 TextRenderer 的 value 用 DirectWrite 画到 BGRA 交换链(暂不含节点变换)"},
+     {true, true, true, true, false}, "fontSize 1..512;支持 {{data.path}} 模板与 fontAsset", "",
+     "D2D 与 D3D11 均经 DirectWrite 按节点 Transform、align/verticalAlign、fontWeight、clipRect 与包内 asset.font 渲染"},
     {"scene.videoRenderer", 1, CapabilityCarrier::SceneComponent, BackendBit(None),
      {true, false, false, true, false}, "无", "",
      "零像素:scene 里没有媒体基础,视频只有独立的壁纸路径。WALL-01 前必须给出"
@@ -82,10 +82,9 @@ constexpr std::array<CapabilityEntry, 72> kCatalog{{
     // 写这张表时它第一版被标成"D2D 可执行",那是错的:textRenderer 用的是**系统字体名**
     // (fontFamily 属性),没有任何渲染器读 asset:// 的 font 资源。标错的后果正是目录
     // 要防的那件事 —— 作者导入一个字体文件,以为文字会用上它。
-    {"asset.font", 1, CapabilityCarrier::AssetType, BackendBit(None),
-     {true, false, false, true, false}, "无", "",
-     "解析与序列化支持,但没有任何渲染器读它:textRenderer 用 fontFamily 指定的系统字体名,"
-     "不是字体资源。要支持导入字体是 WPRO-02 的独立工作"},
+    {"asset.font", 1, CapabilityCarrier::AssetType, kBoth,
+     {true, true, true, false, false}, ".ttf/.otf/.ttc/.otc", "",
+     "双后端通过 DirectWrite 私有字体集合加载包内字体(供 TextRenderer 的 fontAsset 或匹配 fontFamily 使用);AI 创作指引留待阶段 5"},
     {"asset.shader", 1, CapabilityCarrier::AssetType, BackendBit(D3D11),
      {true, true, true, true, false}, "vs_5_0 / ps_5_0;参数块 16 槽;不允许 compute",
      "material.programmable", "自定义 HLSL 目前对内容包开放,这与 ADV-04"

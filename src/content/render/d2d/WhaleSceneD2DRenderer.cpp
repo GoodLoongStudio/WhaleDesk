@@ -10,6 +10,8 @@
 #include "whaledesk/WhaleContentDefinitionLoader.h"
 #include "whaledesk/WhaleContentPackage.h"
 #include "whaledesk/WhaleD2DTextureLoader.h"
+#include "whaledesk/WhaleDWritePackageFonts.h"
+#include "whaledesk/WhaleFontAssetPolicy.h"
 #include "whaledesk/WhaleSceneRuntime.h"
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/WhaleSceneSpriteOrder.h"
@@ -381,6 +383,7 @@ struct WhaleSceneD2DRenderer::Impl {
     ContentDataValues hostData;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<IDWriteFactory> dwrite;
+    WhalePackageFontBundle packageFonts;
     // Keyed by asset id, not by path: the asset id is what the scene names, and two
     // components naming the same asset must share one bitmap.
     //
@@ -451,6 +454,8 @@ struct WhaleSceneD2DRenderer::Impl {
                 __uuidof(IDWriteFactory),
                 reinterpret_cast<IUnknown**>(dwrite.GetAddressOf()))))
             return Error(error, L"Cannot create DirectWrite factory for Whale Scene text.");
+        if (!packageFonts.Build(dwrite.Get(), definition.scene, assets, &lastError))
+            return Error(error, lastError);
 
         lastRenderedGeneration = runtime.State().generation;
         loaded = true;
@@ -493,15 +498,31 @@ struct WhaleSceneD2DRenderer::Impl {
             0.0, 1.0);
         const std::wstring align = ReadString(runtime.GetProperty(PropertyAddress{component.id, L"align"}), L"left");
         const std::wstring verticalAlign = ReadString(runtime.GetProperty(PropertyAddress{component.id, L"verticalAlign"}), L"top");
-        std::wstring fontFamily = ReadString(runtime.GetProperty(PropertyAddress{component.id, L"fontFamily"}), L"Segoe UI Variable Text");
-        if (fontFamily.empty()) fontFamily = L"Segoe UI";
+        const std::wstring requestedFamily = ReadString(runtime.GetProperty(PropertyAddress{component.id, L"fontFamily"}), L"");
         const auto weight = FontWeight(ReadInt(runtime.GetProperty(PropertyAddress{component.id, L"fontWeight"}), 400));
+
+        std::wstring fontAssetId;
+        {
+            const PropertyValue* fontAssetVal = runtime.GetProperty(PropertyAddress{component.id, L"fontAsset"});
+            if (!fontAssetVal) {
+                if (const auto* declared = FindDefinitionProperty(component, L"fontAsset"))
+                    fontAssetVal = &declared->defaultValue;
+            }
+            if (const auto* ref = fontAssetVal ? std::get_if<AssetReference>(fontAssetVal) : nullptr) {
+                fontAssetId = ref->id;
+            }
+        }
+
+        IDWriteFontCollection* fontCollection = nullptr;
+        std::wstring fontFamily;
+        if (!packageFonts.ResolveForText(fontAssetId, requestedFamily, &fontCollection, &fontFamily, &lastError))
+            return Error(error, lastError);
 
         ComPtr<IDWriteTextFormat> format;
         HRESULT formatResult = dwrite->CreateTextFormat(
-            fontFamily.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            fontFamily.c_str(), fontCollection, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
             static_cast<float>(fontSize), L"zh-CN", format.GetAddressOf());
-        if (FAILED(formatResult) && fontFamily != L"Segoe UI") {
+        if (FAILED(formatResult) && !fontCollection && fontFamily != L"Segoe UI") {
             format.Reset();
             formatResult = dwrite->CreateTextFormat(
                 L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
@@ -1038,6 +1059,7 @@ struct WhaleSceneD2DRenderer::Impl {
     }
 
     void Reset() noexcept {
+        packageFonts.Reset();
         dwrite.Reset();
         brush.Reset();
         spriteTextures.clear();
