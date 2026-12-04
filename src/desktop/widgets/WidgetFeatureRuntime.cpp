@@ -7,6 +7,7 @@
 #include <winrt/Windows.Media.Control.h>
 
 #include <mutex>
+#include <atomic>
 
 
 namespace whaledesk::widgets {
@@ -20,6 +21,8 @@ std::wstring WideFromUtf8(std::string_view text) {
     MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), needed);
     return out;
 }
+
+std::atomic_bool g_stockCacheInvalidated{};
 
 std::string HttpGet(const wchar_t* host, const wchar_t* path) {
     HINTERNET session = WinHttpOpen(L"WhaleDesK/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -115,6 +118,10 @@ StockQuote CaptureStockQuote(std::wstring_view symbol) {
     static std::mutex gate;
     static StockQuote cached;
     static ULONGLONG cachedAt = 0;
+    if (g_stockCacheInvalidated.exchange(false, std::memory_order_acq_rel)) {
+        std::lock_guard<std::mutex> lock(gate);
+        cachedAt = 0;
+    }
     const ULONGLONG now = GetTickCount64();
     {
         std::lock_guard<std::mutex> lock(gate);
@@ -144,4 +151,7 @@ bool WidgetFeatureRuntimeSelfTest() noexcept {
     return !missing.symbol.empty();
 }
 
+void InvalidateStockCache() noexcept {
+    g_stockCacheInvalidated.store(true, std::memory_order_release);
+}
 } // namespace whaledesk::widgets

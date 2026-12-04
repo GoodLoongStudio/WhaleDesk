@@ -12,6 +12,7 @@
 #include "whaledesk/WebWallpaperHost.h"
 #include "whaledesk/NativeWidgetHost.h"
 #include "whaledesk/NativeWidgetPreset.h"
+#include "whaledesk/WidgetSettingsStore.h"
 
 #include <windows.h>
 
@@ -43,13 +44,6 @@ constexpr unsigned kMaxRecoveryAttempts = 3;
 fs::path WallpaperConfigPath() {
     const fs::path directory = paths::EnsureStateRoot();
     return directory.empty() ? fs::path{} : directory / L"wallpaper.ini";
-}
-
-// 组件自己的媒体配置单独放一个文件:widgets.ini 会被组件库重写,
-// wallpaper.ini 会被壁纸引擎重写,两边都不适合当第三方键的安身处。
-fs::path WidgetMediaConfigPath() {
-    const fs::path directory = paths::DesktopWidgetsRoot();
-    return directory.empty() ? fs::path{} : directory / L"widget-media.ini";
 }
 
 std::wstring ReadText(const fs::path& path, const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
@@ -171,11 +165,9 @@ std::vector<WebWallpaperRequest> WidgetWebPanelRequests(HWND parent) {
         desktopRect.bottom = desktopRect.top + static_cast<LONG>(std::lround(widget.height * monitorHeight));
         WebWallpaperRequest request;
         request.region = DesktopRectToParentClient(parent, desktopRect);
-        // 每个网页组件可以在 wallpaper.ini 的 [WidgetMedia] 下单独指定地址:
-        //   <widget-id>.Url=https://example.com
-        // 没指定时用搜索主页,而不是把一个写死的网址当成框架能力。
-        const std::wstring urlKey = widget.id + L".Url";
-        request.source = ReadText(WidgetMediaConfigPath(), L"WidgetMedia", urlKey.c_str(), L"https://www.bing.com");
+        // 网页地址是组件自己的设置项,在组件的设置对话框里改。
+        ::whaledesk::desktop::WidgetSettingsStore settings;
+        request.source = settings.GetString(widget.id, NativeWidgetPreset::WebPanel, L"url");
         if (!WebWallpaperProcessSet::IsSupportedSource(request.source))
             request.source = L"https://www.bing.com";
         request.itemId = widget.id;

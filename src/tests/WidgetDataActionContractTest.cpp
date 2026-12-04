@@ -14,6 +14,7 @@
 #include "whaledesk/UiRegionState.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/TimeProviderSnapshot.h"
+#include "whaledesk/WidgetSettings.h"
 #include "whaledesk/WidgetVisualStateRules.h"
 
 #include <cstdio>
@@ -587,6 +588,32 @@ int wmain() {
               kDimError > kDimOffline && kDimOffline > kDimRevoked &&
               kDimRevoked > kDimDisabled,
           "不变式:置灰深度单调有序(正常>加载>空/错误>离线>撤销>停用)。");
+
+    // 组件设置 schema:默认值本身必须能过自己的校验器,否则第一次打开设置
+    // 就会给用户一个“保存失败”的红字。
+    for (const auto preset : {NativeWidgetPreset::GlassClock, NativeWidgetPreset::TodayTasks,
+                              NativeWidgetPreset::WeatherGlass, NativeWidgetPreset::CalendarMonth,
+                              NativeWidgetPreset::BatteryStatus, NativeWidgetPreset::SystemMeter,
+                              NativeWidgetPreset::DeskPet, NativeWidgetPreset::NowPlaying,
+                              NativeWidgetPreset::StockQuote, NativeWidgetPreset::WebPanel,
+                              NativeWidgetPreset::VideoPanel}) {
+        for (const auto& definition : WidgetSettingsForPreset(preset)) {
+            std::wstring error;
+            NormalizeWidgetSettingValue(definition, definition.defaultValue, &error);
+            Check(error.empty(), "组件设置默认值必须合法");
+        }
+    }
+    const auto clockSettings = WidgetSettingsForPreset(NativeWidgetPreset::GlassClock);
+    const auto* clockFormat = FindWidgetSetting(clockSettings, L"format");
+    Check(clockFormat && clockFormat->defaultValue == L"24", "时钟默认 24 小时制。");
+    const auto webSettings = WidgetSettingsForPreset(NativeWidgetPreset::WebPanel);
+    const auto* webUrl = FindWidgetSetting(webSettings, L"url");
+    std::wstring settingError;
+    Check(webUrl && NormalizeWidgetSettingValue(*webUrl, L"http://example.com", &settingError).empty() &&
+              !settingError.empty(), "网页设置拒绕 http://。");
+    settingError.clear();
+    Check(webUrl && !NormalizeWidgetSettingValue(*webUrl, L"https://example.com", &settingError).empty() &&
+              settingError.empty(), "网页设置接受 https://。");
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

@@ -1,6 +1,8 @@
 #include "whaledesk/WebDesktopSurfaceChild.h"
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/DesktopShellHost.h"
+#include "whaledesk/NativeWidgetPreset.h"
+#include "whaledesk/NativeWidgetSettingsDialog.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/WallpaperWebAudioEnvelope.h"
 
@@ -325,6 +327,14 @@ private:
         switch (message) {
         case WM_NCCREATE:
             return TRUE;
+        case WM_RBUTTONUP:
+            if (StartsWithInsensitive(options_.itemId, L"widget-")) {
+                std::wstring status;
+                ShowNativeWidgetSettingsDialog(instance_, hwnd_, NativeWidgetPreset::WebPanel,
+                                               options_.itemId, &status);
+                return 0;
+            }
+            break;
         // 网页卡片现在是可交互的:点击落在 WebView2 上,而不是穿到桌面图标。
         // 整屏网页壁纸相反,必须让点击穿到图标层。
         case WM_NCHITTEST:

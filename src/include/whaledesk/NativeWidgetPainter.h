@@ -39,6 +39,9 @@ struct NativeWidgetPaintContext {
     const ::whaledesk::desktop::TodayTaskCardModel* tasks{};
     const ::whaledesk::widgets::MusicNowPlaying* music{};
     const ::whaledesk::widgets::StockQuote* stock{};
+    // 时钟卡片自己的设置。默认值与旧版逐位一致:24 小时、不显示秒。
+    bool clock24Hour{true};
+    bool clockShowSeconds{};
     // Desktop surfaces clear to transparent. Management thumbnails render over
     // an existing GDI card and therefore keep the destination background.
     bool clearBackground{true};
@@ -323,11 +326,24 @@ void PaintGlassClock(const NativeWidgetPaintContext& ctx) {
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
          39.0f * s, 16.0f * s, 90.0f * s, 24.0f * s);
 
-    wchar_t timeText[16]{L"12:34"};
+    wchar_t timeText[32]{L"12:34"};
     wchar_t dateText[96]{L"8月29日 · 星期六"};
     if (ctx.hasTime) {
         static constexpr std::array<const wchar_t*, 7> weekdays{L"星期日", L"星期一", L"星期二", L"星期三", L"星期四", L"星期五", L"星期六"};
-        swprintf_s(timeText, L"%02u:%02u", ctx.localTime.wHour, ctx.localTime.wMinute);
+        if (ctx.clock24Hour) {
+            if (ctx.clockShowSeconds)
+                swprintf_s(timeText, L"%02u:%02u:%02u", ctx.localTime.wHour, ctx.localTime.wMinute, ctx.localTime.wSecond);
+            else
+                swprintf_s(timeText, L"%02u:%02u", ctx.localTime.wHour, ctx.localTime.wMinute);
+        } else {
+            unsigned hour12 = ctx.localTime.wHour % 12u;
+            if (hour12 == 0) hour12 = 12;
+            const wchar_t* meridiem = ctx.localTime.wHour < 12 ? L"AM" : L"PM";
+            if (ctx.clockShowSeconds)
+                swprintf_s(timeText, L"%02u:%02u:%02u %s", hour12, ctx.localTime.wMinute, ctx.localTime.wSecond, meridiem);
+            else
+                swprintf_s(timeText, L"%02u:%02u %s", hour12, ctx.localTime.wMinute, meridiem);
+        }
         swprintf_s(dateText, L"%u月%u日 · %s", ctx.localTime.wMonth, ctx.localTime.wDay, weekdays[ctx.localTime.wDayOfWeek]);
     }
     const float timeSize = 86.0f * s;

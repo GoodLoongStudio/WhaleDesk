@@ -343,6 +343,7 @@ set(WHALEDESK_WALLPAPER_SOURCES
 
     desktop/widgets/NativeWidgetHost.cpp
     desktop/widgets/WidgetFeatureRuntime.cpp
+    desktop/widgets/WidgetSettings.cpp
     desktop/widgets/ContentWidgetHost.cpp
     desktop/widgets/OfficialWidgetContentPainter.cpp
 
@@ -355,6 +356,7 @@ set(WHALEDESK_WALLPAPER_SOURCES
     ui/wallpaper/ContentPackageManagerDialog.cpp
     ui/wallpaper/ContentSkillBrowserDialog.cpp
     ui/wallpaper/ContentWidgetSettingsDialog.cpp
+    ui/wallpaper/NativeWidgetSettingsDialog.cpp
     ui/wallpaper/ContentWidgetPreviewRenderer.cpp
     ui/wallpaper/TodayTaskEditorDialog.cpp
     ui/settings/DesktopAiSettingsPage.cpp

@@ -5,6 +5,8 @@
 #include "whaledesk/DesktopSurfaceTelemetry.h"
 #include "whaledesk/DesktopWidgetStore.h"
 #include "whaledesk/NativeWidgetPainter.h"
+#include "whaledesk/NativeWidgetSettingsDialog.h"
+#include "whaledesk/WidgetSettingsStore.h"
 #include "whaledesk/NativeWidgetPreset.h"
 #include "whaledesk/NativeWeatherService.h"
 #include "whaledesk/RuntimeLogger.h"
@@ -50,6 +52,11 @@ namespace {
 
 // 视频组件的渲染窗口。它是原生组件 Surface 的兄弟窗口,不参与分层更新。
 constexpr wchar_t kWidgetVideoSurfaceClass[] = L"WhaleDesK.Native.WidgetVideoSurface";
+
+constexpr UINT kSlotMenuSettings = 7901;
+constexpr UINT kSlotMenuRefresh = 7902;
+constexpr UINT kSlotMenuLock = 7903;
+constexpr UINT kSlotMenuRemove = 7904;
 
 constexpr wchar_t kNativeHostMode[] = L"--native-widget-host";
 constexpr UINT kPauseMessage = WM_APP + 911;
@@ -218,6 +225,7 @@ struct NativeSlot {
     // 这里给它一个同层的兄弟窗口,盖在卡片矩形上;播放器失效时退回占位卡。
     HWND videoWindow{};
     std::unique_ptr<VideoWallpaperPlayer> video;
+    std::wstring videoPath;
     ComPtr<ID2D1DCRenderTarget> target;
     // Non-owning view of the current paint surface. Ownership lives in the
     // mode-specific members below (DC render target for layered surfaces,
@@ -716,9 +724,14 @@ struct NativeWidgetHostApp {
             if (slot.preset == NativeWidgetPreset::GlassClock && interval >= 60000) {
                 SYSTEMTIME local{};
                 GetLocalTime(&local);
-                const std::uint32_t elapsedInMinute =
-                    static_cast<std::uint32_t>(local.wSecond) * 1000u + local.wMilliseconds;
-                delay = std::max<std::uint32_t>(250u, 60000u - elapsedInMinute);
+                if (::whaledesk::desktop::WidgetSettingsStore().GetBool(
+                        slot.widgetId, NativeWidgetPreset::GlassClock, L"showSeconds")) {
+                    delay = std::max<std::uint32_t>(100u, 1000u - local.wMilliseconds);
+                } else {
+                    const std::uint32_t elapsedInMinute =
+                        static_cast<std::uint32_t>(local.wSecond) * 1000u + local.wMilliseconds;
+                    delay = std::max<std::uint32_t>(250u, 60000u - elapsedInMinute);
+                }
             } else {
                 delay = interval;
             }
@@ -763,9 +776,14 @@ struct NativeWidgetHostApp {
         context.width = std::max(1.0f, dipSize.width);
         context.height = std::max(1.0f, dipSize.height);
         NativeWeatherSnapshot weather;
+        ::whaledesk::desktop::WidgetSettingsStore widgetSettings;
         if (slot.preset == NativeWidgetPreset::GlassClock) {
             GetLocalTime(&context.localTime);
             context.hasTime = true;
+            context.clock24Hour = widgetSettings.GetString(
+                                      slot.widgetId, NativeWidgetPreset::GlassClock, L"format") != L"12";
+            context.clockShowSeconds = widgetSettings.GetBool(
+                slot.widgetId, NativeWidgetPreset::GlassClock, L"showSeconds");
         } else if (slot.preset == NativeWidgetPreset::WeatherGlass) {
             // CAP-05:卡片先拿到六态快照再决定画什么。判据走契约 —— 缓存再旧也不会
             // 被当成"现在 23°"画出来;不可用时卡片显示的是**这个状态自己的**说明
@@ -785,7 +803,9 @@ struct NativeWidgetHostApp {
             musicNowPlaying = ::whaledesk::widgets::CaptureMusicNowPlaying();
             context.music = &musicNowPlaying;
         } else if (slot.preset == NativeWidgetPreset::StockQuote) {
-            stockQuote = ::whaledesk::widgets::CaptureStockQuote();
+            const std::wstring symbol = widgetSettings.GetString(
+                slot.widgetId, NativeWidgetPreset::StockQuote, L"symbol");
+            stockQuote = ::whaledesk::widgets::CaptureStockQuote(symbol);
             context.stock = &stockQuote;
         } else if (slot.preset == NativeWidgetPreset::TodayTasks) {
             // D-2/CAP-05:卡片读的是 ProviderSnapshot,不再是"读到了/没读到"一个布尔。
@@ -908,6 +928,7 @@ struct NativeWidgetHostApp {
 
     bool BeginDrag(NativeSlot& slot) {
         if (!slot.hwnd || !parent) return false;
+        if (::whaledesk::desktop::WidgetSettingsStore().Locked(slot.widgetId)) return false;
         DesktopWidgetStore store;
         std::wstring ignored;
         if (!store.Load(&ignored)) return false;
@@ -1021,6 +1042,9 @@ struct NativeWidgetHostApp {
         case WM_LBUTTONUP:
             if (slot->dragging) slot->owner->EndDrag(*slot, true);
             return 0;
+        case WM_RBUTTONUP:
+            slot->owner->ShowSlotMenu(*slot);
+            return 0;
         case WM_CAPTURECHANGED:
             if (slot->dragging && reinterpret_cast<HWND>(lParam) != hwnd) slot->owner->EndDrag(*slot, true);
             return 0;
@@ -1049,6 +1073,16 @@ struct NativeWidgetHostApp {
     }
 
     static LRESULT CALLBACK VideoSurfaceProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        auto* slot = reinterpret_cast<NativeSlot*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (message == WM_NCCREATE) {
+            const auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            slot = static_cast<NativeSlot*>(create->lpCreateParams);
+            if (slot) SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(slot));
+        }
+        if (message == WM_RBUTTONUP && slot && slot->owner) {
+            slot->owner->ShowSlotMenu(*slot);
+            return 0;
+        }
         if (message == WM_ERASEBKGND) {
             RECT rect{};
             GetClientRect(hwnd, &rect);
@@ -1079,41 +1113,36 @@ struct NativeWidgetHostApp {
         return surfaceOk && videoOk;
     }
 
-    std::wstring WidgetMediaValue(const std::wstring& widgetId, const wchar_t* key) {
-        const fs::path directory = paths::DesktopWidgetsRoot();
-        if (directory.empty()) return {};
-        const fs::path ini = directory / L"widget-media.ini";
-        wchar_t buffer[2048]{};
-        const std::wstring name = widgetId + L"." + key;
-        GetPrivateProfileStringW(L"WidgetMedia", name.c_str(), L"", buffer,
-                                 static_cast<DWORD>(std::size(buffer)), ini.c_str());
-        return buffer;
-    }
-
     bool EnsureVideoSurface(NativeSlot& slot) {
+        ::whaledesk::desktop::WidgetSettingsStore settings;
+        const std::wstring configured = settings.GetString(
+            slot.widgetId, NativeWidgetPreset::VideoPanel, L"video");
+        if (slot.video && slot.videoPath != configured) {
+            slot.video.reset();
+            if (slot.videoWindow && IsWindow(slot.videoWindow)) DestroyWindow(slot.videoWindow);
+            slot.videoWindow = nullptr;
+        }
         if (slot.videoWindow && IsWindow(slot.videoWindow)) return slot.video != nullptr;
-        // 视频文件由用户配置:[WidgetMedia] <widget-id>.Video=<path>。
-        // 没配置就不放视频,卡片保留文字说明 —— 不再把开发机上的演示片路径写死在程序里。
-        std::wstring videoPath = WidgetMediaValue(slot.widgetId, L"Video");
-        if (videoPath.empty()) return false;
-        if (GetFileAttributesW(videoPath.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+        if (configured.empty()) return false;
+        if (GetFileAttributesW(configured.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
         const int width = std::max(1, static_cast<int>(slot.region.right - slot.region.left));
         const int height = std::max(1, static_cast<int>(slot.region.bottom - slot.region.top));
         slot.videoWindow = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, kWidgetVideoSurfaceClass, L"",
             WS_CHILD | WS_VISIBLE, slot.region.left, slot.region.top, width, height,
-            parent, nullptr, instance, nullptr);
+            parent, nullptr, instance, &slot);
         if (!slot.videoWindow) return false;
         slot.video = std::make_unique<VideoWallpaperPlayer>();
-        if (!slot.video->Start(slot.videoWindow, videoPath)) {
+        if (!slot.video->Start(slot.videoWindow, configured)) {
             WriteDiagnosticsIfVideoFailed(slot);
             slot.video.reset();
             DestroyWindow(slot.videoWindow);
             slot.videoWindow = nullptr;
             return false;
         }
-        slot.video->SetLooping(true);
-        slot.video->SetMuted(true);
+        slot.videoPath = configured;
+        slot.video->SetLooping(settings.GetBool(slot.widgetId, NativeWidgetPreset::VideoPanel, L"loop"));
+        slot.video->SetMuted(settings.GetBool(slot.widgetId, NativeWidgetPreset::VideoPanel, L"muted"));
         return true;
     }
 
@@ -1138,6 +1167,65 @@ struct NativeWidgetHostApp {
         ReleaseLayerSurface(slot);
         if (slot.hwnd && IsWindow(slot.hwnd)) DestroyWindow(slot.hwnd);
         slot.hwnd = nullptr;
+    }
+
+    void RemoveSlotFromHost(NativeSlot& slot) {
+        const auto match = std::find_if(slots.begin(), slots.end(),
+                                        [&](const std::unique_ptr<NativeSlot>& item) {
+                                            return item.get() == &slot;
+                                        });
+        if (match == slots.end()) return;
+        DestroySlot(slot);
+        slots.erase(match);
+    }
+
+    void ShowSlotMenu(NativeSlot& slot) {
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        const bool hasSettings = !::whaledesk::desktop::WidgetSettingsForPreset(slot.preset).empty();
+        ::whaledesk::desktop::WidgetSettingsStore settings;
+        const bool locked = settings.Locked(slot.widgetId);
+        AppendMenuW(menu, MF_STRING | (hasSettings ? 0u : MF_GRAYED), kSlotMenuSettings, L"设置…");
+        AppendMenuW(menu, MF_STRING, kSlotMenuRefresh, L"刷新");
+        AppendMenuW(menu, MF_STRING, kSlotMenuLock, locked ? L"解锁位置" : L"锁定位置");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, kSlotMenuRemove, L"移除组件");
+
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        SetForegroundWindow(slot.hwnd);
+        const UINT command = TrackPopupMenu(
+            menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+            cursor.x, cursor.y, 0, slot.hwnd, nullptr);
+        DestroyMenu(menu);
+        if (command == 0) return;
+
+        if (command == kSlotMenuSettings) {
+            std::wstring status;
+            if (ShowNativeWidgetSettingsDialog(instance, slot.hwnd, slot.preset, slot.widgetId, &status)) {
+                slot.video.reset();
+                if (slot.videoWindow && IsWindow(slot.videoWindow)) DestroyWindow(slot.videoWindow);
+                slot.videoWindow = nullptr;
+                slot.videoPath.clear();
+                PaintSlot(slot);
+            }
+            return;
+        }
+        if (command == kSlotMenuRefresh) {
+            ::whaledesk::widgets::InvalidateStockCache();
+            PaintSlot(slot);
+            return;
+        }
+        if (command == kSlotMenuLock) {
+            settings.SetLocked(slot.widgetId, !locked);
+            return;
+        }
+        if (command == kSlotMenuRemove) {
+            DesktopWidgetStore store;
+            std::wstring error;
+            if (store.Load(&error) && store.Remove(slot.widgetId, &error)) RemoveSlotFromHost(slot);
+            return;
+        }
     }
 
     NativeSlot* FindSlot(std::wstring_view id) {

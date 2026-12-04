@@ -4,6 +4,8 @@
 #include "whaledesk/ContentCreatorBridge.h"
 #include "whaledesk/LibraryFilterChipLayout.h"
 #include "whaledesk/ContentWidgetSettingsDialog.h"
+#include "whaledesk/NativeWidgetSettingsDialog.h"
+#include "whaledesk/WidgetSettings.h"
 #include "whaledesk/DesktopAiSettingsPage.h"
 #include "whaledesk/DesktopControlService.h"
 #include "whaledesk/DesktopWidgetController.h"
@@ -1556,17 +1558,30 @@ struct WallpaperLibraryWindow::Impl {
     void ConfigureWidget() {
         const auto current = SelectedWidget();
         if (!current) return;
-        if (current->kind != DesktopWidgetKind::Content) {
-            SetStatus(L"该原生小组件暂无可编辑的 Content 参数。");
+        if (current->kind == DesktopWidgetKind::Content) {
+            std::wstring message;
+            const bool changed = ShowContentWidgetSettingsDialog(
+                instance, window, widgetController, current->id, &message);
+            if (!message.empty()) SetStatus(message);
+            if (changed) {
+                widgetContentPreview.Reset();
+                RefreshWidgetHealth();
+                InvalidateRect(widgetGrid, nullptr, FALSE);
+            }
             return;
         }
 
+        NativeWidgetPreset preset{};
+        if (!ParseNativePreset(current->source.wstring(), &preset) ||
+            WidgetSettingsForPreset(preset).empty()) {
+            SetStatus(L"该原生小组件暂无可编辑的设置。");
+            return;
+        }
         std::wstring message;
-        const bool changed = ShowContentWidgetSettingsDialog(
-            instance, window, widgetController, current->id, &message);
+        const bool changed = ShowNativeWidgetSettingsDialog(
+            instance, window, preset, current->id, &message);
         if (!message.empty()) SetStatus(message);
         if (changed) {
-            widgetContentPreview.Reset();
             RefreshWidgetHealth();
             InvalidateRect(widgetGrid, nullptr, FALSE);
         }
@@ -1575,7 +1590,15 @@ struct WallpaperLibraryWindow::Impl {
     void ShowWidgetContextMenu(POINT screen) {
         HMENU menu = CreatePopupMenu();
         const auto current = SelectedWidget();
+        bool hasSettings = false;
         if (current && current->kind == DesktopWidgetKind::Content) {
+            hasSettings = true;
+        } else if (current && current->kind == DesktopWidgetKind::Native) {
+            NativeWidgetPreset preset{};
+            hasSettings = ParseNativePreset(current->source.wstring(), &preset) &&
+                          !WidgetSettingsForPreset(preset).empty();
+        }
+        if (hasSettings) {
             AppendMenuW(menu, MF_STRING, kMenuWidgetSettings, L"设置…");
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         }
