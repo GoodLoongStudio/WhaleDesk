@@ -325,7 +325,7 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
     "Load a WhaleDesK content-creation skill before writing any .mdwall/.mdwidget package. Call content-package-basics first, then the matching domain skill, then content-review. Omit name to list available skills. This is read-only.",
     Type.Object({
       name: Type.Optional(Type.String({
-        description: "content-package-basics | wallpaper-content | widget-content | content-review",
+        description: "whaledesk-creator | content-package-basics | wallpaper-content | widget-content | content-review",
       })),
     }, { additionalProperties: false }));
   native("wallpaper_state_get", "Read Desktop State",
@@ -471,7 +471,7 @@ export default function whaledeskCreatorTools(pi: ExtensionAPI) {
     "Load a WhaleDesK content-creation skill before writing any .mdwall/.mdwidget package. Call content-package-basics first, then the matching domain skill, then content-review. Omit name to list available skills. This is read-only.",
     Type.Object({
       name: Type.Optional(Type.String({
-        description: "content-package-basics | wallpaper-content | widget-content | content-review",
+        description: "whaledesk-creator | content-package-basics | wallpaper-content | widget-content | content-review",
       })),
     }, { additionalProperties: false }));
 

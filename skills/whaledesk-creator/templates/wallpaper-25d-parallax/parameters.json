@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "parameters": [
+    {
+      "id": "param://glowOpacity",
+      "key": "glowOpacity",
+      "label": "Glow Opacity",
+      "type": "float",
+      "default": 0.45,
+      "min": 0.0,
+      "max": 1.0,
+      "step": 0.05
+    },
+    {
+      "id": "param://accentColor",
+      "key": "accentColor",
+      "label": "Accent Color",
+      "type": "color",
+      "default": [0.18, 0.72, 1.0, 1.0]
+    }
+  ]
+}

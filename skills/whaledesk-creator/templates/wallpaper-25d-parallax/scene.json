@@ -1,0 +1,137 @@
+{
+  "schema": 1,
+  "id": "scene://template-parallax-25d",
+  "kind": "wallpaper",
+  "profile": "wallpaper",
+  "spatial": "2d",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://root/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://backdrop",
+      "name": "Backdrop",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://backdrop/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.06, 1.06]},
+            {"name": "parallaxDepth", "type": "vec2", "default": [14.0, 10.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://backdrop/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "tint", "type": "color", "default": [0.06, 0.09, 0.16, 1.0]},
+            {"name": "materialId", "type": "string", "default": "material://solid"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://glow",
+      "name": "AmbientGlow",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://glow/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, -40.0]},
+            {"name": "scale", "type": "vec2", "default": [0.65, 0.45]},
+            {"name": "parallaxDepth", "type": "vec2", "default": [32.0, 22.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://glow/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.45},
+            {"name": "tint", "type": "color", "default": [0.18, 0.72, 1.0, 1.0]},
+            {"name": "blendMode", "type": "string", "default": "additive"},
+            {"name": "materialId", "type": "string", "default": "material://solid"}
+          ]
+        },
+        {
+          "id": "component://glow/particles",
+          "kind": "particleSystem",
+          "properties": []
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://solid",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0},
+    {"id": "input://pointer/x", "type": "float", "default": 0.5},
+    {"id": "input://pointer/y", "type": "float", "default": 0.5}
+  ],
+  "bindings": [
+    {
+      "id": "binding://glow-opacity",
+      "sourceKind": "parameter",
+      "sourceId": "param://glowOpacity",
+      "target": {"componentId": "component://glow/sprite", "propertyName": "opacity"},
+      "scale": 1.0,
+      "offset": 0.0
+    },
+    {
+      "id": "binding://glow-color",
+      "sourceKind": "parameter",
+      "sourceId": "param://accentColor",
+      "target": {"componentId": "component://glow/sprite", "propertyName": "tint"}
+    }
+  ],
+  "animations": [],
+  "particleEmitters": [
+    {
+      "id": "particle://ambient-sparks",
+      "enabled": true,
+      "mode": "sparkle",
+      "analyticCount": 48,
+      "analyticColor": [0.65, 0.88, 1.0, 1.0],
+      "analyticSpeed": 0.08,
+      "analyticOpacity": 0.75
+    }
+  ],
+  "postProcesses": [
+    {"id": "postfx://vignette", "effect": "vignette", "enabled": true, "amount": 0.35}
+  ]
+}

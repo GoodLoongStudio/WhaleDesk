@@ -29,27 +29,18 @@ WhaleDesK 的桌面内容 = 载体 × 运行时两个正交维度。
 
 Scene 运行时的内部按"表现形态"分,这些是 Scene 的配置档,不是并列的顶层类型:
 - 静态图    单图 + 可选缩放/色彩/视差
-- 动态场景  组件 + 动画 + 绑定 + 粒子 + 后处理
-- 3D 场景   当前未实现,不要生成
+- 动态场景  多精灵分层 + 混合模式 + 遮罩 + 2.5D 精灵特效 + 2D Puppet 形变 + 动画 + 绑定 + 粒子 + 13 项后处理
+- 视频图层  在 D3D11 Scene 中通过 `videoRenderer` + `asset.video` 叠加视频纹理，或独立视频文件直接走壁纸库播放器
+- 3D 场景   在 D3D11 中通过 `spatial: "3d"` + `asset.mesh`（`.obj`/`.glb`/`.gltf`/`.fbx` 或图元）+ `lights[]`（≤12 盏）+ `fog[]` 渲染
 
-**视频不是 Scene 的一种表现形态。** 视频壁纸走的是另一条路:一个视频文件被加进壁纸库,
-宿主直接用视频播放器播(循环/静音/音量/倍速/缩放由库里的设置决定),整条路不经过
-scene.json,也不由 manifest 声明。
-所以:
-- 想要视频壁纸 → 交付视频文件这一条路,不要在 scene.json 里写 videoRenderer。
-- scene.json 的 `videoRenderer` 组件**没有任何渲染器实现**。它写得出来、校验得过,
-  但一个像素都不画 —— 这就是"声明了但不执行"的那一类,产物在预览和桌面上都是空白。
-  完整名单见 creator_capabilities_get 的 [DeclaredOnly] 分级。
+【视频壁纸与 Scene 视频图层】
+- 纯视频壁纸（无叠加层）：直接交付视频文件进壁纸库，由宿主无缝循环播放器承载。
+- 需要在动态 Scene 中叠加文字、粒子、后处理或混合模式时：可使用 `videoRenderer` 组件并绑定 `asset.video`（支持 `.mp4`/`.m4v`/`.mov`/`.wmv`/`.webm`/`.mkv`/`.avi`，≤250 MiB）。该组件仅在 D3D11 后端执行，宿主会自动路由至 D3D11（D2D 显式拒绝）。
 
-【3D:契约已有,渲染器没有 —— 绝对不要生成】
-scene.json 里已经能写 spatial:"3d"、lights[]、fog[],产品也会正常校验通过,
-但**还没有 3D 渲染器**,生成出来的内容预览和桌面上都看不到。
-所以:
-- 不要写 spatial:"3d"。
-- 不要写 lights[] / fog[](它们在 3D 场景之外会被校验拒绝,但即使放进 3D 场景也没有意义)。
-- 不要引用 mesh 类型资产(.obj / .fbx),同样没有加载器。
-- 用户明确要求"3D 壁纸"时,明确说明暂不支持,并给一个 2D 等价方案
-  (例如用多层贴图 + 视差模拟纵深),不要静默降级成别的东西。
+【3D 场景（仅 D3D11）】
+- 当用户需要 3D 壁纸时，可在 `scene.json` 声明 `"spatial": "3d"`，配合 `asset.mesh`（`.obj`/`.glb`/`.gltf`/`.fbx`）或 `meshPrimitive`（`cube`/`sphere`/`plane`）、最多 12 盏 `lights[]`（`point`/`spot`/`tube`/`directional`）以及 `fog[]`（`linear`/`exponential`）。
+- 3D 场景会自动路由到 D3D11 深度缓冲管线渲染；D2D 后端会显式拒绝 `spatial: "3d"`（不会静默降级）。
+- 2D 场景仍禁止写 `lights[]` 或 `fog[]`（校验器会直接拒绝）。
 
 选型规则:
 - 用户只要一张会动的背景 → 动态场景。
@@ -74,6 +65,7 @@ scene.json 里已经能写 spatial:"3d"、lights[]、fog[],产品也会正常校
 - input://audio/highmid   中高 2000-5000 Hz
 - input://audio/treble    高频 5000-16000 Hz
 - input://audio/beat      节拍,单帧为真的沿(不是电平)
+- input://audio/spectrum  16 段实时频谱（用于频谱可视化、材质与粒子联动）
 写法示例:一个 SpriteRenderer 的 scale 绑定 input://audio/bass,
 就会随音乐低频胀缩。节拍通道配 InputRisingEdge 触发一次动画。
 要求:
@@ -112,63 +104,46 @@ scene.json 里已经能写 spatial:"3d"、lights[]、fog[],产品也会正常校
 - 按主流 16:9 与 21:9 考虑,内容不假设单一显示器尺寸。
 - 不假设固定显示器数量;多显示器启停不得让壁纸状态错乱。
 
-【这一版已经能写、播放器会执行的常用手段】
-- transform.parallaxDepth:vec2,单位是指针从屏幕一边到另一边时图层移动的像素。0 表示不动。只读指针位置,不抢点击。
-- transform.clipRect:vec4,x,y,width,height,相对画面的 0..1。D2D 会裁到这块里;完全裁出画面的节点不画。D3D11 整场景绘制还没接裁切,不要靠它在 D3D11 上出效果。
-- particleEmitters.mode:除了 simulated / sparkle / cometTrail / petalFall,还可以写 rain 或 snow。这两种用 analyticCount、analyticSpeed、analyticOpacity、analyticColor,不走模拟粒子的生命周期字段。
-- 指针视差、音频绑定、时间线、纯色精灵、D3D11 后处理,仍然按下面的旧规则写。
-- 遮罩、混合模式、深度图、局部形变、3D、骨骼、物理:还不能生成。用户要这些时说明暂不支持,用多层视差、裁切和粒子代替。
+【这一版已经能写、播放器会执行的常用手段（阶段 A–D 全部可用）】
+- `transform.parallaxDepth`：vec2，单位是指针从屏幕一边到另一边时图层移动的像素。0 表示不动。只读指针位置，不抢点击。
+- `transform.anchor`：vec2（归一化 `0..1`，默认 `[0.5, 0.5]`），指定缩放与旋转支点。
+- `transform.clipRect`：vec4（`x,y,width,height`，相对画面的 `0..1`）。D2D 与 D3D11（硬件 Scissor）均已完整支持。
+- `spriteRenderer.blendMode`：`normal` / `additive` / `multiply` / `screen`（非 `normal` 自动路由 D3D11）。
+- `spriteRenderer.maskTexture` + `maskChannel`（`luma` / `alpha` / `red` / `invertLuma`）：D3D11 通过 `t1` 采样遮罩贴图。
+- `spriteRenderer.effect`（2.5D 精灵特效，仅 D3D11）：`depthParallax`（深度图视差）、`waterFlow`（双相水流）、`ripple`（径向波纹）、`foliageSway`（多谐波枝叶摇曳），可配 `effectStrength`、`effectSpeed`、`effectFrequency`、`effectFocus`。
+- `spriteRenderer.puppetMode`（2D 控制点动态网格形变，仅 D3D11）：`breathe`、`sway`、`spring`（有界弹簧阻尼）、`blink`，可配 `puppetCols`、`puppetRows`、`puppetAmplitude`、`puppetSpeed`。
+- `particleEmitters.mode`：解析型 `sparkle` / `cometTrail` / `petalFall` / `rain` / `snow`（双后端），以及模拟型 `simulated`（D3D11 支持序列帧贴图 `textureAssetId`/`spriteCols`/`spriteRows`/`spriteFps`、旋转、混合模式、风/湍流/漩涡/吸引/鼠标力场/音频联动）。
 
 【Scene 组件:哪些真的会画出来】
-scene.json 的 components[].kind 有 10 种,但**不是每一种都有渲染器**。选型前先看这一张:
+scene.json 的 components[].kind 有 10 种,选型前先看这一张:
 
 | kind | D2D | D3D11 | 说明 |
 | --- | --- | --- | --- |
-| transform | 画 | 画 | 位置/缩放/旋转/透明度,父链相乘。**每个节点都要有它**,否则位置无定义 |
-| spriteRenderer | 画 | 只画第一个 | D3D11 上多精灵只画可见的第一个;cornerRadius 只有 D2D 有 |
-| textRenderer | 画 | **不画** | D2D/DirectWrite;支持 {{data.*}} 模板。做数字/日期/待办文字用它 |
-| particleSystem | 分析型粒子画 | 模拟型粒子画 | 它本身不画粒子,只把包路由到 GPU 后端;粒子由顶层 particleEmitters[] 描述 |
-| videoRenderer | 不画 | 不画 | 见上面:视频走媒体文件那条路 |
-| material / animator / inputBinding | 不画 | 不画 | 数据分别在顶层 materials / animations / bindings,节点上这个 kind 是空壳 |
-| script / custom | 不画 | 不画 | 没有执行器,写了只会让包带上一个什么都不做的节点 |
+| transform | 画 | 画 | 位置/缩放/旋转/锚点/透明度/clipRect/parallaxDepth，父链相乘。**每个节点都要有它** |
+| spriteRenderer | 画 | 画（多精灵分层） | D3D11 完整支持多图层顺序合成、4 种混合模式、遮罩、2.5D 特效与 Puppet 网格 |
+| textRenderer | 画 | 画 | 双后端均支持 DirectWrite、节点 Transform、对齐/字重与包内 `asset.font`（`{{data.*}}` 模板优先走 D2D） |
+| videoRenderer | 拒绝 | 画 | D3D11 Media Foundation 逐帧解码动态视频纹理，支持混合/遮罩/裁切/特效/后处理 |
+| particleSystem | 分析型粒子画 | 模拟型+分析型均画 | 把包路由到 GPU 后端；粒子参数由顶层 `particleEmitters[]` 描述 |
+| material / animator / inputBinding | 顶层资源 | 顶层资源 | 数据分别在顶层 materials / animations / bindings |
+| script / custom | 3D 网格挂载 | 3D 网格挂载 | 无任意 JS 执行器；`custom` 可用于 3D 场景挂载 `meshAsset` / `meshPrimitive` |
 
-规则:
-- 只用上表"画"的 kind。要一个节点有位置,挂 transform;要显示图像,挂 spriteRenderer;
-  要显示文字,挂 textRenderer。
-- 需要文字 → 必须走 D2D。含 textRenderer 的包不会被路由到 D3D11,所以这一类内容
-  同时放弃 D3D11 的粒子与后处理。
-- 精灵要贴图:`texture`(指向 asset:// 图片)与 `materialId` 二选一,不能同时给 ——
-  两者都占同一个贴图槽,后端会直接拒绝。
-- 内置材质只有 `solidColor` 被实现。写 `builtinName:"gradient"` 校验得过,但一个像素都不画。
+【包内资产类型】
+- `image`：`.png`/`.jpg`/`.webp` 等，上限 25 MiB/图，精灵用 `texture` 引用。
+- `font`：`.ttf`/`.otf`/`.ttc`/`.otc`，双后端经 DirectWrite 私有字体集合加载，供 `textRenderer` 的 `fontAsset` 使用。
+- `video`：`.mp4`/`.m4v`/`.mov`/`.wmv`/`.webm`/`.mkv`/`.avi`，上限 250 MiB，供 D3D11 `videoRenderer` 使用。
+- `mesh`：`.obj`/`.glb`/`.gltf`/`.fbx`，供 D3D11 `spatial: "3d"` 场景使用。
+- `shader`：自定义 HLSL（`vs_5_0`/`ps_5_0`，受 256 KiB 预算与死循环拦截保护），仅 D3D11。
 
-【图片资产:怎么写、上限多少】
-- shape:`"assets":[{"id":"asset://<name>","type":"image","path":"assets/<file>"}]`,
-  精灵用 `"texture":"asset://<name>"` 引用它。
-- 上限 25 MiB/图。超限的包在加载时就被拒,不是渲染时变模糊。
-- 精灵 `texture` 与 `materialId` 二选一(两者都占同一个贴图槽,后端直接拒绝)。
-- 带 `texture` 的精灵在 D2D 上不接受非白色 tint(会报错);要改颜色用材质,不要用 tint 乘。
-- 视频、音频、字体、mesh、binary 这几类 asset type 都**没有消费方**:它们解析得过、
-  校验得过,但没有任何渲染器读。别把它们写进包 —— 那只是白占包体量。
+【后处理:只有 D3D11 有，共 13 种效果】
+`postProcesses[]` 是顶层数组,每项 `{"id":"postfx://x","effect":"<kind>","enabled":true,"amount":1.0,"radius":0.75,"softness":0.25}`。
 
-【后处理:只有 D3D11 有,而且必须成对出现】
-`postProcesses[]` 是顶层数组,每项 `{"id":"postfx://x","effect":"<kind>","enabled":true,
-"amount":1.0,"radius":0.75,"softness":0.25}`。amount/radius/softness 是可选旋钮,默认值即上面三个。
-
-可用的 effect 只有 8 个:
-- `copy` 直通(调试用,正常内容不需要)
-- `vignette` 暗角,吃 amount
-- `noise` 颗粒,吃 amount
-- `colorMatrix` 饱和度插值,吃 amount
-- `blurHorizontal` + `blurVertical` 5 抽头可分离高斯的一半,吃 amount / radius。**两个都要写**
-  才是完整模糊,只写一个会得到一半的模糊
-- `bloomThreshold` + `bloomCombine` 泛光。**两个都要写**,而且必须成对:孤立的
-  bloomThreshold 会被编译拒绝(它快照源图供另一条通读回,没有另一半这个引用就是死的)
+可用的 13 个 effect：
+- 基础 8 项：`copy`、`vignette`、`noise`、`colorMatrix`、`blurHorizontal` + `blurVertical`（成对模糊）、`bloomThreshold` + `bloomCombine`（必须成对，孤立 `bloomThreshold` 会被编译拒绝）
+- 扩展 5 项：`godRays`（径向体积光柱）、`chromaticAberration`（径向 RGB 色散）、`glitch`（扫描线错位故障）、`depthOfField`（径向景深模糊）、`colorGrading`（对比度/色温/色调调色）
 
 硬规则:
-- 后处理**只在 D3D11 上执行**。D2D 上的包完全忽略 `postProcesses` —— 不报错、不降级、
-  就是没有效果。而 D2D 是唯一有文字路径的后端,所以"要文字"和"要后处理"在当前版本不可兼得。
-- 多 Pass 是真的:每启用一个效果分配一张渲染目标并串起来,所以组合数量直接影响开销。
-- 别把 8 个全打开。"能开"不是"该开"。
+- 后处理**只在 D3D11 上执行**，启用任意后处理会自动由宿主路由至 D3D11（D2D 明确报缺口）。
+- 每启用一个效果增加一次离屏 Pass，按视觉需要克制组合（建议 ≤3 个）。
 
 【时间通道:input://frame/time】
 - `{"id":"input://frame/time","type":"float"}` 声明它,绑定到任何数值属性上就能随时间变化。
@@ -206,11 +181,6 @@ scene.json 的 components[].kind 有 10 种,但**不是每一种都有渲染器*
 改那条动画的关键帧值,不要指望 binding 与动画叠加 —— 引擎里没有叠加。
 
 【按需重绘】
-scene.json 的 asset type 里有 font,但**没有任何渲染器读它**:textRenderer 用
-`fontFamily` 属性指定**系统字体名**(如 "Segoe UI Variable Text"),不是字体资源。
-所以导入 .ttf/.otf 不会改变任何字形 —— 那是白占包体量。写系统里有的字体名。
-
-【按需重绘】
 - 静态背景不每帧重绘。
 - 只有真正在动的层才参与逐帧更新。
 - 壁纸停用必须是幂等状态:停用后不得被 reload / Shell repair 重新拉起。
@@ -238,8 +208,7 @@ scene.json 的 asset type 里有 font,但**没有任何渲染器读它**:textRen
 - 把 Web 当成壁纸的默认承载层
 - 混用旧 scene.ini 与新 scene.json 描述同一个包
 - 突破 25 MiB 图片 / 250 MiB 视频上限
-- 写 spatial:"3d"、lights[]、fog[] 或引用 mesh 资产 —— 渲染器尚不存在
-- 用户要求 3D 时静默降级成 2D;必须明说暂不支持并给 2D 替代方案
+- 在 2D 场景里写 `lights[]` 或 `fog[]`（仅 `spatial: "3d"` 合法）
 - 使用 "Image / Video / Web / Scene 四类" 这种平面分类描述壁纸
 ```
 

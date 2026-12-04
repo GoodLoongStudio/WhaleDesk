@@ -106,8 +106,8 @@ if [ ! -f "$SKILLS_DIR/README.md" ]; then
   FAIL=1
 fi
 
-# Pi 扩展的 system prompt 也把四个名字写给了模型,必须与白名单一致
-PI_NAMES=$(grep -oE "content-package-basics|wallpaper-content|widget-content|content-review" "$PI_EXT" 2>/dev/null | sort -u)
+# Pi 扩展的 system prompt 也把白名单里的名字写给了模型,必须与白名单一致
+PI_NAMES=$(grep -oE "whaledesk-creator|content-package-basics|wallpaper-content|widget-content|content-review" "$PI_EXT" 2>/dev/null | sort -u)
 MISSING_IN_PI=$(comm -23 <(printf '%s\n' "$ALLOW") <(printf '%s\n' "$PI_NAMES"))
 if [ -n "$MISSING_IN_PI" ]; then
   echo "❌ 白名单里有,但 Pi 扩展没告诉模型有这些 skill:"

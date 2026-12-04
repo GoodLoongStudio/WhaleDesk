@@ -20,6 +20,7 @@
 #include "whaledesk/StartupManager.h"
 #include "whaledesk/WhaleSearchBandPolicy.h"
 #include "whaledesk/WhaleSystemSyncBridge.h"
+#include "whaledesk/WhaleCreatorCliRunner.h"
 
 #include <windows.h>
 
@@ -864,6 +865,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
                 const int scrResult = whaledesk::wallpaper::RunScreensaverMode(instance, scr);
                 if (SUCCEEDED(com)) CoUninitialize();
                 return scrResult;
+            }
+            const auto cli = whaledesk::creator::ParseCreatorCliArguments(argList);
+            if (cli.action != whaledesk::creator::CreatorCliAction::None) {
+                const int cliResult = whaledesk::creator::RunCreatorCliCommand(instance, cli);
+                if (SUCCEEDED(com)) CoUninitialize();
+                return cliResult;
             }
         }
     }

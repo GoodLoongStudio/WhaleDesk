@@ -61,6 +61,14 @@ description: 生成 WhaleDesK 小组件内容包(.mdwidget)。在 content-packag
 - 任务 / 列表类:内容无变化不重绘。
 - 不为"看起来在动"而加入无意义的逐帧动画。
 
+【可用数据能力与模板路径({{data.*}})】
+- `clock.read` → `time.*`（时钟、日期、星期等 9 个路径）
+- `weather.read` → `weather.*`（温度、天气描述、体感等缓存快照）
+- `tasks.read` → `tasks.*`（今日待办列表，最多 4 个槽位）
+- `music.read` → `music.title`、`music.artist`（读取 Windows 系统媒体会话当前曲目，无播放时显式提示）
+- `stock.read` → `stock.price`、`stock.change`（单只证券行情与涨跌幅，60 秒缓存）
+- 任何需要读取上述路径的组件，必须在 `manifest.json` 的 `capabilities` 中声明对应能力，漏声明会被拒。
+
 【资源】
 - 组件常驻桌面,常驻内存 / CPU / 句柄必须维持在低基线。
 - 不为单个组件打包可复用的共享资源副本。

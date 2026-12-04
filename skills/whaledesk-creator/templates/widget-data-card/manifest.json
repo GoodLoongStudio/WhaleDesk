@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "com.example.template-widget-card",
+  "name": "Clock & Music Card Template",
+  "version": "1.0.0",
+  "author": "WhaleDesK Creator",
+  "kind": "widget",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "parameters": "parameters.json",
+  "capabilities": ["clock.read", "music.read"],
+  "geometry": {
+    "defaultWidth": 0.24,
+    "defaultHeight": 0.18,
+    "resize": false,
+    "aspectRatio": "free"
+  }
+}

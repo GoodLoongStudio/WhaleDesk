@@ -33,6 +33,7 @@
 #include "whaledesk/WhaleHdrAndSafetyPolicy.h"
 #include "whaledesk/WhaleApplicationWallpaperPolicy.h"
 #include "whaledesk/WhaleSystemSyncPolicy.h"
+#include "whaledesk/WhaleCreatorCliPolicy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1411,6 +1412,38 @@ void TestSystemSyncAndEcosystemHooks() {
     Check(rgbPolicy.ShouldEmitUpdate(1200.0, 1000.0, Rgb8{255, 0, 0}, accent, true), "超节流间隔且色差足够时发送");
 }
 
+// ---------------------------------------------------------------------------
+// 十九、Layer 5 AI 创作 Skill 本地无头校验/预览命令行参数策略
+// ---------------------------------------------------------------------------
+
+void TestCreatorCliPolicy() {
+    using namespace whaledesk::creator;
+    const auto val = ParseCreatorCliArguments({L"WhaleDesK.exe", L"--validate-package", L"C:\\tmp\\demo.mdwall"});
+    Check(val.action == CreatorCliAction::ValidatePackage && val.packagePath == L"C:\\tmp\\demo.mdwall",
+          "解析 --validate-package 参数");
+
+    const auto ren = ParseCreatorCliArguments({
+        L"WhaleDesK.exe", L"--render-preview", L"D:\\a.mdwall",
+        L"--out", L"D:\\out", L"--times", L"0,0.4,1.2,2.5",
+        L"--width", L"800", L"--height", L"450"
+    });
+    Check(ren.action == CreatorCliAction::RenderPreview && ren.outputPath == L"D:\\out",
+          "解析 --render-preview 与 --out");
+    Check(ren.width == 800u && ren.height == 450u && ren.times.size() == 4u,
+          "解析预览尺寸与时间戳列表");
+
+    const auto clamped = ParseCreatorCliArguments({
+        L"WhaleDesK.exe", L"--render-preview", L"a.mdwall",
+        L"--width", L"99999", L"--height", L"10"
+    });
+    Check(clamped.width == 1920u && clamped.height == 64u, "预览尺寸安全夹紧到 [64,1920]x[64,1080]");
+
+    const std::string json = FormatValidatePackageJson(true, "d3d11", "", "");
+    Check(json.find("\"ok\":true") != std::string::npos &&
+          json.find("\"backendRoute\":\"d3d11\"") != std::string::npos,
+          "校验结果 JSON 格式正确");
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -1443,6 +1476,7 @@ int wmain() {
     TestHdrAndSafetyIsolation();
     TestApplicationWallpaperPolicy();
     TestSystemSyncAndEcosystemHooks();
+    TestCreatorCliPolicy();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

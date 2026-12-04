@@ -524,6 +524,7 @@ NativeToolResult OpenSettingsCenter(std::string_view) {
 // allowlist on purpose: the caller picks from a fixed set, so no model-supplied
 // string can steer the resolved path outside the skills directory.
 constexpr std::wstring_view kContentSkills[] = {
+    L"whaledesk-creator",
     L"content-package-basics",
     L"wallpaper-content",
     L"widget-content",
@@ -632,7 +633,7 @@ std::string NativeToolDefinitionsJson() {
 {"type":"function","name":"folder_list","description":"List files and folders from Desktop, Documents, or Downloads.","inputSchema":{"type":"object","properties":{"location":{"type":"string","enum":["desktop","documents","downloads"]}},"required":["location"],"additionalProperties":false}},
 {"type":"function","name":"file_open","description":"Open an existing file from Desktop, Documents, or Downloads with its registered Windows application. No command-line arguments are allowed.","inputSchema":{"type":"object","properties":{"location":{"type":"string","enum":["desktop","documents","downloads"]},"file_name":{"type":"string"}},"required":["location","file_name"],"additionalProperties":false}},
 {"type":"function","name":"wallpaper_validate_package","description":"Validate an existing WhaleDesK .mdwall package directory and report its manifest type and entry point.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}},
-{"type":"function","name":"content_skill_get","description":"Load a WhaleDesK content-creation skill specification. Call this BEFORE writing any .mdwall/.mdwidget package so the package follows the project's own authoring rules. Omit name to get the index of available skills.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"Skill name. One of: content-package-basics, wallpaper-content, widget-content, content-review. Omit to list them."}},"additionalProperties":false}}
+{"type":"function","name":"content_skill_get","description":"Load a WhaleDesK content-creation skill specification. Call this BEFORE writing any .mdwall/.mdwidget package so the package follows the project's own authoring rules. Omit name to get the index of available skills.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"Skill name. One of: whaledesk-creator, content-package-basics, wallpaper-content, widget-content, content-review. Omit to list them."}},"additionalProperties":false}}
 ])JSON";
 }
 

@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "id": "scene://template-puppet-sway",
+  "kind": "wallpaper",
+  "profile": "wallpaper",
+  "spatial": "2d",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": []
+    },
+    {
+      "id": "node://bg",
+      "name": "Backdrop",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://bg/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://bg/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "tint", "type": "color", "default": [0.08, 0.11, 0.17, 1.0]},
+            {"name": "materialId", "type": "string", "default": "material://solid"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://subject",
+      "name": "PuppetSubject",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://subject/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [0.55, 0.78]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://subject/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.92},
+            {"name": "tint", "type": "color", "default": [0.35, 0.78, 0.92, 1.0]},
+            {"name": "puppetMode", "type": "string", "default": "sway"},
+            {"name": "puppetCols", "type": "int", "default": 12},
+            {"name": "puppetRows", "type": "int", "default": 12},
+            {"name": "puppetAmplitude", "type": "float", "default": 0.045},
+            {"name": "puppetSpeed", "type": "float", "default": 1.6},
+            {"name": "materialId", "type": "string", "default": "material://solid"}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://solid",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0}
+  ],
+  "bindings": [
+    {
+      "id": "binding://sway-speed",
+      "sourceKind": "parameter",
+      "sourceId": "param://swaySpeed",
+      "target": {"componentId": "component://subject/sprite", "propertyName": "puppetSpeed"},
+      "scale": 1.0,
+      "offset": 0.0
+    }
+  ],
+  "animations": []
+}

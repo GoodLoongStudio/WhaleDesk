@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "parameters": [
+    {
+      "id": "param://pulseColor",
+      "key": "pulseColor",
+      "label": "Pulse Color",
+      "type": "color",
+      "default": [0.95, 0.28, 0.62, 1.0]
+    }
+  ]
+}

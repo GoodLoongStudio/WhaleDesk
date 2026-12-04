@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "parameters": [
+    {
+      "id": "param://cardOpacity",
+      "key": "cardOpacity",
+      "label": "Card Opacity",
+      "type": "float",
+      "default": 0.82,
+      "min": 0.2,
+      "max": 1.0,
+      "step": 0.05
+    }
+  ]
+}

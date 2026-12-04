@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "id": "scene://template-widget-card",
+  "kind": "widget",
+  "profile": "widget",
+  "spatial": "2d",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": []
+    },
+    {
+      "id": "node://card",
+      "name": "GlassCard",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://card/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://card/bg",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.82},
+            {"name": "cornerRadius", "type": "float", "default": 18.0},
+            {"name": "materialId", "type": "string", "default": "material://glass"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://clock",
+      "name": "ClockText",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://clock/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, -18.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://clock/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "{{data.time.hhmm}}"},
+            {"name": "fontSize", "type": "float", "default": 44.0},
+            {"name": "fontWeight", "type": "int", "default": 700},
+            {"name": "align", "type": "string", "default": "center"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "color", "type": "color", "default": [0.96, 0.98, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://nowplaying",
+      "name": "NowPlaying",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://nowplaying/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 34.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://nowplaying/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "{{data.music.title}} · {{data.music.artist}}"},
+            {"name": "fontSize", "type": "float", "default": 14.0},
+            {"name": "fontWeight", "type": "int", "default": 500},
+            {"name": "align", "type": "string", "default": "center"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "color", "type": "color", "default": [0.78, 0.86, 0.96, 0.95]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://glass",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.08, 0.12, 0.2, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [],
+  "bindings": [
+    {
+      "id": "binding://card-opacity",
+      "sourceKind": "parameter",
+      "sourceId": "param://cardOpacity",
+      "target": {"componentId": "component://card/bg", "propertyName": "opacity"},
+      "scale": 1.0,
+      "offset": 0.0
+    }
+  ],
+  "animations": []
+}

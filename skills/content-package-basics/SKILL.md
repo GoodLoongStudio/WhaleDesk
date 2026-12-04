@@ -28,8 +28,9 @@ description: WhaleDesK 内容包契约底座。生成任何 .mdwall 壁纸包或
 - parameters:可选,指向 parameters.json。
 - preview:可选,指向包内预览图。
 - author / version / name 如实填写,version 用语义化版本(如 1.0.0)。
-- capabilities:只声明内容真正需要的数据能力。数据能力闭集是三个:clock.read(配 time.* 数据)、
-  weather.read(配 weather.* 数据)、tasks.read(配 tasks.* 数据)。别的一律无效 ——
+- capabilities:只声明内容真正需要的数据能力。数据能力闭集是五个:clock.read(配 time.* 数据)、
+  weather.read(配 weather.* 数据)、tasks.read(配 tasks.* 数据)、music.read(配 music.* 数据)、
+  stock.read(配 stock.* 数据)。别的一律无效 ——
   而**无效的名字现在会被拒绝**:加载器与校验器都对照能力目录(CAP-01)检查它,不在目录里
   的 capability 直接让包加载失败,不会静悄悄地什么都不做。
   另外 theme.wallpaper 是官方壁纸在声明的包级标识,它在目录里但**不门禁任何东西**;

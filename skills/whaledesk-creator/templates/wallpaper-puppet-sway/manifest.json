@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "com.example.template-puppet-sway",
+  "name": "2D Puppet Sway Template",
+  "version": "1.0.0",
+  "author": "WhaleDesK Creator",
+  "kind": "wallpaper",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "parameters": "parameters.json",
+  "capabilities": []
+}
