@@ -85,6 +85,22 @@ bool SafeId(std::wstring_view id) {
     return true;
 }
 
+bool HasWidgetSections(const fs::path& path) {
+    // 只问“文件里还有没有 Widget.<id> 节”。这是“空 Ids + 有组件项”
+    // 这种半写状态的唯一指纹。
+    std::vector<wchar_t> buffer(32768);
+    const DWORD length = GetPrivateProfileSectionNamesW(
+        buffer.data(), static_cast<DWORD>(buffer.size()), path.c_str());
+    if (length == 0) return false;
+    const wchar_t* cursor = buffer.data();
+    while (*cursor) {
+        const std::wstring name(cursor);
+        cursor += name.size() + 1;
+        if (name.rfind(L"Widget.", 0) == 0 && name.find(L".Custom") == std::wstring::npos) return true;
+    }
+    return false;
+}
+
 std::vector<std::wstring> SplitIds(std::wstring_view raw) {
     std::vector<std::wstring> result;
     std::size_t start = 0;
@@ -247,7 +263,15 @@ bool DesktopWidgetStore::Load(std::wstring* error) {
     bool repairedText = false;
 
     const std::wstring ids = ReadText(manifest, L"Widgets", L"Ids", L"");
-    for (const auto& id : SplitIds(ids)) {
+    const auto listedIds = SplitIds(ids);
+    // “清单文件存在、里面还有 Widget.* 节，但 Ids 是空的”不是“用户删光了组件”，
+    // 而是一份读不出来的清单（上一次写盘被打断、或文件被别的进程改了）。
+    // 当成空清单返回 true，调用方就会接着保存一次空清单，用户的布局从此消失。
+    if (listedIds.empty() && HasWidgetSections(manifest)) {
+        if (error) *error = L"组件清单里有组件项但没有 Ids 列表，拒绝把它当空布局读取。";
+        return false;
+    }
+    for (const auto& id : listedIds) {
         const std::wstring section = L"Widget." + id;
         DesktopWidget widget;
         widget.id = id;
