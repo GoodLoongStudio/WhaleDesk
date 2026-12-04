@@ -606,6 +606,39 @@ int wmain() {
     const auto clockSettings = WidgetSettingsForPreset(NativeWidgetPreset::GlassClock);
     const auto* clockFormat = FindWidgetSetting(clockSettings, L"format");
     Check(clockFormat && clockFormat->defaultValue == L"24", "时钟默认 24 小时制。");
+
+    // 常用模板:每一张卡片都拿得到同一组键,而且这些键真的会被宿主读。
+    for (const auto preset : {NativeWidgetPreset::GlassClock, NativeWidgetPreset::TodayTasks,
+                              NativeWidgetPreset::WeatherGlass, NativeWidgetPreset::CalendarMonth,
+                              NativeWidgetPreset::BatteryStatus, NativeWidgetPreset::SystemMeter,
+                              NativeWidgetPreset::DeskPet, NativeWidgetPreset::NowPlaying,
+                              NativeWidgetPreset::StockQuote, NativeWidgetPreset::WebPanel,
+                              NativeWidgetPreset::VideoPanel}) {
+        const auto schema = WidgetSettingsForPreset(preset);
+        for (const wchar_t* key : {L"cornerRadius", L"backgroundOpacity", L"showBorder", L"showGlow",
+                                   L"clickThrough", L"locked", L"refreshSeconds"}) {
+            Check(FindWidgetSetting(schema, key) != nullptr, "常用模板每张卡片都有该键");
+        }
+    }
+    const auto* corner = FindWidgetSetting(CommonWidgetSettings(), L"cornerRadius");
+    Check(corner && corner->defaultValue == L"32" && corner->hasRange && corner->maximum == 64,
+          "圆角默认 32、上限 64:未设置时与旧版零差异。");
+    const auto* opacity = FindWidgetSetting(CommonWidgetSettings(), L"backgroundOpacity");
+    Check(opacity && opacity->defaultValue == L"100", "背景不透明度默认 100%。");
+    std::wstring toleranceError;
+    Check(corner && NormalizeWidgetSettingValue(*corner, L"999", &toleranceError).empty() &&
+              !toleranceError.empty(), "超范围的圆角被拒绕。");
+
+    // 自定义参数:键名限定在 INI 能写能读的字符里;模板键被识别为“会生效”。
+    Check(IsValidCustomParameterKey(L"myKey") && IsValidCustomParameterKey(L"sub.key-1"),
+          "合法自定义键名被接受。");
+    Check(!IsValidCustomParameterKey(L"a=b") && !IsValidCustomParameterKey(L"[x]") &&
+              !IsValidCustomParameterKey(L"") && !IsValidCustomParameterKey(std::wstring(65, L'a')),
+          "含等号/方括号/空/过长的自定义键名被拒。");
+    Check(IsTemplateWidgetSettingKey(L"cornerRadius", NativeWidgetPreset::GlassClock),
+          "模板键被认成“本卡片会消费”。");
+    Check(!IsTemplateWidgetSettingKey(L"myOwnKey", NativeWidgetPreset::GlassClock),
+          "模板以外的键被认成“不消费”。");
     const auto webSettings = WidgetSettingsForPreset(NativeWidgetPreset::WebPanel);
     const auto* webUrl = FindWidgetSetting(webSettings, L"url");
     std::wstring settingError;

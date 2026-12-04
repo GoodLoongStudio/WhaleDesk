@@ -290,6 +290,7 @@ void ReleaseLayerSurface(NativeSlot& slot) {
 // D-2:待办卡片画得下的行数。卡片按 430x520 的设计画布布局,放得下 4 行;
 // 放不下的待办不滚动、不裁字 —— 溢出规则属于 WPRO-02。
 constexpr std::size_t kNativeTaskRows = 4;
+static_assert(kNativeTaskRows == 4, "待办卡片默认 4 行;显示行数由组件设置 maxRows 覆写。");
 
 struct NativeWidgetHostApp {
     HINSTANCE instance{};
@@ -717,7 +718,13 @@ struct NativeWidgetHostApp {
             // 是"不能完全睡着"的心跳。与之前逐字相同。
             delay = kDirectSurfaceRepaintMs;
         } else {
-            const std::uint32_t interval = NativePresetRefreshIntervalMs(slot.preset);
+            std::uint32_t interval = NativePresetRefreshIntervalMs(slot.preset);
+            // 模板参数 refreshSeconds 覆盖预设节奏;0 表示不覆盖。
+            // 一个静态卡片(interval==0)也能被它变成定时刷新。
+            const int overrideSeconds = ::whaledesk::desktop::WidgetSettingsStore().GetInt(
+                slot.widgetId, slot.preset, L"refreshSeconds");
+            if (overrideSeconds > 0)
+                interval = static_cast<std::uint32_t>(overrideSeconds) * 1000u;
             if (interval == 0) {
                 slot.nextRefreshAt = 0;   // 静态内容:由事件驱动,不轮询。语义不变。
                 return;
@@ -727,6 +734,7 @@ struct NativeWidgetHostApp {
                 GetLocalTime(&local);
                 if (::whaledesk::desktop::WidgetSettingsStore().GetBool(
                         slot.widgetId, NativeWidgetPreset::GlassClock, L"showSeconds")) {
+                    // 显示秒时对齐到下一秒的边界,避免秒数跳格。
                     delay = std::max<std::uint32_t>(100u, 1000u - local.wMilliseconds);
                 } else {
                     const std::uint32_t elapsedInMinute =
@@ -778,6 +786,13 @@ struct NativeWidgetHostApp {
         context.height = std::max(1.0f, dipSize.height);
         NativeWeatherSnapshot weather;
         ::whaledesk::desktop::WidgetSettingsStore widgetSettings;
+        // 常用参数模板:每一项都有真实读点,不是只写进文件。
+        context.cornerRadiusDesign = static_cast<float>(widgetSettings.GetInt(
+            slot.widgetId, slot.preset, L"cornerRadius"));
+        context.backgroundOpacity = std::clamp(
+            widgetSettings.GetInt(slot.widgetId, slot.preset, L"backgroundOpacity") / 100.0f, 0.0f, 1.0f);
+        context.showBorder = widgetSettings.GetBool(slot.widgetId, slot.preset, L"showBorder");
+        context.showGlow = widgetSettings.GetBool(slot.widgetId, slot.preset, L"showGlow");
         if (slot.preset == NativeWidgetPreset::GlassClock) {
             GetLocalTime(&context.localTime);
             context.hasTime = true;
@@ -814,8 +829,12 @@ struct NativeWidgetHostApp {
             // "今天没有待办"。
             std::wstring taskError;
             ::whaledesk::desktop::TodayTaskContentProvider::CaptureProviderSnapshot(&taskSnapshot, &taskError);
+            // 显示行数是这张卡自己的设置;默认值与旧版相同(4 行)。
+            const std::size_t rows = static_cast<std::size_t>(std::clamp(
+                widgetSettings.GetInt(slot.widgetId, NativeWidgetPreset::TodayTasks, L"maxRows"),
+                1, 8));
             taskModel = ::whaledesk::desktop::BuildTodayTaskCardModel(
-                taskSnapshot, kNativeTaskRows, NowUnixMs());
+                taskSnapshot, rows, NowUnixMs());
             context.tasks = &taskModel;
         }
         if (slot.preset == NativeWidgetPreset::VideoPanel) {
@@ -929,7 +948,8 @@ struct NativeWidgetHostApp {
 
     bool BeginDrag(NativeSlot& slot) {
         if (!slot.hwnd || !parent) return false;
-        if (::whaledesk::desktop::WidgetSettingsStore().Locked(slot.widgetId)) return false;
+        if (::whaledesk::desktop::WidgetSettingsStore().GetBool(slot.widgetId, slot.preset, L"locked"))
+            return false;
         DesktopWidgetStore store;
         std::wstring ignored;
         if (!store.Load(&ignored)) return false;
@@ -1029,7 +1049,14 @@ struct NativeWidgetHostApp {
         }
         if (!slot || !slot->owner) return DefWindowProcW(hwnd, message, wParam, lParam);
         switch (message) {
-        case WM_NCHITTEST: return HTCLIENT;
+        case WM_NCHITTEST: {
+            // “点击穿透”是模板里的常用参数:打开后点击落到底下的图标/窗口。
+            if (::whaledesk::desktop::WidgetSettingsStore().GetBool(
+                    slot->widgetId, slot->preset, L"clickThrough")) {
+                return HTTRANSPARENT;
+            }
+            return HTCLIENT;
+        }
         case WM_ERASEBKGND: return 1;
         case WM_LBUTTONDOWN:
             // 命中待办行时这次点击属于"完成待办",不再当作拖动起点:

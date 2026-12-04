@@ -42,6 +42,12 @@ struct NativeWidgetPaintContext {
     // 时钟卡片自己的设置。默认值与旧版逐位一致:24 小时、不显示秒。
     bool clock24Hour{true};
     bool clockShowSeconds{};
+    // 常用参数模板。默认值都是“与旧版零差异”,所以未设置时不改变任何像素。
+    // cornerRadiusDesign 为负表示用预设自己的圆角基数。
+    float cornerRadiusDesign{-1.0f};
+    float backgroundOpacity{1.0f};
+    bool showBorder{true};
+    bool showGlow{true};
     // Desktop surfaces clear to transparent. Management thumbnails render over
     // an existing GDI card and therefore keep the destination background.
     bool clearBackground{true};
@@ -273,6 +279,17 @@ void DrawCatMark(ID2D1RenderTarget* target, float x, float y, float scale, ID2D1
 }
 
 void DrawGlassCardBase(const NativeWidgetPaintContext& ctx, D2D1_COLOR_F a, D2D1_COLOR_F b, D2D1_COLOR_F c, float radius, float s) {
+    // 常用参数模板在这里落地:不透明度乘到渐变的 alpha 上,描边与高光各自可关,
+    // 圆角可以按设计像素覆写。三者默认值都是“原样”,所以未设置时像素不变。
+    const float opacity = std::clamp(ctx.backgroundOpacity, 0.0f, 1.0f);
+    auto faded = [opacity](D2D1_COLOR_F color) {
+        color.a *= opacity;
+        return color;
+    };
+    a = faded(a);
+    b = faded(b);
+    c = faded(c);
+    if (ctx.cornerRadiusDesign >= 0.0f) radius = ctx.cornerRadiusDesign * s;
     if (ctx.clearBackground) {
         ctx.target->Clear(ctx.opaqueSurface
             // Raised-desktop swapchains ignore per-pixel alpha. Clear with the
@@ -284,12 +301,14 @@ void DrawGlassCardBase(const NativeWidgetPaintContext& ctx, D2D1_COLOR_F a, D2D1
     const D2D1_RECT_F card{1.0f * s, 1.0f * s, ctx.width - 1.0f * s, ctx.height - 1.0f * s};
     const std::array<D2D1_GRADIENT_STOP, 3> stops{{{0.0f, a}, {0.55f, b}, {1.0f, c}}};
     auto gradient = LinearBrush(ctx.target, D2D1::Point2F(card.left, card.top), D2D1::Point2F(card.right, card.bottom), stops);
-    auto border = Brush(ctx.target, 0.92f, 0.98f, 1.0f, 0.24f);
+    ComPtr<ID2D1SolidColorBrush> border;
+    if (ctx.showBorder) border = Brush(ctx.target, 0.92f, 0.98f, 1.0f, 0.24f * opacity);
     RoundRect(ctx.target, gradient.Get(), border.Get(), card, radius, std::max(1.0f, s));
+    if (!ctx.showGlow) return;
     auto topGlow = LinearBrush(ctx.target,
         D2D1::Point2F(card.left, card.top), D2D1::Point2F(card.left, card.top + ctx.height * 0.42f),
-        {{{0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f)},
-          {0.45f, D2D1::ColorF(0.55f, 0.88f, 1.0f, 0.06f)},
+        {{{0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * opacity)},
+          {0.45f, D2D1::ColorF(0.55f, 0.88f, 1.0f, 0.06f * opacity)},
           {1.0f, D2D1::ColorF(0.2f, 0.5f, 0.9f, 0.0f)}}});
     RoundRect(ctx.target, topGlow.Get(), nullptr, card, radius, 0.0f);
 }
