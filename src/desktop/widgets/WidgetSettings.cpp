@@ -50,6 +50,19 @@ WidgetSettingsStore::WidgetSettingsStore() {
         std::filesystem::create_directories(root, ec);
         path_ = root / L"widget-settings.ini";
         legacyPath_ = root / L"widget-media.ini";
+        // Windows 只有在文件已带 UTF-16 BOM 时才按 Unicode 写 INI。
+        // 不先放 BOM,一个中文视频路径会被写成系统 ANSI,换一台机器就读不回来。
+        std::error_code existsError;
+        if (!std::filesystem::exists(path_, existsError)) {
+            const HANDLE file = CreateFileW(path_.c_str(), GENERIC_WRITE, 0, nullptr,
+                                            CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE) {
+                const WORD bom = 0xFEFF;
+                DWORD written = 0;
+                WriteFile(file, &bom, sizeof(bom), &written, nullptr);
+                CloseHandle(file);
+            }
+        }
     }
 }
 
