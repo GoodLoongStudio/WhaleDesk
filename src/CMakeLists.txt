@@ -723,6 +723,7 @@ target_link_libraries(WhaleDesKHarnessCore PUBLIC WhaleDesKLockOwnership)
 target_link_libraries(WhaleDesK PRIVATE
     WhaleDesKCore
     WhaleDesKScene2D
+    WhaleDesKSceneD3D11
     WhaleDesKHarnessCore
     user32
     gdi32
@@ -733,6 +734,7 @@ target_link_libraries(WhaleDesK PRIVATE
     comctl32
     d2d1
     d3d11
+    d3dcompiler
     dxgi
     dcomp
     dwrite

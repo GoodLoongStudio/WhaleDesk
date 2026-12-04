@@ -1391,7 +1391,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
     的后台 Harness 所有者(自带单实例 mutex + stop event),`WallpaperEntry` 的壁纸 helper;
   - 1 个**真的没有**:`PiRuntime` 的 Node —— 本轮补上。
 - **顺带发现一处重复**:启动后台 Harness 所有者的函数在仓库里有两份,而且**名字都不一样** ——
-  `src/app/main.cpp:195` 是 `LaunchHarnessBackgroundOwner()`,`src/harness/HarnessHost.cpp:54`
+  `src/app/main.cpp:201` 是 `LaunchHarnessBackgroundOwner()`,`src/harness/HarnessHost.cpp:54`
   是 `LaunchBackgroundHarnessOwner()`。做的事几乎一样(同一个 EXE、同一条命令行、同一个轮询),
   但两份各自维护。门把两处都列了出来,合并属另一轮。
 - **登记为什么查两样**：只查"stop event 的符号在不在文件里"是不够的 ——

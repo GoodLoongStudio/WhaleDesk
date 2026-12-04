@@ -48,7 +48,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | 有界响应曲线 | 已实现 8 条 + deadzone | `WhaleSceneRuntimeModel.h:35-48` | Skill 已教，一致 |
 | 分析型粒子 | 已实现（Sparkle / CometTrail / PetalFall，双后端） | `WhaleAnalyticParticleField.cpp` | 无风/力/碰撞 |
 | 模拟型粒子 | 已实现，**仅 D3D11**（纹理/序列帧/旋转/混合模式/风/湍流/漩涡/吸引/鼠标力场/边界/音频联动） | `WhaleParticleRuntime.cpp:59-229`、`WhaleD3D11ParticleRenderer.cpp` | D2D 无此路径（已通过能力缺口与自动路由切至 D3D11） |
-| 后处理 | 已实现 13 效果（含 `godRays`/`chromaticAberration`/`glitch`/`depthOfField`/`colorGrading`）、真实多 Pass、Bloom 真分支，**仅 D3D11** | `WhalePostProcessCompiler.cpp:38-178`、`WhalePostProcessShaderLibrary.cpp` | D2D 明确拒绝启用的 `postProcesses` |
+| 后处理 | 已实现 13 效果（含 `godRays`/`chromaticAberration`/`glitch`/`depthOfField`/`colorGrading`）、真实多 Pass、Bloom 真分支，**仅 D3D11** | `WhalePostProcessCompiler.cpp`、`WhalePostProcessShaderLibrary.cpp` | D2D 明确拒绝启用的 `postProcesses` |
 | 自定义 HLSL | 已实现且**对内容包开放**（D3D11 vs/ps），已接入源码安全预算校验（256KiB/死循环拒绝）与设备移除自动隔离回退 | `WhaleShaderContract.cpp:8-85`、`WhaleHdrAndSafetyPolicy.h`、`WhaleSceneD3D11Renderer.cpp` | AI Shader 创作指引留待阶段 5 |
 | 音频输入 | 已实现（WASAPI loopback → 5 频段 + 电平 + 节拍边沿 + 16 段频谱；HLSL `WhaleAudio*` 常量与粒子实时消费） | `WhaleWallpaperAudioTap.cpp`、`WhaleInputBus.h:239-335`、`WhaleInputBusPublisher.h` | 阶段 5 补充 AI 创作指引 |
 | 指针输入 | 已实现（归属、归一化、事件边沿） | `IndependentWallpaperHost.cpp:363-423` | D3D11 走私有直读路径，未经归一化 |
@@ -73,7 +73,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | Provider 抽象 | **部分**：tasks 与 weather 已统一到 `ProviderSnapshot`（六态 + `observedAtUnixMs` + 有效期）；time 仍是各自结构 | `WidgetDataActionContract.h:48-67`、`TodayTaskPresentation.cpp`、`WeatherProviderSnapshot.h` | WPRO-04（time 未接线） |
 | 能力 broker | 已实现，闭集 3 个（`time.*/weather.*/tasks.*`） | `WhaleContentDataBinding.cpp:96-117` | 无撤销/取消；无 media/agenda/timer/focus/photos |
 | Action 注册表 | **部分**：`tasks.complete` 是唯一实现，经 `WidgetActionRegistry::Dispatch` 落地（幂等 + 撤销拒绝）；其余动作无 | `WidgetDataActionContract.h:127`、`TodayTaskPresentation.cpp:221` | WPRO-03 |
-| 无障碍 | **缺失**（窗口 `WS_EX_NOACTIVATE`，无焦点/键盘/UIA） | `NativeWidgetHost.cpp:1085` | WPRO-06 |
+| 无障碍 | **缺失**（窗口 `WS_EX_NOACTIVATE`，无焦点/键盘/UIA） | `NativeWidgetHost.cpp:1318` | WPRO-06 |
 | 多实例 | 内容包支持；原生预设按显示器刻意单例 | `DesktopWidgetStore.cpp:134-141`、`WidgetService.cpp:134-135` | — |
 | 显示器分配 | 已实现 + 健康遥测 | `WidgetService.cpp:167-180,223-352` | 真机未验 |
 | 吸附对齐 | **缺失** | `NativeWidgetHost.cpp:784-800` | 仅新建时有粗粒度避让 |
