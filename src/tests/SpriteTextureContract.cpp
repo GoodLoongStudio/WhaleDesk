@@ -11,6 +11,7 @@
 #include "whaledesk/WhaleSceneModel.h"
 
 #include <cstdio>
+#include <initializer_list>
 #include <string>
 
 using namespace whaledesk::content;
@@ -122,6 +123,27 @@ int wmain() {
         Sprite(scene).kind = ComponentKind::TextRenderer;
         Check(WhaleSceneModel::Validate(scene, &error),
               "同一属性在 TextRenderer 上不受 sprite 规则约束");
+    }
+
+    std::printf("\n7. SpriteRenderer blendMode 校验(WE-A2)\n");
+    for (const wchar_t* valid : {L"normal", L"additive", L"multiply", L"screen"}) {
+        SceneDefinition scene = Base();
+        Sprite(scene).properties.push_back(
+            PropertyDefinition{L"blendMode", PropertyType::String, std::wstring(valid)});
+        Check(WhaleSceneModel::Validate(scene, &error), "合法 blendMode -> 通过");
+    }
+    for (const wchar_t* invalid : {L"", L"add", L"Additive", L"overlay"}) {
+        SceneDefinition scene = Base();
+        Sprite(scene).properties.push_back(
+            PropertyDefinition{L"blendMode", PropertyType::String, std::wstring(invalid)});
+        const bool ok = WhaleSceneModel::Validate(scene, &error);
+        Check(!ok, "非法 blendMode -> 拒绝");
+    }
+    {
+        SceneDefinition scene = Base();
+        Sprite(scene).properties.push_back(
+            PropertyDefinition{L"blendMode", PropertyType::Float, 1.0});
+        Check(!WhaleSceneModel::Validate(scene, &error), "非 string 类型 blendMode -> 拒绝");
     }
 
     std::printf("\n%s (%d failure(s))\n", failures ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED", failures);

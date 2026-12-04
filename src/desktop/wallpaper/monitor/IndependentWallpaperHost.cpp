@@ -7,6 +7,7 @@
 #include "whaledesk/WhaleSceneD3D11Renderer.h"
 #include "whaledesk/WhaleSceneRuntimeModel.h"
 #include "whaledesk/WhaleSceneSerializer.h"
+#include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSceneTimelinePolicy.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/VideoWallpaperPlayer.h"
@@ -83,6 +84,10 @@ bool CanonicalSceneUsesGpu(const fs::path& packageRoot, bool* usesGpu, std::wstr
                 return true;
             }
         }
+    }
+    if (content::SceneUsesNonNormalBlendMode(definition.scene)) {
+        *usesGpu = true;
+        return true;
     }
     return true;
 }

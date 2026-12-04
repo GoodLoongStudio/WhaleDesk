@@ -127,6 +127,34 @@ void TestAntiHollow() {
           "反空洞:干净场景必须为空");
 }
 
+void TestNonNormalBlendModeIsGapOnD2DOnly() {
+    SceneRuntimeDefinition def;
+    def.scene.spatial = SceneSpatialMode::TwoD;
+    def.scene.rootNodeId = L"node://root";
+    SceneNodeDefinition root;
+    root.id = L"node://root";
+    root.enabled = true;
+    SceneNodeDefinition spriteNode;
+    spriteNode.id = L"node://glow";
+    spriteNode.parentId = L"node://root";
+    spriteNode.enabled = true;
+    spriteNode.components.push_back(SceneComponentDefinition{
+        L"component://glow/sprite",
+        ComponentKind::SpriteRenderer,
+        {PropertyDefinition{L"blendMode", PropertyType::String, std::wstring(L"additive")}},
+    });
+    def.scene.nodes = {root, spriteNode};
+
+    Check(!JudgeSceneAgainstBackend(def, ContentBackend::D2D).Empty(),
+          "非 normal blendMode:D2D 必须报 gap");
+    Check(JudgeSceneAgainstBackend(def, ContentBackend::D3D11).Empty(),
+          "非 normal blendMode:D3D11 不报(已实现)");
+
+    def.scene.nodes[1].enabled = false;
+    Check(JudgeSceneAgainstBackend(def, ContentBackend::D2D).Empty(),
+          "禁用节点的非 normal blendMode:D2D 不报假阳性");
+}
+
 } // namespace
 
 int wmain() {
@@ -137,6 +165,7 @@ int wmain() {
     TestParticleModes();
     TestGapCountAccumulates();
     TestAntiHollow();
+    TestNonNormalBlendModeIsGapOnD2DOnly();
 
     std::printf("SceneBackendGapTest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

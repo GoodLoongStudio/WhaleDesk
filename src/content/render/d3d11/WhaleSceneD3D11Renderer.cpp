@@ -19,6 +19,7 @@
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleShaderContract.h"
+#include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
 
 #include <windows.h>
@@ -384,7 +385,9 @@ struct WhaleVertexOutput
 
 float4 WhaleBuiltinSolid(WhaleVertexOutput input) : SV_Target
 {
-    return float4(WhaleObjectColor.rgb, WhaleObjectColor.a * WhaleObjectOpacity);
+    float alpha = WhaleObjectColor.a * WhaleObjectOpacity;
+    float rgbScale = WhaleObjectReserved0 > 0.5 ? alpha : 1.0;
+    return float4(WhaleObjectColor.rgb * rgbScale, alpha);
 }
 )HLSL";
     return source;
@@ -395,11 +398,9 @@ float4 WhaleBuiltinSolid(WhaleVertexOutput input) : SV_Target
 // reason to refuse a non-white tint the way the D2D backend has to — `ID2D1BitmapBrush`
 // has no colour member and `ID2D1RenderTarget` has no effect API.
 //
-// The output stays in *straight* alpha on purpose. `alphaBlend` is
-// SRC_ALPHA / INV_SRC_ALPHA (see CreateStates), so the blend stage does the
-// premultiplication; premultiplying here too would double it and every sprite would
-// show a dark halo around its transparent pixels. That also matches
-// `WhaleD3D11TextureLoader`, which decodes to 32bppBGRA (not PBGRA).
+// Straight alpha is used for Normal and Additive blend states (WhaleObjectReserved0 == 0).
+// Multiply and Screen require RGB premultiplied by alpha (WhaleObjectReserved0 == 1) so
+// semi-transparent sprites interpolate cleanly toward the destination without brightening.
 std::string EngineTexturedPixelShader() {
     std::string source(WhaleShaderContract::HlslPreamble());
     source += R"HLSL(
@@ -412,8 +413,9 @@ struct WhaleVertexOutput
 float4 WhaleBuiltinTextured(WhaleVertexOutput input) : SV_Target
 {
     float4 albedo = WhaleInputTexture.Sample(WhaleLinearSampler, input.uv);
-    return float4(albedo.rgb * WhaleObjectColor.rgb,
-                  albedo.a * WhaleObjectColor.a * WhaleObjectOpacity);
+    float alpha = albedo.a * WhaleObjectColor.a * WhaleObjectOpacity;
+    float rgbScale = WhaleObjectReserved0 > 0.5 ? alpha : 1.0;
+    return float4(albedo.rgb * WhaleObjectColor.rgb * rgbScale, alpha);
 }
 )HLSL";
     return source;
@@ -480,7 +482,9 @@ struct alignas(16) ObjectConstants {
     float color[4]{1.0f, 1.0f, 1.0f, 1.0f};
     float size[2]{};
     float opacity{1.0f};
-    float reserved{};
+    // Maps to WhaleObjectReserved0 in WhaleShaderContract ABI v1.
+    // 1.0f asks builtin pixel shaders to premultiply RGB by alpha (Multiply/Screen).
+    float premultiplyAlpha{0.0f};
 };
 static_assert(sizeof(ObjectConstants) == 96);
 static_assert(sizeof(WhaleGpuParameterBlock) == 16 * 16);
@@ -493,6 +497,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         const SceneComponentDefinition* component{};
         const MaterialDefinition* material{};
         SpriteDrawPath drawPath{SpriteDrawPath::SolidColor};
+        SpriteBlendMode blendMode{SpriteBlendMode::Normal};
         std::wstring textureAssetId;
         bool vertexUsesQuad{true};
         ComPtr<ID3D11VertexShader> customVertexShader;
@@ -526,7 +531,7 @@ struct WhaleSceneD3D11Renderer::Impl {
     ComPtr<ID3D11Buffer> parameterBuffer;
     ComPtr<ID3D11Buffer> postProcessBuffer;
     ComPtr<ID3D11SamplerState> linearSampler;
-    ComPtr<ID3D11BlendState> alphaBlend;
+    std::array<ComPtr<ID3D11BlendState>, kSpriteBlendModeCount> blendStates;
     std::unordered_map<std::wstring, ComPtr<ID3D11ShaderResourceView>> textureCache;
 
     PostProcessRenderPlan postProcessPlan;
@@ -749,17 +754,36 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (FAILED(device->CreateSamplerState(&sampler, linearSampler.GetAddressOf())))
             return Error(error, L"Cannot create Whale Scene sampler.");
 
-        D3D11_BLEND_DESC blend{};
-        blend.RenderTarget[0].BlendEnable = TRUE;
-        blend.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
-        blend.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-        blend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-        blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-        blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-        blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-        blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-        if (FAILED(device->CreateBlendState(&blend, alphaBlend.GetAddressOf())))
-            return Error(error, L"Cannot create Whale Scene blend state.");
+        auto makeBlendState = [&](SpriteBlendMode mode,
+                                  D3D11_BLEND srcColor, D3D11_BLEND dstColor,
+                                  D3D11_BLEND srcAlpha, D3D11_BLEND dstAlpha) -> bool {
+            D3D11_BLEND_DESC blend{};
+            blend.RenderTarget[0].BlendEnable = TRUE;
+            blend.RenderTarget[0].SrcBlend = srcColor;
+            blend.RenderTarget[0].DestBlend = dstColor;
+            blend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+            blend.RenderTarget[0].SrcBlendAlpha = srcAlpha;
+            blend.RenderTarget[0].DestBlendAlpha = dstAlpha;
+            blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            if (FAILED(device->CreateBlendState(
+                    &blend, blendStates[SpriteBlendModeIndex(mode)].GetAddressOf())))
+                return Error(error, L"Cannot create Whale Scene blend state.");
+            return true;
+        };
+
+        if (!makeBlendState(SpriteBlendMode::Normal,
+                            D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA,
+                            D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA)) return false;
+        if (!makeBlendState(SpriteBlendMode::Additive,
+                            D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ONE,
+                            D3D11_BLEND_ZERO, D3D11_BLEND_ONE)) return false;
+        if (!makeBlendState(SpriteBlendMode::Multiply,
+                            D3D11_BLEND_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA,
+                            D3D11_BLEND_ZERO, D3D11_BLEND_ONE)) return false;
+        if (!makeBlendState(SpriteBlendMode::Screen,
+                            D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ONE,
+                            D3D11_BLEND_ZERO, D3D11_BLEND_ONE)) return false;
         return true;
     }
 
@@ -776,6 +800,34 @@ struct WhaleSceneD3D11Renderer::Impl {
         const auto* reference = value ? std::get_if<AssetReference>(value) : nullptr;
         if (!reference || reference->id.empty()) return {};
         return *reference;
+    }
+
+    bool ResolveSpriteBlendModeValue(
+        const SceneComponentDefinition& component,
+        SpriteBlendMode* mode,
+        std::wstring* error) const {
+        if (mode) *mode = SpriteBlendMode::Normal;
+        const PropertyValue* value = runtime.GetProperty(PropertyAddress{component.id, L"blendMode"});
+        if (!value) {
+            if (const auto* declared = FindComponentProperty(component, L"blendMode"))
+                value = &declared->defaultValue;
+        }
+        if (!value) return true;
+        const auto* text = std::get_if<std::wstring>(value);
+        if (!text) {
+            if (error) *error = L"SpriteRenderer blendMode must be a string: " + component.id;
+            return false;
+        }
+        SpriteBlendMode parsed = SpriteBlendMode::Normal;
+        if (!ParseSpriteBlendMode(*text, &parsed)) {
+            if (error) {
+                *error = L"SpriteRenderer blendMode must be normal, additive, multiply, or screen: " +
+                    *text + L" (component " + component.id + L")";
+            }
+            return false;
+        }
+        if (mode) *mode = parsed;
+        return true;
     }
 
     // Collects every visible SpriteRenderer in back-to-front painter's order and
@@ -805,11 +857,16 @@ struct WhaleSceneD3D11Renderer::Impl {
             if (!ResolveSpriteDrawPath(input, /*backendHasShaderPath=*/true, &resolved, &path, error))
                 return false;
 
+            SpriteBlendMode blendMode = SpriteBlendMode::Normal;
+            if (!ResolveSpriteBlendModeValue(*item.component, &blendMode, error))
+                return false;
+
             PreparedSprite prepared;
             prepared.node = item.node;
             prepared.component = item.component;
             prepared.material = resolved;
             prepared.drawPath = path;
+            prepared.blendMode = blendMode;
             prepared.textureAssetId = texture.id;
             if (path == SpriteDrawPath::ProgrammableMaterial) hasProgrammableMaterial = true;
             sprites.push_back(std::move(prepared));
@@ -1082,7 +1139,9 @@ struct WhaleSceneD3D11Renderer::Impl {
         return true;
     }
 
-    ObjectConstants BuildSpriteObjectConstants(const PreparedSprite& sprite) const noexcept {
+    ObjectConstants BuildSpriteObjectConstants(
+        const PreparedSprite& sprite,
+        SpriteBlendMode blendMode) const noexcept {
         ObjectConstants object{};
         BuildNodeWorld(definition.scene, *sprite.node, runtime, width, height, object.world);
         object.size[0] = static_cast<float>(width);
@@ -1108,6 +1167,7 @@ struct WhaleSceneD3D11Renderer::Impl {
                 ResolveNodeOpacity(definition.scene, *sprite.node, runtime),
             0.0,
             1.0));
+        object.premultiplyAlpha = SpriteBlendModeRequiresPremultipliedRgb(blendMode) ? 1.0f : 0.0f;
         return object;
     }
 
@@ -1145,13 +1205,20 @@ struct WhaleSceneD3D11Renderer::Impl {
         ID3D11SamplerState* sampler = linearSampler.Get();
         context->PSSetSamplers(WhaleShaderContract::kLinearSamplerRegister, 1, &sampler);
         const float blendFactor[4]{};
-        context->OMSetBlendState(alphaBlend.Get(), blendFactor, 0xFFFFFFFFu);
 
         for (const auto& sprite : sprites) {
             if (!sprite.node || !sprite.component) continue;
-            const ObjectConstants object = BuildSpriteObjectConstants(sprite);
+            SpriteBlendMode blendMode = sprite.blendMode;
+            if (!ResolveSpriteBlendModeValue(*sprite.component, &blendMode, error))
+                return false;
+            const ObjectConstants object = BuildSpriteObjectConstants(sprite, blendMode);
             if (sprite.drawPath != SpriteDrawPath::ProgrammableMaterial && object.opacity <= 0.0f) continue;
             if (!Upload(objectBuffer.Get(), object, error)) return false;
+
+            ID3D11BlendState* blendState = blendStates[SpriteBlendModeIndex(blendMode)].Get();
+            if (!blendState)
+                return Error(error, L"Whale Scene D3D11 blend state is unavailable.");
+            context->OMSetBlendState(blendState, blendFactor, 0xFFFFFFFFu);
 
             ID3D11VertexShader* vs = sprite.customVertexShader
                 ? sprite.customVertexShader.Get()
@@ -1505,7 +1572,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         textureCache.clear();
         for (auto& shader : postProcessShaders) shader.Reset();
         renderTargets.Reset();
-        alphaBlend.Reset();
+        for (auto& state : blendStates) state.Reset();
         linearSampler.Reset();
         postProcessBuffer.Reset();
         parameterBuffer.Reset();

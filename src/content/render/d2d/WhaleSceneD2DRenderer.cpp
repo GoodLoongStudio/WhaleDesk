@@ -13,6 +13,7 @@
 #include "whaledesk/WhaleSceneRuntime.h"
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/WhaleSceneSpriteOrder.h"
+#include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
 
 #include <windows.h>
@@ -681,6 +682,30 @@ struct WhaleSceneD2DRenderer::Impl {
         // the reason.
         const bool drawTextured = path == SpriteDrawPath::SpriteTexture;
         if (drawTextured && !ResolveSpriteTexture(component, &texture, error)) return false;
+
+        // WE-A2: A plain ID2D1RenderTarget only supports SRC_OVER (normal). Refuse non-normal
+        // blend modes explicitly instead of silently rendering the wrong composite.
+        {
+            const PropertyValue* blendValue = runtime.GetProperty(PropertyAddress{component.id, L"blendMode"});
+            if (!blendValue) {
+                if (const auto* declared = FindDefinitionProperty(component, L"blendMode"))
+                    blendValue = &declared->defaultValue;
+            }
+            if (blendValue) {
+                const auto* text = std::get_if<std::wstring>(blendValue);
+                SpriteBlendMode blendMode = SpriteBlendMode::Normal;
+                if (!text || !ParseSpriteBlendMode(*text, &blendMode)) {
+                    return Error(error,
+                        L"SpriteRenderer blendMode is invalid (component " + component.id + L").");
+                }
+                if (blendMode != SpriteBlendMode::Normal) {
+                    return Error(error,
+                        L"SpriteRenderer blendMode \"" + std::wstring(SpriteBlendModeKey(blendMode)) +
+                        L"\" is not supported in the D2D backend: render this scene with the D3D11 "
+                        L"backend, or use normal blendMode. (component " + component.id + L")");
+                }
+            }
+        }
 
         // The material colour is read on *both* paths, not just the solid one: a solidColor
         // material alongside a texture tints the image, which is what WhaleObjectColor does

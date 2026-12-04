@@ -19,6 +19,7 @@
 #include "whaledesk/WhaleAnchorPolicy.h"
 #include "whaledesk/WhaleClipGeometry.h"
 #include "whaledesk/WhaleSceneSpriteOrder.h"
+#include "whaledesk/WhaleSpriteBlendMode.h"
 
 #include <algorithm>
 #include <cmath>
@@ -137,6 +138,12 @@ bool SelfCheck() {
         orderScene.nodes = {root, hiddenParent, hiddenChild, visible};
         const auto collected = CollectVisibleSprites(orderScene);
         ok = ok && collected.size() == 1u && collected.front().component->id == L"comp://visible";
+    }
+    {
+        SpriteBlendMode mode = SpriteBlendMode::Normal;
+        ok = ok && !ParseSpriteBlendMode(L"", &mode);
+        ok = ok && !ParseSpriteBlendMode(L"add", &mode);
+        ok = ok && ParseSpriteBlendMode(L"additive", &mode) && mode == SpriteBlendMode::Additive;
     }
     return ok;
 }
@@ -646,6 +653,103 @@ void TestSpriteOrderAndVisibility() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 六、WE-A2 / WALL-01 图层混合模式解析、路由判定与合成数学
+// ---------------------------------------------------------------------------
+
+void TestSpriteBlendModes() {
+    // 1. 四种合法键往返一致，非法/大小写/空串一律拒绝。
+    const SpriteBlendMode allModes[4] = {
+        SpriteBlendMode::Normal,
+        SpriteBlendMode::Additive,
+        SpriteBlendMode::Multiply,
+        SpriteBlendMode::Screen,
+    };
+    for (const SpriteBlendMode expected : allModes) {
+        SpriteBlendMode parsed = SpriteBlendMode::Normal;
+        const std::wstring_view key = SpriteBlendModeKey(expected);
+        Check(ParseSpriteBlendMode(key, &parsed) && parsed == expected,
+              "合法 blendMode 往返解析一致");
+    }
+    Check(!ParseSpriteBlendMode(L"", nullptr), "空 blendMode 拒绝");
+    Check(!ParseSpriteBlendMode(L"add", nullptr), "未登记别名 add 拒绝");
+    Check(!ParseSpriteBlendMode(L"Additive", nullptr), "大写 Additive 拒绝");
+    Check(!ParseSpriteBlendMode(L"overlay", nullptr), "未实现模式 overlay 拒绝");
+
+    // 2. 预乘策略：Normal/Additive 用直通 alpha，Multiply/Screen 用预乘 RGB。
+    Check(!SpriteBlendModeRequiresPremultipliedRgb(SpriteBlendMode::Normal), "normal 不预乘");
+    Check(!SpriteBlendModeRequiresPremultipliedRgb(SpriteBlendMode::Additive), "additive 不预乘");
+    Check(SpriteBlendModeRequiresPremultipliedRgb(SpriteBlendMode::Multiply), "multiply 需预乘 RGB");
+    Check(SpriteBlendModeRequiresPremultipliedRgb(SpriteBlendMode::Screen), "screen 需预乘 RGB");
+
+    // 3. 合成参考数学：含半透明 Multiply 白片不提亮、alpha=0 恒等于底色。
+    const Color4 dst{0.5, 0.5, 0.5, 1.0};
+    {
+        const Color4 add = CompositeSpriteBlendRgb(SpriteBlendMode::Additive, Color4{0.4, 0.2, 0.0, 1.0}, dst);
+        CheckNear(add.r, 0.9, kTolerance, "additive r = 0.5 + 0.4");
+        CheckNear(add.g, 0.7, kTolerance, "additive g = 0.5 + 0.2");
+        CheckNear(add.b, 0.5, kTolerance, "additive b = 0.5 + 0.0");
+    }
+    {
+        const Color4 mul = CompositeSpriteBlendRgb(SpriteBlendMode::Multiply, Color4{0.5, 1.0, 0.0, 1.0}, dst);
+        CheckNear(mul.r, 0.25, kTolerance, "multiply r = 0.5 * 0.5");
+        CheckNear(mul.g, 0.5, kTolerance, "multiply g = 1.0 * 0.5");
+        CheckNear(mul.b, 0.0, kTolerance, "multiply b = 0.0 * 0.5");
+    }
+    {
+        // 半透明白色正片叠底必须保持原底色，绝不能因未预乘而过曝到 0.75/1.0。
+        const Color4 mulHalfWhite = CompositeSpriteBlendRgb(SpriteBlendMode::Multiply, Color4{1.0, 1.0, 1.0, 0.5}, dst);
+        CheckNear(mulHalfWhite.r, 0.5, kTolerance, "50% 透明白片 multiply 不提亮");
+        CheckNear(mulHalfWhite.g, 0.5, kTolerance, "50% 透明白片 multiply g 不变");
+        CheckNear(mulHalfWhite.b, 0.5, kTolerance, "50% 透明白片 multiply b 不变");
+    }
+    {
+        const Color4 scr = CompositeSpriteBlendRgb(SpriteBlendMode::Screen, Color4{0.5, 0.5, 0.0, 1.0}, dst);
+        CheckNear(scr.r, 0.75, kTolerance, "screen r = 0.5 + 0.5 - 0.25");
+        CheckNear(scr.g, 0.75, kTolerance, "screen g = 0.5 + 0.5 - 0.25");
+        CheckNear(scr.b, 0.5, kTolerance, "screen b = 0.5");
+    }
+    for (const SpriteBlendMode mode : allModes) {
+        const Color4 zero = CompositeSpriteBlendRgb(mode, Color4{1.0, 0.2, 0.8, 0.0}, dst);
+        CheckNear(zero.r, dst.r, kTolerance, "alpha=0 任意混合模式 r 保持底色");
+        CheckNear(zero.g, dst.g, kTolerance, "alpha=0 任意混合模式 g 保持底色");
+        CheckNear(zero.b, dst.b, kTolerance, "alpha=0 任意混合模式 b 保持底色");
+    }
+
+    // 4. SceneUsesNonNormalBlendMode 忽略禁用分支，仅对可见非 normal 返回真。
+    {
+        SceneDefinition scene;
+        scene.id = L"scene://blend-routing";
+        scene.rootNodeId = L"node://root";
+        SceneNodeDefinition root;
+        root.id = L"node://root";
+        root.enabled = true;
+        SceneNodeDefinition hidden;
+        hidden.id = L"node://hidden";
+        hidden.parentId = L"node://root";
+        hidden.enabled = false;
+        hidden.components.push_back(SceneComponentDefinition{
+            L"comp://hidden/sprite",
+            ComponentKind::SpriteRenderer,
+            {PropertyDefinition{L"blendMode", PropertyType::String, std::wstring(L"additive")}},
+        });
+        SceneNodeDefinition normalNode;
+        normalNode.id = L"node://normal";
+        normalNode.parentId = L"node://root";
+        normalNode.enabled = true;
+        normalNode.components.push_back(SceneComponentDefinition{
+            L"comp://normal/sprite",
+            ComponentKind::SpriteRenderer,
+            {PropertyDefinition{L"blendMode", PropertyType::String, std::wstring(L"normal")}},
+        });
+        scene.nodes = {root, hidden, normalNode};
+        Check(!SceneUsesNonNormalBlendMode(scene), "禁用节点的 additive 不触发 GPU 路由");
+
+        scene.nodes[1].enabled = true;
+        Check(SceneUsesNonNormalBlendMode(scene), "启用节点的 additive 触发 GPU 路由");
+    }
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -665,11 +769,12 @@ int wmain() {
     TestClipRectBasics();
     TestClipRectTransform();
     TestSpriteOrderAndVisibility();
+    TestSpriteBlendModes();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);
         return 1;
     }
-    std::printf("\nWALL-01 锚点/裁切/多精灵排序:全部 %d 项通过 (ALL CHECKS PASSED)\n", g_checks);
+    std::printf("\nWALL-01 锚点/裁切/多精灵/混合模式:全部 %d 项通过 (ALL CHECKS PASSED)\n", g_checks);
     return 0;
 }

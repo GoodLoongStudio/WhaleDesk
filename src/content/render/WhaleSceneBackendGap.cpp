@@ -2,6 +2,7 @@
 #include "whaledesk/WhaleSceneBackendGap.h"
 
 #include "whaledesk/WhaleAnalyticParticleField.h"
+#include "whaledesk/WhaleSpriteBlendMode.h"
 
 namespace whaledesk::content {
 namespace {
@@ -13,6 +14,7 @@ namespace {
 constexpr char kPostProcessId[] = "scene.postProcess";
 constexpr char kMeshAssetId[] = "asset.mesh";
 constexpr char kParticleId[] = "scene.particleSystem";
+constexpr char kSpriteRendererId[] = "scene.spriteRenderer";
 
 bool BackendHas(ContentBackend backend, ContentBackend capability) noexcept {
     return (BackendBit(backend) & BackendBit(capability)) != 0;
@@ -71,6 +73,24 @@ CapabilityGapReport JudgeSceneAgainstBackend(const SceneRuntimeDefinition& defin
         report.gaps.push_back(CapabilityGap{
             kParticleId,
             L"粒子发射器(" + std::to_wstring(droppedEmitters) + L" 个非解析型,D2D 只绘制解析型)",
+        });
+    }
+
+    // 规则 4:非 normal 混合模式(WE-A2)。普通 ID2D1RenderTarget 无自定义混合模式,仅 D3D11 支持。
+    std::size_t nonNormalBlendSprites = 0;
+    std::wstring lastBlendMode;
+    for (const auto& item : CollectVisibleSprites(definition.scene)) {
+        if (!item.component) continue;
+        const SpriteBlendMode mode = DeclaredSpriteBlendMode(*item.component);
+        if (mode == SpriteBlendMode::Normal) continue;
+        ++nonNormalBlendSprites;
+        lastBlendMode = std::wstring(SpriteBlendModeKey(mode));
+    }
+    if (nonNormalBlendSprites > 0) {
+        report.gaps.push_back(CapabilityGap{
+            kSpriteRendererId,
+            L"blendMode(" + std::to_wstring(nonNormalBlendSprites) + L" 个非 normal 精灵,如 " +
+                lastBlendMode + L",仅 D3D11 支持)",
         });
     }
 

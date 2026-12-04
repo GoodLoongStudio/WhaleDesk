@@ -1,4 +1,5 @@
 #include "whaledesk/WhaleSceneModel.h"
+#include "whaledesk/WhaleSpriteBlendMode.h"
 
 #include <algorithm>
 #include <cwctype>
@@ -150,6 +151,17 @@ bool WhaleSceneModel::Validate(const SceneDefinition& scene, std::wstring* error
                         if (asset->type != AssetType::Image)
                             return Fail(error, L"SpriteRenderer texture must reference an Image asset: " + reference->id);
                     }
+                }
+                const auto* blendMode = FindProperty(component, L"blendMode");
+                if (blendMode) {
+                    const auto* text = std::get_if<std::wstring>(&blendMode->defaultValue);
+                    if (blendMode->type != PropertyType::String || !text)
+                        return Fail(error, L"SpriteRenderer blendMode must be a string: " + component.id);
+                    SpriteBlendMode parsed = SpriteBlendMode::Normal;
+                    if (!ParseSpriteBlendMode(*text, &parsed))
+                        return Fail(error,
+                            L"SpriteRenderer blendMode must be normal, additive, multiply, or screen: " +
+                            *text + L" (component " + component.id + L")");
                 }
             }
         }

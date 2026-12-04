@@ -663,6 +663,132 @@ int wmain() {
              "全帧无纯红像素 —— 禁用父节点隐藏了启用子节点");
     }
 
+    // Phase 5 (WE-A2): D3D11 blendMode pixel readback across 4 quadrants on 64x64:
+    //   Background: full-screen solid gray (0.5, 0.5, 0.5, 1.0) -> (128, 128, 128)
+    //   TL (-16,-16 -> px 16,16): additive (0.4, 0.2, 0.0, 1.0) -> (0.9, 0.7, 0.5)
+    //   TR (+16,-16 -> px 48,16): multiply (0.5, 1.0, 0.0, 1.0) -> (0.25, 0.5, 0.0)
+    //   BL (-16,+16 -> px 16,48): screen   (0.5, 0.5, 0.0, 1.0) -> (0.75, 0.75, 0.5)
+    //   BR (+16,+16 -> px 48,48): multiply white (1.0, 1.0, 1.0) @ opacity 0.5 -> stays (0.5, 0.5, 0.5)
+    Phase("验证 D3D11 四种图层混合模式像素合成(WE-A2)");
+    renderer.Reset();
+    constexpr std::string_view blendSceneJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-blendmodes","kind":"wallpaper","profile":"wallpaper","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[]},
+        {"id":"node://bg","name":"Bg","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://bg/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://bg/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[0.5,0.5,0.5,1.0]},
+            {"name":"blendMode","type":"string","default":"normal"},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]},
+        {"id":"node://add","name":"Additive","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://add/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[-16.0,-16.0]},
+            {"name":"scale","type":"vec2","default":[0.25,0.25]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://add/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[0.4,0.2,0.0,1.0]},
+            {"name":"blendMode","type":"string","default":"additive"},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]},
+        {"id":"node://mul","name":"Multiply","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://mul/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[16.0,-16.0]},
+            {"name":"scale","type":"vec2","default":[0.25,0.25]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://mul/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[0.5,1.0,0.0,1.0]},
+            {"name":"blendMode","type":"string","default":"multiply"},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]},
+        {"id":"node://scr","name":"Screen","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://scr/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[-16.0,16.0]},
+            {"name":"scale","type":"vec2","default":[0.25,0.25]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://scr/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[0.5,0.5,0.0,1.0]},
+            {"name":"blendMode","type":"string","default":"screen"},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]},
+        {"id":"node://mul-half","name":"MultiplyHalfWhite","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://mul-half/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[16.0,16.0]},
+            {"name":"scale","type":"vec2","default":[0.25,0.25]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://mul-half/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":0.5},
+            {"name":"tint","type":"color","default":[1.0,1.0,1.0,1.0]},
+            {"name":"blendMode","type":"string","default":"multiply"},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]}
+      ],
+      "assets":[],"shaders":[],
+      "materials":[{"id":"material://white","model":"builtin","builtinName":"solidColor","properties":[
+        {"name":"color","type":"color","default":[1.0,1.0,1.0,1.0]}],"textures":[]}],
+      "inputs":[{"id":"input://frame/time","type":"float","default":0.0}],
+      "bindings":[],"animations":[]
+    })json";
+
+    const bool wroteBlendScene = WriteTextFile(root / L"scene.json", blendSceneJson);
+    Step(wroteBlendScene, "写出含 normal/additive/multiply/screen 的混合模式场景");
+
+    error.clear();
+    const bool blendLoaded = wroteBlendScene && renderer.Load(root, window, &error);
+    if (!blendLoaded && !error.empty()) std::printf("      Load 失败: %ls\n", error.c_str());
+    Step(blendLoaded, "加载混合模式 D3D11 场景");
+
+    const bool blendDrew = blendLoaded && renderer.Draw(0.0f, &error);
+    pump();
+    if (!blendDrew && !error.empty()) std::printf("      Draw 失败: %ls\n", error.c_str());
+    Step(blendDrew, "绘制混合模式一帧");
+
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool blendRead = blendDrew && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    if (!blendRead && !error.empty()) std::printf("      ReadBack 失败: %ls\n", error.c_str());
+    const bool blendFramed = blendRead && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    Step(blendFramed, "把 64x64 混合模式帧读回 CPU");
+
+    if (blendFramed) {
+        auto nearByte = [](unsigned actual, unsigned expected) {
+            return actual + 6u >= expected && expected + 6u >= actual;
+        };
+        const auto [cB, cG, cR, cA] = pixelAt(32, 32);
+        const auto [aB, aG, aR, aA] = pixelAt(16, 16);
+        const auto [mB, mG, mR, mA] = pixelAt(48, 16);
+        const auto [sB, sG, sR, sA] = pixelAt(16, 48);
+        const auto [hB, hG, hR, hA] = pixelAt(48, 48);
+        std::printf("      bg=(%u,%u,%u) add=(%u,%u,%u) mul=(%u,%u,%u) scr=(%u,%u,%u) mulHalfW=(%u,%u,%u)\n",
+                    cR, cG, cB, aR, aG, aB, mR, mG, mB, sR, sG, sB, hR, hG, hB);
+        Step(cA == 0xFF && nearByte(cR, 128) && nearByte(cG, 128) && nearByte(cB, 128),
+             "中心 (32,32) 为底色灰 (128,128,128)");
+        Step(aA == 0xFF && nearByte(aR, 230) && nearByte(aG, 179) && nearByte(aB, 128),
+             "左上 (16,16) additive 合成符合 (0.9, 0.7, 0.5)");
+        Step(mA == 0xFF && nearByte(mR, 64) && nearByte(mG, 128) && nearByte(mB, 0),
+             "右上 (48,16) multiply 合成符合 (0.25, 0.5, 0.0)");
+        Step(sA == 0xFF && nearByte(sR, 191) && nearByte(sG, 191) && nearByte(sB, 128),
+             "左下 (16,48) screen 合成符合 (0.75, 0.75, 0.5)");
+        Step(hA == 0xFF && nearByte(hR, 128) && nearByte(hG, 128) && nearByte(hB, 128),
+             "右下 (48,48) 50% 透明白片 multiply 保持原底色(预乘生效，无过曝)");
+    }
+
     Phase("销毁渲染器(离开作用域)");
     Phase("释放 COM 对象(必须在 CoUninitialize 之前)");
     if (window) DestroyWindow(window);
