@@ -1212,15 +1212,15 @@ int wmain() {
       ]
     })json";
 
-    const bool wroteParticleScene = wroteParticleSheet && WriteTextFile(root / L"scene.json", particleSheetSceneJson);
-    Step(wroteParticleScene, "写出含 2x1 序列帧加法粒子的场景");
+    const bool wroteSheetParticleScene = wroteParticleSheet && WriteTextFile(root / L"scene.json", particleSheetSceneJson);
+    Step(wroteSheetParticleScene, "写出含 2x1 序列帧加法粒子的场景");
 
     error.clear();
-    const bool particleLoaded = wroteParticleScene && renderer.Load(root, window, &error);
-    if (!particleLoaded && !error.empty()) std::printf("      Load 失败: %ls\n", error.c_str());
-    Step(particleLoaded, "加载序列帧粒子 D3D11 场景");
+    const bool sheetParticleLoaded = wroteSheetParticleScene && renderer.Load(root, window, &error);
+    if (!sheetParticleLoaded && !error.empty()) std::printf("      Load 失败: %ls\n", error.c_str());
+    Step(sheetParticleLoaded, "加载序列帧粒子 D3D11 场景");
 
-    const bool pDraw0 = particleLoaded && renderer.Draw(0.0f, &error);
+    const bool pDraw0 = sheetParticleLoaded && renderer.Draw(0.0f, &error);
     const bool pDraw1 = pDraw0 && renderer.Draw(0.25f, &error);
     pump();
     if (!pDraw1 && !error.empty()) std::printf("      Draw(0.25) 失败: %ls\n", error.c_str());
