@@ -1,4 +1,5 @@
 #include "whaledesk/VideoWallpaperPlayer.h"
+#include "whaledesk/WhaleVideoAssetPolicy.h"
 #include <mfapi.h>
 #include <mfplay.h>
 #include <wrl/client.h>
@@ -125,6 +126,8 @@ struct VideoWallpaperPlayer::Impl {
     bool muted{true};
     float volume{0.0f};
     float playbackRate{1.0f};
+    double cachedDurationSeconds{-1.0};
+    ULONGLONG lastSeamlessLoopMs{0};
     HRESULT lastError{S_OK};
     HWND targetWindow{};
     SIZE lastClientSize{};
@@ -226,6 +229,8 @@ struct VideoWallpaperPlayer::Impl {
         targetWindow = nullptr;
         lastClientSize = {};
         nativeSize = {};
+        cachedDurationSeconds = -1.0;
+        lastSeamlessLoopMs = 0;
         ended.store(false, std::memory_order_relaxed);
         mediaReady.store(false, std::memory_order_relaxed);
         asyncError.store(S_OK, std::memory_order_relaxed);
@@ -291,6 +296,7 @@ void VideoWallpaperPlayer::Tick() {
     const bool becameReady = impl_->mediaReady.exchange(false, std::memory_order_acq_rel);
     if (becameReady) {
         impl_->RefreshNativeSize();
+        impl_->cachedDurationSeconds = DurationSeconds();
         impl_->placementDirty = true;
         impl_->controlsDirty = true;
     }
@@ -310,11 +316,29 @@ void VideoWallpaperPlayer::Tick() {
         else UpdateVideo();
     }
 
+    // WE-C4: Seamless pre-emptive loop lookahead — seek back to 0 right before
+    // PLAYBACK_ENDED flushes EVR so looping videos have no black-frame stall.
+    if (impl_->looping && !impl_->paused) {
+        if (impl_->cachedDurationSeconds <= 0.0) impl_->cachedDurationSeconds = DurationSeconds();
+        const double pos = PositionSeconds();
+        const ULONGLONG nowMs = GetTickCount64();
+        const double elapsedMs = impl_->lastSeamlessLoopMs == 0
+            ? 1000.0
+            : static_cast<double>(nowMs - impl_->lastSeamlessLoopMs);
+        if (content::ShouldPreemptivelyLoopVideo(
+                pos, impl_->cachedDurationSeconds, impl_->playbackRate, impl_->looping, elapsedMs)) {
+            impl_->lastSeamlessLoopMs = nowMs;
+            Restart();
+            return;
+        }
+    }
+
     if (!impl_->ended.exchange(false, std::memory_order_acq_rel)) return;
     if (!impl_->looping) {
         impl_->paused = true;
         return;
     }
+    impl_->lastSeamlessLoopMs = GetTickCount64();
     Restart();
 }
 
@@ -469,7 +493,7 @@ std::wstring VideoWallpaperPlayer::DiagnosticsText() const {
         : std::wstring(L"音量 ") + std::to_wstring(static_cast<int>(impl_->volume * 100.0f)) + L"%";
     text << L" · " << audio
          << L" · " << impl_->playbackRate << L"×"
-         << L" · " << (impl_->looping ? L"循环" : L"单次");
+         << L" · " << (impl_->looping ? L"无缝循环" : L"单次");
     const auto timeline = FormatTimeline(PositionSeconds(), DurationSeconds());
     if (!timeline.empty()) text << L" · " << timeline;
     if (impl_->player) {

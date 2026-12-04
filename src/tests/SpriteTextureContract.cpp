@@ -272,6 +272,30 @@ int wmain() {
         Check(!WhaleSceneModel::Validate(scene, &error), "effectStrength 超出 [0,0.25] -> 拒绝");
     }
 
+    std::printf("\n11. VideoRenderer 与 AssetType::Video 扩展名校验(WE-C4)\n");
+    {
+        SceneDefinition scene = Base();
+        auto& comp = Sprite(scene);
+        comp.kind = ComponentKind::VideoRenderer;
+        scene.assets.push_back(AssetDefinition{L"asset://vid/bg", AssetType::Video, L"assets/bg.mp4"});
+        comp.properties.push_back(PropertyDefinition{L"video", PropertyType::AssetReference, AssetReference{L"asset://vid/bg"}});
+        comp.properties.push_back(PropertyDefinition{L"playbackRate", PropertyType::Float, 1.5});
+        Check(WhaleSceneModel::Validate(scene, &error), "VideoRenderer 指向 .mp4 Video 资产 -> 通过");
+    }
+    {
+        SceneDefinition scene = Base();
+        scene.assets.push_back(AssetDefinition{L"asset://vid/bad", AssetType::Video, L"assets/bg.gif"});
+        Check(!WhaleSceneModel::Validate(scene, &error), "Video 资产使用非视频扩展名 .gif -> 拒绝");
+    }
+    {
+        SceneDefinition scene = Base();
+        auto& comp = Sprite(scene);
+        comp.kind = ComponentKind::VideoRenderer;
+        scene.assets.push_back(AssetDefinition{L"asset://img/bg", AssetType::Image, L"assets/bg.png"});
+        comp.properties.push_back(PropertyDefinition{L"video", PropertyType::AssetReference, AssetReference{L"asset://img/bg"}});
+        Check(!WhaleSceneModel::Validate(scene, &error), "VideoRenderer 指向非 Video 资产 -> 拒绝");
+    }
+
     std::printf("\n%s (%d failure(s))\n", failures ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED", failures);
     return failures ? 1 : 0;
 }

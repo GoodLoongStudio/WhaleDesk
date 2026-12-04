@@ -3,6 +3,7 @@
 #include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
+#include "whaledesk/WhaleVideoAssetPolicy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -261,6 +262,46 @@ bool WhaleSceneModel::Validate(const SceneDefinition& scene, std::wstring* error
                     }
                 }
             }
+            if (component.kind == ComponentKind::VideoRenderer) {
+                const auto* videoProp = FindProperty(component, L"video");
+                if (!videoProp) videoProp = FindProperty(component, L"source");
+                if (videoProp) {
+                    const auto* reference = std::get_if<AssetReference>(&videoProp->defaultValue);
+                    if (videoProp->type != PropertyType::AssetReference || !reference)
+                        return Fail(error, L"VideoRenderer video must be an assetReference: " + component.id);
+                    if (!reference->id.empty()) {
+                        const auto* asset = FindAsset(scene, reference->id);
+                        if (!asset)
+                            return Fail(error, L"VideoRenderer video references a missing asset: " + reference->id);
+                        if (asset->type != AssetType::Video)
+                            return Fail(error, L"VideoRenderer video must reference a Video asset: " + reference->id);
+                    }
+                }
+                const auto* rate = FindProperty(component, L"playbackRate");
+                if (rate) {
+                    const auto* val = std::get_if<double>(&rate->defaultValue);
+                    if (rate->type != PropertyType::Float || !val || !std::isfinite(*val) || *val < 0.1 || *val > 4.0)
+                        return Fail(error, L"VideoRenderer playbackRate must be in [0.1, 4.0]: " + component.id);
+                }
+                const auto* blendMode = FindProperty(component, L"blendMode");
+                if (blendMode) {
+                    const auto* text = std::get_if<std::wstring>(&blendMode->defaultValue);
+                    SpriteBlendMode parsed = SpriteBlendMode::Normal;
+                    if (blendMode->type != PropertyType::String || !text || !ParseSpriteBlendMode(*text, &parsed))
+                        return Fail(error, L"VideoRenderer blendMode is invalid: " + component.id);
+                }
+                const auto* maskTexture = FindProperty(component, L"maskTexture");
+                if (maskTexture) {
+                    const auto* reference = std::get_if<AssetReference>(&maskTexture->defaultValue);
+                    if (maskTexture->type != PropertyType::AssetReference || !reference)
+                        return Fail(error, L"VideoRenderer maskTexture must be an assetReference: " + component.id);
+                    if (!reference->id.empty()) {
+                        const auto* asset = FindAsset(scene, reference->id);
+                        if (!asset || asset->type != AssetType::Image)
+                            return Fail(error, L"VideoRenderer maskTexture must reference an Image asset: " + reference->id);
+                    }
+                }
+            }
         }
     }
 
@@ -315,6 +356,10 @@ bool WhaleSceneModel::Validate(const SceneDefinition& scene, std::wstring* error
         } else if (asset.type == AssetType::Font) {
             if (!IsSupportedFontExtension(asset.source)) {
                 return Fail(error, L"Font asset must use a .ttf, .otf, .ttc, or .otc source: " + asset.id);
+            }
+        } else if (asset.type == AssetType::Video) {
+            if (!IsSupportedVideoExtension(asset.source)) {
+                return Fail(error, L"Video asset must use a .mp4, .m4v, .mov, .wmv, .webm, .mkv, or .avi source: " + asset.id);
             }
         }
     }

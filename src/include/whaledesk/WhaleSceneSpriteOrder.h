@@ -68,4 +68,19 @@ inline std::vector<SpriteDrawItem> CollectVisibleSprites(const SceneDefinition& 
     return items;
 }
 
+// Collects visible SpriteRenderer and VideoRenderer layers in painter's order (WE-C4).
+inline std::vector<SpriteDrawItem> CollectVisibleDrawableLayers(const SceneDefinition& scene) {
+    std::vector<SpriteDrawItem> items;
+    for (const auto& node : scene.nodes) {
+        if (!IsNodeEffectivelyEnabled(scene, node)) continue;
+        for (const auto& component : node.components) {
+            if (component.kind == ComponentKind::SpriteRenderer ||
+                component.kind == ComponentKind::VideoRenderer) {
+                items.push_back(SpriteDrawItem{&node, &component});
+            }
+        }
+    }
+    return items;
+}
+
 } // namespace whaledesk::content

@@ -757,7 +757,9 @@ void TestCapabilitiesListsWhatIsActuallyAvailable() {
     // 连校验都过得去(CAP-01 的 D-3)。
     Check(reply.payload.find("[Real] scene.transform") != std::string::npos,
           "会执行的场景能力标成 Real,模型才敢用它。");
-    Check(reply.payload.find("[DeclaredOnly] scene.videoRenderer") != std::string::npos,
+    Check(reply.payload.find("[Real] scene.videoRenderer") != std::string::npos,
+          "D3D11 视频纹理图层已真实可执行,标成 Real。");
+    Check(reply.payload.find("[DeclaredOnly] scene.script") != std::string::npos,
           "零像素的组件 kind 标成 DeclaredOnly,并说明为什么不执行。");
     Check(reply.payload.find("仅声明的能力写进包会通过校验但不产生任何像素") != std::string::npos,
           "自述讲明仅声明那一档的后果。");

@@ -10,6 +10,7 @@
 #include "whaledesk/WhaleD3D11ParticleRenderer.h"
 #include "whaledesk/WhaleD3D11RenderTarget.h"
 #include "whaledesk/WhaleD3D11TextureLoader.h"
+#include "whaledesk/WhaleD3D11VideoTexture.h"
 #include "whaledesk/WhaleDWritePackageFonts.h"
 #include "whaledesk/WhaleFontAssetPolicy.h"
 #include "whaledesk/WhaleGpuParameterBlock.h"
@@ -706,11 +707,15 @@ struct WhaleSceneD3D11Renderer::Impl {
         SpriteMaskChannel maskChannel{SpriteMaskChannel::Luma};
         SpriteEffectKind effectKind{SpriteEffectKind::None};
         std::wstring textureAssetId;
+        std::wstring videoAssetId;
+        bool videoLoop{true};
+        double videoPlaybackRate{1.0};
         std::wstring maskTextureAssetId;
         bool vertexUsesQuad{true};
         ComPtr<ID3D11VertexShader> customVertexShader;
         ComPtr<ID3D11PixelShader> customPixelShader;
         std::array<ComPtr<ID3D11ShaderResourceView>, 16> textureViews;
+        std::unique_ptr<WhaleD3D11VideoTexture> videoTexture;
     };
 
     HWND window{};
@@ -1095,16 +1100,67 @@ struct WhaleSceneD3D11Renderer::Impl {
     // Collects every visible SpriteRenderer in back-to-front painter's order and
     // resolves each one through the shared material policy so D3D11 and D2D agree on
     // every layer of a multi-sprite scene.
+    AssetReference VideoLayerAssetReference(const SceneComponentDefinition& component) const {
+        static constexpr const wchar_t* kVideoProps[2] = {L"video", L"source"};
+        for (const wchar_t* propName : kVideoProps) {
+            const auto* value = runtime.GetProperty(PropertyAddress{component.id, propName});
+            if (!value) {
+                if (const auto* declared = FindComponentProperty(component, propName))
+                    value = &declared->defaultValue;
+            }
+            const auto* reference = value ? std::get_if<AssetReference>(value) : nullptr;
+            if (reference && !reference->id.empty()) return *reference;
+        }
+        return {};
+    }
+
     bool ResolveSceneSprites(std::wstring* error) {
         sprites.clear();
         hasProgrammableMaterial = false;
-        const auto visible = CollectVisibleSprites(definition.scene);
+        const auto visible = CollectVisibleDrawableLayers(definition.scene);
         if (visible.empty())
-            return Error(error, L"Scene has no SpriteRenderer for the D3D11 backend.");
+            return Error(error, L"Scene has no SpriteRenderer or VideoRenderer for the D3D11 backend.");
 
         sprites.reserve(visible.size());
         for (const auto& item : visible) {
             if (!item.node || !item.component) continue;
+
+            if (item.component->kind == ComponentKind::VideoRenderer) {
+                const auto videoRef = VideoLayerAssetReference(*item.component);
+                if (videoRef.id.empty())
+                    return Error(error, L"VideoRenderer requires a non-empty video assetReference: " + item.component->id);
+                SpriteBlendMode blendMode = SpriteBlendMode::Normal;
+                if (!ResolveSpriteBlendModeValue(*item.component, &blendMode, error)) return false;
+                const auto maskTexture = SpriteMaskTextureReference(*item.component);
+                SpriteMaskChannel maskChannel = SpriteMaskChannel::Luma;
+                if (!ResolveSpriteMaskChannelValue(*item.component, &maskChannel, error)) return false;
+                const SpriteEffectKind effectKind = DeclaredSpriteEffectKind(*item.component);
+
+                bool loop = true;
+                if (const auto* lp = FindComponentProperty(*item.component, L"loop")) {
+                    if (const auto* b = std::get_if<bool>(&lp->defaultValue)) loop = *b;
+                }
+                double rate = 1.0;
+                if (const auto* rp = FindComponentProperty(*item.component, L"playbackRate")) {
+                    if (const auto* r = std::get_if<double>(&rp->defaultValue); r && std::isfinite(*r))
+                        rate = std::clamp(*r, 0.1, 4.0);
+                }
+
+                PreparedSprite prepared;
+                prepared.node = item.node;
+                prepared.component = item.component;
+                prepared.drawPath = SpriteDrawPath::SpriteTexture;
+                prepared.blendMode = blendMode;
+                prepared.maskChannel = maskChannel;
+                prepared.effectKind = effectKind;
+                prepared.videoAssetId = videoRef.id;
+                prepared.videoLoop = loop;
+                prepared.videoPlaybackRate = rate;
+                prepared.maskTextureAssetId = maskTexture.id;
+                sprites.push_back(std::move(prepared));
+                continue;
+            }
+
             const auto materialId = MaterialIdFor(*item.component, runtime);
             const auto texture = SpriteTextureReference(*item.component);
 
@@ -1176,7 +1232,21 @@ struct WhaleSceneD3D11Renderer::Impl {
         textureCache.clear();
         for (auto& sprite : sprites) {
             for (auto& view : sprite.textureViews) view.Reset();
-            if (sprite.drawPath == SpriteDrawPath::SpriteTexture) {
+            sprite.videoTexture.reset();
+            if (!sprite.videoAssetId.empty()) {
+                const auto* asset = assets.Find(sprite.videoAssetId);
+                if (!asset)
+                    return Error(error, L"VideoRenderer video asset is missing from the package: " + sprite.videoAssetId);
+                if (asset->type != AssetType::Video)
+                    return Error(error, L"VideoRenderer video must reference a Video asset: " + sprite.videoAssetId);
+                auto videoTex = std::make_unique<WhaleD3D11VideoTexture>();
+                std::wstring videoError;
+                if (!videoTex->Initialize(device.Get(), asset->resolvedPath, &videoError))
+                    return Error(error, videoError);
+                sprite.textureViews[static_cast<std::size_t>(WhaleShaderContract::kInputTextureRegister)] =
+                    videoTex->ShaderResourceView();
+                sprite.videoTexture = std::move(videoTex);
+            } else if (sprite.drawPath == SpriteDrawPath::SpriteTexture) {
                 // t0 is where the builtin textured pixel shader samples. It is also the slot a
                 // programmable material would use for `input`, which is why the two are mutually
                 // exclusive and why this can only run on the non-programmable branch.
@@ -1599,8 +1669,17 @@ struct WhaleSceneD3D11Renderer::Impl {
         context->PSSetSamplers(WhaleShaderContract::kLinearSamplerRegister, 1, &sampler);
         const float blendFactor[4]{};
 
-        for (const auto& sprite : sprites) {
+        for (auto& sprite : sprites) {
             if (!sprite.node || !sprite.component) continue;
+            if (sprite.videoTexture && sprite.videoTexture->Valid()) {
+                std::wstring videoError;
+                if (!sprite.videoTexture->Update(
+                        context.Get(), static_cast<double>(frame.time),
+                        sprite.videoLoop, sprite.videoPlaybackRate, &videoError)) {
+                    context->RSSetState(nullptr);
+                    return Error(error, videoError);
+                }
+            }
             SpriteBlendMode blendMode = sprite.blendMode;
             if (!ResolveSpriteBlendModeValue(*sprite.component, &blendMode, error)) {
                 context->RSSetState(nullptr);

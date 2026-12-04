@@ -17,6 +17,7 @@
 #include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSpriteEffectPolicy.h"
+#include "whaledesk/WhaleVideoAssetPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
 
@@ -426,6 +427,12 @@ struct WhaleSceneD2DRenderer::Impl {
                 L"This package declares spatial:3d, which the D2D backend cannot render. "
                 L"Lights, fog, mesh assets and the third axis are not implemented; the D3D11 "
                 L"backend is the planned home for 3D. Declare spatial:2d, or use the D3D11 backend. "
+                L"(scene " + definition.scene.id + L")");
+        }
+        if (SceneUsesVideoRenderer(definition.scene)) {
+            return Error(error,
+                L"This package declares a visible VideoRenderer, which requires the D3D11 video "
+                L"texture pipeline and cannot render in the D2D backend. Render with D3D11. "
                 L"(scene " + definition.scene.id + L")");
         }
         // Same rule for post-processing: the D3D11 backend compiles and runs up to 8

@@ -5,6 +5,7 @@
 #include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
+#include "whaledesk/WhaleVideoAssetPolicy.h"
 
 namespace whaledesk::content {
 namespace {
@@ -17,6 +18,7 @@ constexpr char kPostProcessId[] = "scene.postProcess";
 constexpr char kMeshAssetId[] = "asset.mesh";
 constexpr char kParticleId[] = "scene.particleSystem";
 constexpr char kSpriteRendererId[] = "scene.spriteRenderer";
+constexpr char kVideoRendererId[] = "scene.videoRenderer";
 
 bool BackendHas(ContentBackend backend, ContentBackend capability) noexcept {
     return (BackendBit(backend) & BackendBit(capability)) != 0;
@@ -124,6 +126,14 @@ CapabilityGapReport JudgeSceneAgainstBackend(const SceneRuntimeDefinition& defin
             kSpriteRendererId,
             L"effect(" + std::to_wstring(effectSprites) + L" 个 2.5D 精灵特效,如 " +
                 lastEffect + L",仅 D3D11 支持)",
+        });
+    }
+
+    // 规则 7:Scene 内视频图层(WE-C4)。仅 D3D11 通过 Media Foundation SourceReader 纹理管线支持。
+    if (SceneUsesVideoRenderer(definition.scene)) {
+        report.gaps.push_back(CapabilityGap{
+            kVideoRendererId,
+            L"videoRenderer(Scene 视频纹理图层,仅 D3D11 支持)",
         });
     }
 

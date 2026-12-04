@@ -10,6 +10,7 @@
 #include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
+#include "whaledesk/WhaleVideoAssetPolicy.h"
 #include "whaledesk/WhaleSceneTimelinePolicy.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/VideoWallpaperPlayer.h"
@@ -89,7 +90,8 @@ bool CanonicalSceneUsesGpu(const fs::path& packageRoot, bool* usesGpu, std::wstr
     }
     if (content::SceneUsesNonNormalBlendMode(definition.scene) ||
         content::SceneUsesSpriteMask(definition.scene) ||
-        content::SceneUsesSpriteEffect(definition.scene)) {
+        content::SceneUsesSpriteEffect(definition.scene) ||
+        content::SceneUsesVideoRenderer(definition.scene)) {
         *usesGpu = true;
         return true;
     }

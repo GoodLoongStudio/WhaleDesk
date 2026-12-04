@@ -59,11 +59,15 @@ int wmain() {
     Check(QueryCapability("audio.read").klass == CapabilityQueryClass::Unknown,
           "虚构的 manifest capability 也在目录里找不到。");
 
-    const auto declared = QueryCapability("scene.videoRenderer");
+    const auto declared = QueryCapability("scene.script");
     Check(declared.klass == CapabilityQueryClass::DeclaredOnly,
-          "videoRenderer 写得出来但没有后端执行它 —— 不能报成支持。");
+          "script 写得出来但没有后端执行它 —— 不能报成支持。");
     Check(declared.entry != nullptr && !declared.entry->note.empty(),
           "仅声明那条必须说清为什么不执行。");
+    Check(QueryCapability("scene.videoRenderer", BackendBit(ContentBackend::D3D11)).klass == CapabilityQueryClass::Real,
+          "videoRenderer 已在 D3D11 上经视频纹理管线真实执行。");
+    Check(QueryCapability("scene.videoRenderer", BackendBit(ContentBackend::D2D)).klass == CapabilityQueryClass::BackendUnsupported,
+          "videoRenderer 在 D2D 上为后端不支持。");
 
     const auto backend = QueryCapability("scene.textRenderer", BackendBit(ContentBackend::D3D11));
     Check(backend.klass == CapabilityQueryClass::Real,

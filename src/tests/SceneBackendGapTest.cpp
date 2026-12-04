@@ -211,6 +211,30 @@ void TestSpriteEffectIsGapOnD2DOnly() {
           "禁用节点的 2.5D effect:D2D 不报假阳性");
 }
 
+void TestVideoRendererIsGapOnD2DOnly() {
+    SceneRuntimeDefinition def;
+    def.scene.spatial = SceneSpatialMode::TwoD;
+    def.scene.rootNodeId = L"node://root";
+    SceneNodeDefinition root;
+    root.id = L"node://root";
+    root.enabled = true;
+    SceneNodeDefinition vid;
+    vid.id = L"node://vid";
+    vid.parentId = L"node://root";
+    vid.enabled = true;
+    vid.components.push_back(SceneComponentDefinition{L"component://vid/player", ComponentKind::VideoRenderer, {}});
+    def.scene.nodes = {root, vid};
+
+    Check(!JudgeSceneAgainstBackend(def, ContentBackend::D2D).Empty(),
+          "VideoRenderer:D2D 必须报 gap");
+    Check(JudgeSceneAgainstBackend(def, ContentBackend::D3D11).Empty(),
+          "VideoRenderer:D3D11 不报(已实现)");
+
+    def.scene.nodes[1].enabled = false;
+    Check(JudgeSceneAgainstBackend(def, ContentBackend::D2D).Empty(),
+          "禁用节点的 VideoRenderer:D2D 不报假阳性");
+}
+
 } // namespace
 
 int wmain() {
@@ -224,6 +248,7 @@ int wmain() {
     TestNonNormalBlendModeIsGapOnD2DOnly();
     TestMaskTextureIsGapOnD2DOnly();
     TestSpriteEffectIsGapOnD2DOnly();
+    TestVideoRendererIsGapOnD2DOnly();
 
     std::printf("SceneBackendGapTest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

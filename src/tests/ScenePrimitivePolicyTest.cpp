@@ -25,6 +25,7 @@
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhalePerMonitorPerformancePolicy.h"
 #include "whaledesk/WhaleAudioDuckingPolicy.h"
+#include "whaledesk/WhaleVideoAssetPolicy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1030,6 +1031,44 @@ void TestAudioDuckingPolicy() {
               "恢复完成后回到目标音量 1.0");
 }
 
+// ---------------------------------------------------------------------------
+// 十二、WE-C4 视频无缝循环与 VideoRenderer 资产策略
+// ---------------------------------------------------------------------------
+
+void TestVideoAssetAndSeamlessLoopPolicy() {
+    Check(IsSupportedVideoExtension(L"assets/bg.mp4"), ".mp4 合法");
+    Check(IsSupportedVideoExtension(L"assets/CLIP.MOV"), "大写 .MOV 合法");
+    Check(IsSupportedVideoExtension(L"assets/loop.webm"), ".webm 合法");
+    Check(!IsSupportedVideoExtension(L"assets/bg.png"), ".png 拒绝");
+    Check(!IsSupportedVideoExtension(L"assets/noext"), "无扩展名拒绝");
+
+    CheckNear(ComputeVideoLoopTimestamp(12.5, 10.0, 1.0, true), 2.5, 1e-6, "loop=true 按时长取模回绕");
+    CheckNear(ComputeVideoLoopTimestamp(12.5, 10.0, 1.0, false), 10.0, 1e-6, "loop=false 夹紧至末尾");
+    CheckNear(ComputeVideoLoopTimestamp(3.0, 10.0, 2.0, true), 6.0, 1e-6, "2x 倍速推进");
+
+    Check(!ShouldPreemptivelyLoopVideo(9.0, 10.0, 1.0, true, 1000.0), "距结尾 1s 不触发预回绕");
+    Check(ShouldPreemptivelyLoopVideo(9.96, 10.0, 1.0, true, 1000.0), "距结尾 40ms 触发无缝预回绕");
+    Check(!ShouldPreemptivelyLoopVideo(9.96, 10.0, 1.0, true, 100.0), "300ms 冷却期内不重复触发预回绕");
+    Check(!ShouldPreemptivelyLoopVideo(9.96, 10.0, 1.0, false, 1000.0), "非循环模式不触发预回绕");
+
+    SceneDefinition scene;
+    scene.id = L"scene://video-layer";
+    scene.kind = ContentKind::Wallpaper;
+    scene.rootNodeId = L"node://root";
+    SceneNodeDefinition root;
+    root.id = L"node://root";
+    root.enabled = true;
+    SceneNodeDefinition vidNode;
+    vidNode.id = L"node://vid";
+    vidNode.parentId = L"node://root";
+    vidNode.enabled = true;
+    vidNode.components.push_back(SceneComponentDefinition{L"component://vid/player", ComponentKind::VideoRenderer, {}});
+    scene.nodes = {root, vidNode};
+    Check(SceneUsesVideoRenderer(scene), "可见 VideoRenderer 节点 -> true");
+    scene.nodes[1].enabled = false;
+    Check(!SceneUsesVideoRenderer(scene), "禁用 VideoRenderer 节点 -> false");
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -1055,6 +1094,7 @@ int wmain() {
     TestSpriteEffectPolicy();
     TestPerMonitorPerformancePolicy();
     TestAudioDuckingPolicy();
+    TestVideoAssetAndSeamlessLoopPolicy();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);
