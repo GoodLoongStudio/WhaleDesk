@@ -115,6 +115,7 @@ struct Config {
     whaledesk::wallpaper::PerformanceAction lockedSessionAction{whaledesk::wallpaper::PerformanceAction::Stop};
     whaledesk::wallpaper::PerformanceAction idleAction{whaledesk::wallpaper::PerformanceAction::Throttle};
     DWORD idleThresholdSeconds{120};
+    bool perMonitorPolicy{true};
     bool videoLoop{true};
     bool videoMuted{true};
     float videoVolume{0.0f};
@@ -185,6 +186,7 @@ void SaveConfig(const Config& config) {
     WritePrivateProfileStringW(L"Wallpaper", L"LockedSessionAction", whaledesk::wallpaper::PerformanceActionKey(config.lockedSessionAction), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"IdleAction", whaledesk::wallpaper::PerformanceActionKey(config.idleAction), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"IdleThresholdSeconds", idleSeconds.c_str(), path.c_str());
+    WritePrivateProfileStringW(L"Wallpaper", L"PerMonitorPolicy", config.perMonitorPolicy ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"VideoLoop", config.videoLoop ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"VideoMuted", config.videoMuted ? L"1" : L"0", path.c_str());
     const auto videoVolume = FloatText(std::clamp(config.videoVolume, 0.0f, 1.0f));
@@ -216,6 +218,7 @@ Config LoadConfig() {
         static_cast<int>(GetPrivateProfileIntW(L"Wallpaper", L"ThrottleFps", 15, path.c_str())));
     const int idleSeconds = static_cast<int>(GetPrivateProfileIntW(L"Wallpaper", L"IdleThresholdSeconds", 120, path.c_str()));
     config.idleThresholdSeconds = static_cast<DWORD>(std::clamp(idleSeconds, 30, 3600));
+    config.perMonitorPolicy = GetPrivateProfileIntW(L"Wallpaper", L"PerMonitorPolicy", 1, path.c_str()) != 0;
 
     if (version >= 7) {
         config.fullscreenAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"FullscreenAction", L"pause"));
@@ -912,6 +915,7 @@ private:
         result.lockedSessionAction = config_.lockedSessionAction;
         result.idleAction = config_.idleAction;
         result.idleThresholdSeconds = config_.idleThresholdSeconds;
+        result.perMonitorPolicy = config_.perMonitorPolicy;
         return result;
     }
 
@@ -1033,25 +1037,71 @@ private:
     }
 
     void ApplyPerformanceSnapshot(const whaledesk::wallpaper::PerformanceSnapshot& snapshot) {
-        if (snapshot.action != lastLoggedAction_) {
-            const wchar_t* actionName = snapshot.action == whaledesk::wallpaper::PerformanceAction::Normal ? L"正常渲染" :
-                                        (snapshot.action == whaledesk::wallpaper::PerformanceAction::Throttle ? L"降帧节能" :
-                                        (snapshot.action == whaledesk::wallpaper::PerformanceAction::Pause ? L"暂停渲染" : L"停止/隐藏图层"));
-            whaledesk::log::Info(L"Wallpaper", L"性能策略动态调整: 动作=" + std::wstring(actionName) +
-                L", 目标FPS=" + std::to_wstring(snapshot.targetFps) +
-                (snapshot.reason.empty() ? L"" : (L", 原因=" + snapshot.reason)));
-            lastLoggedAction_ = snapshot.action;
+        whaledesk::wallpaper::PerformanceSnapshot effective = snapshot;
+        std::vector<whaledesk::IndependentSlotPerformance> slotActions;
+        if (IsIndependent() && config_.perMonitorPolicy && topology_.monitors.size() > 1) {
+            const auto perMon = performancePolicy_.EvaluatePerMonitor(
+                host_, settings_, topology_.monitors, CurrentPerformanceConfig());
+            if (!perMon.empty()) {
+                slotActions.reserve(perMon.size());
+                int maxActiveFps = 0;
+                bool allStopped = true;
+                bool allPausedOrStopped = true;
+                std::wstring firstReason;
+                for (const auto& m : perMon) {
+                    slotActions.push_back(whaledesk::IndependentSlotPerformance{
+                        m.monitorId, m.snapshot.action, m.snapshot.targetFps});
+                    if (m.snapshot.action != whaledesk::wallpaper::PerformanceAction::Stop) allStopped = false;
+                    if (m.snapshot.action != whaledesk::wallpaper::PerformanceAction::Stop &&
+                        m.snapshot.action != whaledesk::wallpaper::PerformanceAction::Pause) {
+                        allPausedOrStopped = false;
+                    }
+                    maxActiveFps = std::max(maxActiveFps, m.snapshot.targetFps);
+                    if (firstReason.empty() && !m.snapshot.reason.empty()) firstReason = m.snapshot.reason;
+                }
+                if (allStopped) {
+                    effective.action = whaledesk::wallpaper::PerformanceAction::Stop;
+                    effective.targetFps = 0;
+                } else if (allPausedOrStopped) {
+                    effective.action = whaledesk::wallpaper::PerformanceAction::Pause;
+                    effective.targetFps = 0;
+                } else {
+                    effective.action = maxActiveFps < whaledesk::wallpaper::NormalizeFpsCap(config_.fpsCap)
+                        ? whaledesk::wallpaper::PerformanceAction::Throttle
+                        : whaledesk::wallpaper::PerformanceAction::Normal;
+                    effective.targetFps = std::max(1, maxActiveFps);
+                }
+                if (!firstReason.empty()) effective.reason = firstReason + L"（按屏独立）";
+            }
         }
 
-        currentPerformance_ = snapshot;
-        SetRenderTimerFps(snapshot.targetFps);
-        const bool stop = snapshot.action == whaledesk::wallpaper::PerformanceAction::Stop;
-        const bool pause = snapshot.action == whaledesk::wallpaper::PerformanceAction::Pause || stop;
+        if (effective.action != lastLoggedAction_) {
+            const wchar_t* actionName = effective.action == whaledesk::wallpaper::PerformanceAction::Normal ? L"正常渲染" :
+                                        (effective.action == whaledesk::wallpaper::PerformanceAction::Throttle ? L"降帧节能" :
+                                        (effective.action == whaledesk::wallpaper::PerformanceAction::Pause ? L"暂停渲染" : L"停止/卸载资源"));
+            whaledesk::log::Info(L"Wallpaper", L"性能策略动态调整: 动作=" + std::wstring(actionName) +
+                L", 目标FPS=" + std::to_wstring(effective.targetFps) +
+                (effective.reason.empty() ? L"" : (L", 原因=" + effective.reason)));
+            lastLoggedAction_ = effective.action;
+        }
+
+        currentPerformance_ = effective;
+        SetRenderTimerFps(effective.targetFps);
+        const bool stop = effective.action == whaledesk::wallpaper::PerformanceAction::Stop;
+        const bool pause = effective.action == whaledesk::wallpaper::PerformanceAction::Pause || stop;
         videoSet_.SetPaused(pause);
-        independentHost_.SetPaused(pause);
+        if (slotActions.empty()) {
+            independentHost_.SetPaused(pause);
+        }
 
         if (stop) {
             if (!performanceStopped_) {
+                // WE-C1: True resource release on Stop — tear down D3D11/D2D/video/audioTap
+                // instead of merely hiding the window while VRAM stays allocated.
+                StopRuntime();
+                imageBitmap_.Reset();
+                brush_.Reset();
+                renderTarget_.Reset();
                 ShowWindow(host_, SW_HIDE);
                 performanceStopped_ = true;
             }
@@ -1061,16 +1111,22 @@ private:
         if (performanceStopped_) {
             performanceStopped_ = false;
             AttachToDesktop();
-            EnsureRuntimeActive();
+            RebuildRuntime();
+            if (!slotActions.empty()) independentHost_.ApplyPerMonitorPerformance(slotActions);
+            else independentHost_.SetPaused(pause);
+            videoSet_.SetPaused(pause);
+        } else if (!slotActions.empty()) {
+            independentHost_.ApplyPerMonitorPerformance(slotActions);
         }
-        if (snapshot.action == whaledesk::wallpaper::PerformanceAction::Pause) return;
+
+        if (effective.action == whaledesk::wallpaper::PerformanceAction::Pause) return;
 
         if (IsIndependent()) {
-            independentHost_.Tick(std::max(1, snapshot.targetFps));
+            independentHost_.Tick(std::max(1, effective.targetFps));
         } else if (config_.scene == L"video") {
             videoSet_.Tick();
         } else if (config_.scene != L"image") {
-            const int fps = std::max(1, snapshot.targetFps);
+            const int fps = std::max(1, effective.targetFps);
             time_ += 1.0f / static_cast<float>(fps);
             InvalidateRect(host_, nullptr, FALSE);
         }

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "whaledesk/WallpaperIndependentLayout.h"
+#include "whaledesk/WallpaperPerformancePolicy.h"
 #include "whaledesk/WallpaperScaling.h"
 
 namespace whaledesk {
@@ -15,6 +16,12 @@ struct IndependentVideoSettings {
     bool muted{true};
     float volume{0.0f};
     float rate{1.0f};
+};
+
+struct IndependentSlotPerformance {
+    std::wstring monitorId;
+    wallpaper::PerformanceAction action{wallpaper::PerformanceAction::Normal};
+    int targetFps{30};
 };
 
 class IndependentWallpaperHost {
@@ -34,6 +41,7 @@ public:
     void Stop();
     void Tick(int targetFps);
     void SetPaused(bool paused);
+    void ApplyPerMonitorPerformance(const std::vector<IndependentSlotPerformance>& actions);
     void SetVideoSettings(const IndependentVideoSettings& settings);
     bool RestartVideos();
     bool SeekVideosRelativeSeconds(double seconds);

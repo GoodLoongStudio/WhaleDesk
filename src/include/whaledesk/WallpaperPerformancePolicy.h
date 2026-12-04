@@ -4,6 +4,9 @@
 #include <cwchar>
 #include <iterator>
 #include <string>
+#include <vector>
+
+#include "whaledesk/WallpaperMonitorLayout.h"
 
 namespace whaledesk::wallpaper {
 
@@ -62,6 +65,16 @@ struct PerformanceConfig {
     PerformanceAction lockedSessionAction{PerformanceAction::Stop};
     PerformanceAction idleAction{PerformanceAction::Throttle};
     DWORD idleThresholdSeconds{120};
+    // WE-C2: When true, each monitor evaluates fullscreen/maximized windows independently
+    // so a game on monitor 2 only pauses/stops monitor 2. When false, the strongest
+    // foreground action applies globally to every monitor.
+    bool perMonitorPolicy{true};
+};
+
+struct MonitorPerformanceSnapshot {
+    HMONITOR monitor{};
+    std::wstring monitorId;
+    PerformanceSnapshot snapshot;
 };
 
 struct PerformanceSnapshot {
@@ -92,6 +105,11 @@ public:
     bool SessionLocked() const noexcept;
     PerformanceSnapshot Evaluate(HWND wallpaperWindow, HWND settingsWindow,
                                  const PerformanceConfig& config) const;
+    std::vector<MonitorPerformanceSnapshot> EvaluatePerMonitor(
+        HWND wallpaperWindow,
+        HWND settingsWindow,
+        const std::vector<MonitorInfo>& monitors,
+        const PerformanceConfig& config) const;
 
     static bool SelfTest() noexcept;
 

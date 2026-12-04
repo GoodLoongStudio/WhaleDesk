@@ -79,6 +79,7 @@ RuntimeState LoadRuntimeState(const fs::path& path) {
     state.performance.lockedSessionAction = ParsePerformanceAction(ReadText(path, L"Wallpaper", L"LockedSessionAction", L"stop"));
     state.performance.idleAction = ParsePerformanceAction(ReadText(path, L"Wallpaper", L"IdleAction", L"throttle"));
     state.performance.idleThresholdSeconds = static_cast<DWORD>(std::clamp(ReadInt(path, L"IdleThresholdSeconds", 120), 30, 3600));
+    state.performance.perMonitorPolicy = ReadInt(path, L"PerMonitorPolicy", 1) != 0;
     return state;
 }
 
@@ -284,6 +285,7 @@ struct WallpaperWebRuntimeCoordinator::Impl {
         ULONGLONG nextRecovery = 0;
         ULONGLONG healthySince = 0;
         unsigned recoveryAttempts = 0;
+        bool stoppedByPerformance = false;
 
         auto resetRecovery = [&] {
             nextRecovery = 0;
@@ -474,7 +476,7 @@ struct WallpaperWebRuntimeCoordinator::Impl {
             const bool hasContentWidgets = scope == WallpaperWebRuntimeScope::Widgets && HasEnabledContentWidgets();
             const bool hasWidgetHostItems = hasNativeWidgets || hasContentWidgets;
             if (scopeCanRun && (hasWebWidgets || hasWidgetHostItems)) {
-                if (hasWebWidgets) {
+                if (hasWebWidgets && !stoppedByPerformance) {
                     surfaces.Tick();
                     if (!surfaces.Active()) {
                         healthySince = 0;
@@ -500,6 +502,7 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                 if (hasWebWidgets && !error.empty() && recoveryAttempts < kMaxRecoveryAttempts)
                     WriteDiagnostics(scope, L"运行异常：" + error);
 
+                bool policyStop = false;
                 bool policyPause = false;
                 bool widgetPolicyHide = false;
                 {
@@ -507,15 +510,32 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                     if (!settings) settings = FindWindowW(kWallpaperSettingsClass, nullptr);
                     const HWND policyHost = (host && IsWindow(host)) ? host : nullptr;
                     const auto snapshot = performance.Evaluate(policyHost, settings, state.performance);
+                    policyStop = snapshot.action == PerformanceAction::Stop;
                     policyPause = snapshot.action == PerformanceAction::Pause ||
                                   snapshot.action == PerformanceAction::Stop ||
                                   snapshot.action == PerformanceAction::Throttle;
                     widgetPolicyHide = snapshot.action == PerformanceAction::Pause ||
                                        snapshot.action == PerformanceAction::Stop;
                 }
+                if (scope == WallpaperWebRuntimeScope::WebWallpaper && hasWebWidgets) {
+                    // WE-C1: True WebView2 child teardown on Stop so fullscreen games pay zero
+                    // WebView2 RAM/VRAM, followed by idempotent relaunch when leaving Stop.
+                    if (policyStop) {
+                        if (!stoppedByPerformance) {
+                            surfaces.Stop();
+                            stoppedByPerformance = true;
+                            resetRecovery();
+                            WriteDiagnostics(scope, L"性能策略 Stop：已卸载 WebView2 子进程释放显存与内存");
+                        }
+                    } else if (stoppedByPerformance) {
+                        stoppedByPerformance = false;
+                        resetRecovery();
+                        startRequests(now, false);
+                    }
+                }
                 const bool hiddenWallpaper = scope == WallpaperWebRuntimeScope::WebWallpaper &&
                                              (!host || !IsWindow(host) || IsWindowVisible(host) == FALSE);
-                if (hasWebWidgets) surfaces.SetPaused(policyPause || hiddenWallpaper);
+                if (hasWebWidgets && !stoppedByPerformance) surfaces.SetPaused(policyPause || hiddenWallpaper);
                 if (hasNativeWidgets) nativeSurfaces.SetPaused(widgetPolicyHide);
                 if (hasContentWidgets) contentSurfaces.SetPaused(widgetPolicyHide);
             }

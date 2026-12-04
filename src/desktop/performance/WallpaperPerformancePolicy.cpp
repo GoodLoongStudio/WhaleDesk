@@ -1,9 +1,11 @@
 #include "whaledesk/WallpaperPerformancePolicy.h"
 #include "whaledesk/WallpaperApplicationRules.h"
+#include "whaledesk/WhalePerMonitorPerformancePolicy.h"
 
 #include <algorithm>
 #include <cstdlib>
 #include <cwchar>
+#include <vector>
 
 namespace whaledesk::wallpaper {
 namespace {
@@ -47,6 +49,23 @@ int TargetFpsForAction(const PerformanceConfig& config, PerformanceAction action
 bool SameRootWindow(HWND a, HWND b) {
     if (!a || !b) return false;
     return a == b || GetAncestor(a, GA_ROOT) == GetAncestor(b, GA_ROOT);
+}
+
+bool IsWindowCloaked(HWND hwnd) {
+    if (!hwnd) return false;
+    using DwmGetWindowAttributeFn = HRESULT (WINAPI*)(HWND, DWORD, PVOID, DWORD);
+    static DwmGetWindowAttributeFn getAttr = []() -> DwmGetWindowAttributeFn {
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        return dwm ? reinterpret_cast<DwmGetWindowAttributeFn>(GetProcAddress(dwm, "DwmGetWindowAttribute")) : nullptr;
+    }();
+    if (!getAttr) return false;
+    constexpr DWORD kDwmwaCloaked = 14;
+    DWORD cloaked = 0;
+    return SUCCEEDED(getAttr(hwnd, kDwmwaCloaked, &cloaked, sizeof(cloaked))) && cloaked != 0;
+}
+
+MonitorRectPx ToMonitorRectPx(const RECT& r) noexcept {
+    return MonitorRectPx{r.left, r.top, r.right, r.bottom};
 }
 
 std::wstring ApplicationRuleReason(const ApplicationRuleMatch& match) {
@@ -198,6 +217,101 @@ PerformanceSnapshot WallpaperPerformancePolicy::Evaluate(HWND wallpaperWindow, H
     return ApplyApplicationOverride(config, base, appMatch, foreground);
 }
 
+std::vector<MonitorPerformanceSnapshot> WallpaperPerformancePolicy::EvaluatePerMonitor(
+    HWND wallpaperWindow,
+    HWND settingsWindow,
+    const std::vector<MonitorInfo>& monitors,
+    const PerformanceConfig& config) const {
+    std::vector<MonitorPerformanceSnapshot> results;
+    if (monitors.empty()) return results;
+
+    if (!config.perMonitorPolicy || monitors.size() == 1) {
+        const auto single = Evaluate(wallpaperWindow, settingsWindow, config);
+        results.reserve(monitors.size());
+        for (const auto& mon : monitors) {
+            results.push_back(MonitorPerformanceSnapshot{mon.handle, StableMonitorKey(mon), single});
+        }
+        return results;
+    }
+
+    struct MonitorObs {
+        bool fullscreen{};
+        bool maximized{};
+        HWND owningWindow{};
+    };
+    std::vector<MonitorObs> obs(monitors.size());
+
+    struct EnumState {
+        HWND wallpaperWindow{};
+        HWND settingsWindow{};
+        const std::vector<MonitorInfo>* monitors{};
+        std::vector<MonitorObs>* obs{};
+    };
+    EnumState state{wallpaperWindow, settingsWindow, &monitors, &obs};
+
+    EnumWindows(
+        [](HWND hwnd, LPARAM lparam) -> BOOL {
+            auto* st = reinterpret_cast<EnumState*>(lparam);
+            if (!st || !st->monitors || !st->obs) return FALSE;
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return TRUE;
+            if (IsIgnoredForeground(hwnd, st->wallpaperWindow, st->settingsWindow)) return TRUE;
+            if (IsWindowCloaked(hwnd)) return TRUE;
+            const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_APPWINDOW) == 0) return TRUE;
+
+            RECT wr{};
+            if (!GetWindowRect(hwnd, &wr)) return TRUE;
+            if (wr.right <= wr.left || wr.bottom <= wr.top) return TRUE;
+            const MonitorRectPx winRect = ToMonitorRectPx(wr);
+            const bool zoomed = IsZoomed(hwnd) != FALSE;
+            const HMONITOR primaryMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+
+            for (std::size_t i = 0; i < st->monitors->size(); ++i) {
+                const auto& mon = (*st->monitors)[i];
+                const MonitorRectPx monRect = ToMonitorRectPx(mon.desktopRect);
+                const bool covers = RectCoversMonitorPx(winRect, monRect, 4) ||
+                                    MonitorCoverageRatioPx(winRect, monRect) >= 0.96;
+                if (covers && !zoomed) {
+                    if (!(*st->obs)[i].fullscreen) {
+                        (*st->obs)[i].fullscreen = true;
+                        (*st->obs)[i].owningWindow = hwnd;
+                    }
+                } else if (zoomed && (mon.handle == primaryMon || covers)) {
+                    if (!(*st->obs)[i].fullscreen && !(*st->obs)[i].maximized) {
+                        (*st->obs)[i].maximized = true;
+                        (*st->obs)[i].owningWindow = hwnd;
+                    }
+                }
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&state));
+
+    const bool remoteSession = GetSystemMetrics(SM_REMOTESESSION) != 0;
+    const bool batterySaver = BatterySaverEnabled();
+    const bool idle = UserIdleFor(config.idleThresholdSeconds);
+    const HWND foreground = GetForegroundWindow();
+    const auto appMatch = EvaluateCachedApplicationRules(wallpaperWindow, settingsWindow);
+
+    results.reserve(monitors.size());
+    for (std::size_t i = 0; i < monitors.size(); ++i) {
+        const auto base = ResolvePerformanceSnapshot(
+            config, obs[i].fullscreen, obs[i].maximized, remoteSession, batterySaver, sessionLocked_, idle);
+        PerformanceSnapshot finalSnap = base;
+        if (appMatch.matched) {
+            const bool ruleOnThisMonitor =
+                appMatch.trigger == ApplicationRuleTrigger::Running ||
+                (obs[i].owningWindow && SameRootWindow(appMatch.window, obs[i].owningWindow)) ||
+                (appMatch.window && MonitorFromWindow(appMatch.window, MONITOR_DEFAULTTONULL) == monitors[i].handle);
+            if (ruleOnThisMonitor) {
+                finalSnap = ApplyApplicationOverride(config, base, appMatch, foreground);
+            }
+        }
+        results.push_back(MonitorPerformanceSnapshot{monitors[i].handle, StableMonitorKey(monitors[i]), std::move(finalSnap)});
+    }
+    return results;
+}
+
 bool WallpaperPerformancePolicy::SelfTest() noexcept {
     if (NormalizeFpsCap(31) != 30 || NormalizeFpsCap(58) != 60 || NormalizeFpsCap(100) != 120) return false;
     if (ParsePerformanceAction(L"pause") != PerformanceAction::Pause) return false;
@@ -232,6 +346,30 @@ bool WallpaperPerformancePolicy::SelfTest() noexcept {
     const auto protectedResult = ApplyApplicationOverride(config, protectedBase, continueRule, nullptr);
     if (protectedResult.action != PerformanceAction::Stop || protectedResult.targetFps != 0 ||
         protectedResult.reason.find(L"系统保护") == std::wstring::npos) return false;
+
+    // WE-C2 pure per-monitor check: monitor 2 fullscreen only pauses monitor 2.
+    {
+        PurePerMonitorPolicyConfig pureCfg;
+        pureCfg.perMonitorMode = true;
+        pureCfg.fpsCap = 60;
+        pureCfg.throttleFps = 15;
+        pureCfg.fullscreenRank = static_cast<int>(PerformanceAction::Pause);
+        const auto perMon = ResolvePerMonitorPolicyPure(
+            pureCfg,
+            PureGlobalSystemState{},
+            {PureMonitorWindowState{L"mon-1", false, false}, PureMonitorWindowState{L"mon-2", true, false}});
+        if (perMon.size() != 2 || perMon[0].actionRank != 0 || perMon[0].targetFps != 60 ||
+            perMon[1].actionRank != 2 || perMon[1].targetFps != 0)
+            return false;
+
+        pureCfg.perMonitorMode = false;
+        const auto globalMon = ResolvePerMonitorPolicyPure(
+            pureCfg,
+            PureGlobalSystemState{},
+            {PureMonitorWindowState{L"mon-1", false, false}, PureMonitorWindowState{L"mon-2", true, false}});
+        if (globalMon.size() != 2 || globalMon[0].actionRank != 2 || globalMon[1].actionRank != 2)
+            return false;
+    }
 
     return WallpaperApplicationRules::SelfTest();
 }

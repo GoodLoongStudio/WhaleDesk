@@ -137,6 +137,12 @@ struct IndependentWallpaperHost::Impl {
         bool hasPointerBehaviorFrame{};
         bool pointerBehaviorWasInside{};
         bool pointerBehaviorWasDown{};
+        // WE-C1 / WE-C2: per-monitor performance state so one monitor can Pause/Throttle/Stop
+        // (releasing its GPU/D2D/video resources) while sibling monitors keep rendering.
+        wallpaper::PerformanceAction slotAction{wallpaper::PerformanceAction::Normal};
+        int slotTargetFps{30};
+        ULONGLONG lastTickMs{};
+        bool stoppedByPolicy{};
         std::wstring error;
     };
 
@@ -506,7 +512,53 @@ struct IndependentWallpaperHost::Impl {
         return result;
     }
 
+    void ReleaseSlotResources(Slot& slot) {
+        if (slot.video) {
+            slot.video->Stop();
+            slot.video.reset();
+        }
+        slot.gpuScene.reset();
+        slot.canonicalScene.reset();
+        slot.animation.reset();
+        slot.animationFrame = ~0u;
+        slot.bitmap.Reset();
+        slot.brush.Reset();
+        slot.renderTarget.Reset();
+    }
+
+    void ApplySlotPerformance(Slot& slot, wallpaper::PerformanceAction action, int targetFps) {
+        slot.slotAction = action;
+        slot.slotTargetFps = targetFps;
+        const bool stop = action == wallpaper::PerformanceAction::Stop;
+        const bool pause = paused || action == wallpaper::PerformanceAction::Pause || stop;
+
+        if (stop) {
+            if (!slot.stoppedByPolicy) {
+                slot.sceneClock.Pause();
+                ReleaseSlotResources(slot);
+                if (slot.window && IsWindow(slot.window)) ShowWindow(slot.window, SW_HIDE);
+                slot.stoppedByPolicy = true;
+            }
+            return;
+        }
+
+        if (slot.stoppedByPolicy) {
+            slot.stoppedByPolicy = false;
+            if (slot.window && IsWindow(slot.window)) {
+                ShowWindow(slot.window, SW_SHOWNOACTIVATE);
+                SetWindowPos(slot.window, HWND_BOTTOM, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+            PrepareSlot(slot);
+        }
+
+        if (slot.video) slot.video->SetPaused(pause);
+        if (pause) slot.sceneClock.Pause();
+        else slot.sceneClock.Resume();
+    }
+
     void DrawSlot(Slot& slot) {
+        if (slot.stoppedByPolicy) return;
         // Input is published before the draw, not after: the bindings that read
         // input://* are evaluated during Draw, so a value written afterwards would
         // only ever affect the following frame and make every reaction one frame late.
@@ -641,11 +693,9 @@ struct IndependentWallpaperHost::Impl {
     }
 
     void Stop() {
-        for (auto& slot : slots) if (slot && slot->video) slot->video->Stop();
         for (auto& slot : slots) {
             if (!slot) continue;
-            slot->gpuScene.reset();
-            slot->canonicalScene.reset();
+            ReleaseSlotResources(*slot);
             if (slot->window && IsWindow(slot->window)) DestroyWindow(slot->window);
         }
         slots.clear();
@@ -673,14 +723,20 @@ void IndependentWallpaperHost::Stop() {
 
 void IndependentWallpaperHost::Tick(int targetFps) {
     // targetFps no longer drives scene time: each slot advances by the wall time that
-    // actually elapsed between its frames (see DrawSlot). Accumulating 1/fps here made
-    // the same wallpaper animate at 30fps speed in a 30fps session and 60fps speed in a
-    // 60fps one, and it also meant a repaint that did not come from Tick (WM_SIZE,
-    // device recovery, the window being uncovered) advanced nothing at all.
-    (void)targetFps;
+    // actually elapsed between its frames (see DrawSlot). Per-slot throttle/pause/stop
+    // actions from WE-C2 are respected independently here.
     if (!impl_ || impl_->paused || impl_->slots.empty()) return;
+    const ULONGLONG nowMs = GetTickCount64();
     for (auto& slot : impl_->slots) {
-        if (!slot) continue;
+        if (!slot || slot->stoppedByPolicy) continue;
+        if (slot->slotAction == wallpaper::PerformanceAction::Pause ||
+            slot->slotAction == wallpaper::PerformanceAction::Stop) continue;
+        if (slot->slotAction == wallpaper::PerformanceAction::Throttle) {
+            const int fps = std::max(1, slot->slotTargetFps > 0 ? slot->slotTargetFps : targetFps);
+            const ULONGLONG minInterval = static_cast<ULONGLONG>(std::max(16, 1000 / fps));
+            if (slot->lastTickMs != 0 && nowMs - slot->lastTickMs < minInterval) continue;
+        }
+        slot->lastTickMs = nowMs;
         if (slot->video) {
             slot->video->Tick();
             const auto error = slot->video->LastErrorText();
@@ -696,11 +752,24 @@ void IndependentWallpaperHost::SetPaused(bool paused) {
     impl_->paused = paused;
     for (auto& slot : impl_->slots) {
         if (!slot) continue;
-        if (slot->video) slot->video->SetPaused(paused);
-        // The scene clock is the second half of this call. Without it, pausing a video
-        // wallpaper stops the video but the scene behind it keeps running on wall clock,
-        // so "pause" means two different things depending on what the user picked.
-        if (paused) slot->sceneClock.Pause(); else slot->sceneClock.Resume();
+        if (slot->stoppedByPolicy) continue;
+        const bool effectivePause = paused || slot->slotAction == wallpaper::PerformanceAction::Pause ||
+                                    slot->slotAction == wallpaper::PerformanceAction::Stop;
+        if (slot->video) slot->video->SetPaused(effectivePause);
+        if (effectivePause) slot->sceneClock.Pause(); else slot->sceneClock.Resume();
+    }
+}
+
+void IndependentWallpaperHost::ApplyPerMonitorPerformance(const std::vector<IndependentSlotPerformance>& actions) {
+    if (!impl_ || impl_->slots.empty() || actions.empty()) return;
+    for (auto& slot : impl_->slots) {
+        if (!slot) continue;
+        for (const auto& entry : actions) {
+            if (_wcsicmp(slot->wallpaper.monitorId.c_str(), entry.monitorId.c_str()) == 0) {
+                impl_->ApplySlotPerformance(*slot, entry.action, entry.targetFps);
+                break;
+            }
+        }
     }
 }
 

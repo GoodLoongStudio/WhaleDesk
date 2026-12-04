@@ -23,6 +23,7 @@
 #include "whaledesk/WhaleSpriteBlendMode.h"
 #include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
+#include "whaledesk/WhalePerMonitorPerformancePolicy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -939,6 +940,55 @@ void TestSpriteEffectPolicy() {
     Check(!SceneUsesSpriteEffect(scene), "禁用节点声明 waterFlow -> SceneUsesSpriteEffect=false");
 }
 
+// ---------------------------------------------------------------------------
+// 十、WE-C2 按显示器独立性能策略与跨屏覆盖裁决
+// ---------------------------------------------------------------------------
+
+void TestPerMonitorPerformancePolicy() {
+    using namespace whaledesk::wallpaper;
+    const MonitorRectPx mon1{0, 0, 1920, 1080};
+    const MonitorRectPx mon2{1920, 0, 4480, 1440}; // 高分副屏
+
+    Check(RectCoversMonitorPx(MonitorRectPx{1922, 2, 4478, 1438}, mon2, 4),
+          "4px 容差内判定全屏覆盖副屏");
+    Check(!RectCoversMonitorPx(MonitorRectPx{1920, 0, 4480, 1440}, mon1, 4),
+          "副屏全屏窗口不误判覆盖主屏");
+    CheckNear(MonitorCoverageRatioPx(MonitorRectPx{0, 0, 4480, 1080}, mon1), 1.0, 1e-6,
+              "跨屏窗口对主屏覆盖率 = 1.0");
+    CheckNear(MonitorCoverageRatioPx(MonitorRectPx{0, 0, 4480, 1080}, mon2), 0.75, 1e-6,
+              "跨屏窗口对高分副屏覆盖率 = 0.75");
+
+    PurePerMonitorPolicyConfig cfg;
+    cfg.perMonitorMode = true;
+    cfg.fpsCap = 60;
+    cfg.throttleFps = 15;
+    cfg.fullscreenRank = 3; // Stop
+    cfg.maximizedRank = 1;  // Throttle
+    cfg.lockedSessionRank = 3;
+
+    const std::vector<PureMonitorWindowState> states = {
+        {L"mon-primary", false, false},
+        {L"mon-secondary", true, false},
+    };
+    const auto perMon = ResolvePerMonitorPolicyPure(cfg, PureGlobalSystemState{}, states);
+    Check(perMon.size() == 2 && perMon[0].actionRank == 0 && perMon[0].targetFps == 60,
+          "按屏独立模式：副屏全屏时主屏保持 Normal @ 60fps");
+    Check(perMon.size() == 2 && perMon[1].actionRank == 3 && perMon[1].targetFps == 0,
+          "按屏独立模式：副屏全屏时副屏进入 Stop @ 0fps");
+
+    cfg.perMonitorMode = false;
+    const auto globalRes = ResolvePerMonitorPolicyPure(cfg, PureGlobalSystemState{}, states);
+    Check(globalRes.size() == 2 && globalRes[0].actionRank == 3 && globalRes[1].actionRank == 3,
+          "全局联动模式：任一屏全屏同步停止全部显示器");
+
+    cfg.perMonitorMode = true;
+    PureGlobalSystemState locked;
+    locked.sessionLocked = true;
+    const auto lockedRes = ResolvePerMonitorPolicyPure(cfg, locked, {{L"mon-primary", false, false}});
+    Check(lockedRes.size() == 1 && lockedRes[0].actionRank == 3 && lockedRes[0].targetFps == 0,
+          "锁屏系统保护在按屏独立模式下仍强制停止所有显示器");
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -962,6 +1012,7 @@ int wmain() {
     TestSpriteMaskAndScissorQuantization();
     TestFontAssetAndTextStylePolicy();
     TestSpriteEffectPolicy();
+    TestPerMonitorPerformancePolicy();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);
