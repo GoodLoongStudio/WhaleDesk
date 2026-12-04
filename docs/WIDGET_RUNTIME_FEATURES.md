@@ -18,16 +18,20 @@
 
 ## 配置
 
-网页与视频的文件/地址不在代码里，写在 `%LOCALAPPDATA%\WhaleDesk\DesktopWidgets\widget-media.ini` 的 `[WidgetMedia]`：
+每个组件自己的设置写在 `%LOCALAPPDATA%\WhaleDesk\DesktopWidgets\widget-settings.ini` 的 `[Widget.<组件 id>]` 下，也可以直接在卡片上右键选“设置…”：
 
 ```ini
-[WidgetMedia]
-widget-web.Url=https://www.bing.com
-widget-video.Video=E:\Videos\demo.mp4
+[Widget.widget-web]
+url=https://www.bing.com
+
+[Widget.widget-video]
+video=E:\Videos\demo.mp4
+loop=1
+muted=1
 ```
 
-键名是 `<组件 id>.<Url|Video>`。组件 id 就是 `widgets.ini` 里 `[Widgets] Ids=` 中的那一项。
-这个文件独立于 `widgets.ini` 和 `wallpaper.ini`：后两者会被组件库和壁纸引擎整体重写，不适合放第三方键。
+旧版 `widget-media.ini` 里的 `<组件 id>.Url` / `<组件 id>.Video` 会在第一次读取时自动迁移，不需要手动改。
+
 网页只接受 `https://` 或存在的本地 `.html`；视频只接受本机存在的文件。没有配置时：
 
 - 网页卡片回退到 `https://www.bing.com`；
@@ -36,6 +40,9 @@ widget-video.Video=E:\Videos\demo.mp4
 这样换一台机器时不需要重新编译，也不会把开发机的演示片路径写进产品。
 
 ## 组件运行时的边界
+
+- 每个原生卡片都有自己的设置 schema；时钟、行情、网页、视频已经接到界面，其他预设暂时没有可编辑项。
+- 右键卡片有设置、刷新、锁定位置、移除组件；锁定后拖动不生效，状态按组件 id 持久化。
 
 - 网页是**独立子进程**，和壁纸的 WebView2 隔离；它按组件的显示器矩形建表面，点击落在网页上，不再穿透到桌面图标。
 - 视频是**独立窗口**，盖在卡片矩形上。它不能画进分层窗口或 D3D 交换链表面，所以不能复用卡片的绘制路径。

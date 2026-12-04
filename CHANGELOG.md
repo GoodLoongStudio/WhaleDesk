@@ -27,9 +27,18 @@ WhaleDesK 所有显著变更均记录于此文件。
 - 视频卡片拿到一个兄弟窗口,由 Media Foundation 直接画;分层卡片表面无法承载视频。
 - 内容包新增 `music.read` / `stock.read` 和 `music.*` / `stock.*` 数据前缀,目录由 68 条增至 72 条。
 - D3D11 在 Present 前用 DirectWrite 画 `TextRenderer`,目录里 `scene.textRenderer` 不再对 D3D 报 BackendUnsupported。
-- 视频文件与网页地址写进 `DesktopWidgets\widget-media.ini`,产品里不再硬编码演示片路径。
+- 视频文件与网页地址写进 `DesktopWidgets\widget-settings.ini`,产品里不再硬编码演示片路径。
 
 边界与配置见 `docs/WIDGET_RUNTIME_FEATURES.md`。`scene.script` 与 `scene.videoRenderer` 仍是仅声明。
+
+### 2026-12-04 · 组件底座:每卡设置、右键动作与位置锁
+
+- `WidgetSettings.h` 用纯逻辑定义每张原生卡片的设置 schema(键、类型、默认值、范围、选项);`WidgetSettingsStore` 存 `DesktopWidgets\widget-settings.ini`,校验失败不写盘。
+- `NativeWidgetSettingsDialog` 从 schema 生成控件,支持文本/整数/开关/选项/URL/文件;文件带“浏览…”。
+- 原生卡片右键菜单:设置… / 刷新 / 锁定位置 / 移除组件。锁定按组件 id 持久化,锁定后拖动无效。
+- 接线:时钟 12/24 小时与显示秒(按秒刷新)、行情证券代码、网页 URL、视频文件/循环/静音。
+- 组件库里选中原生卡片时,“设置…”也能打开同一张表单。
+- 组件底座能力地图写在 `docs/WIDGET_FOUNDATION.md`;下一步是统一数据 Provider、悬停/滚轮/双击、缩放与网格吸附。
 
 ### 2026-10-04 · 执行记录：P0-08 剩下那一半的诊断（单实例锁不可恢复）
 
