@@ -45,7 +45,7 @@ struct NativeWidgetPaintContext {
     // 常用参数模板。默认值都是“与旧版零差异”,所以未设置时不改变任何像素。
     // cornerRadiusDesign 为负表示用预设自己的圆角基数。
     float cornerRadiusDesign{-1.0f};
-    float backgroundOpacity{1.0f};
+    float glassTint{1.0f};
     bool showBorder{true};
     bool showGlow{true};
     // Desktop surfaces clear to transparent. Management thumbnails render over
@@ -281,7 +281,7 @@ void DrawCatMark(ID2D1RenderTarget* target, float x, float y, float scale, ID2D1
 void DrawGlassCardBase(const NativeWidgetPaintContext& ctx, D2D1_COLOR_F a, D2D1_COLOR_F b, D2D1_COLOR_F c, float radius, float s) {
     // 常用参数模板在这里落地:不透明度乘到渐变的 alpha 上,描边与高光各自可关,
     // 圆角可以按设计像素覆写。三者默认值都是“原样”,所以未设置时像素不变。
-    const float opacity = std::clamp(ctx.backgroundOpacity, 0.0f, 1.0f);
+    const float opacity = std::clamp(ctx.glassTint, 0.0f, 1.0f);
     auto faded = [opacity](D2D1_COLOR_F color) {
         color.a *= opacity;
         return color;

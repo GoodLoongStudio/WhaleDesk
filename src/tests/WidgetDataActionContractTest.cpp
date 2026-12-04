@@ -615,7 +615,7 @@ int wmain() {
                               NativeWidgetPreset::StockQuote, NativeWidgetPreset::WebPanel,
                               NativeWidgetPreset::VideoPanel}) {
         const auto schema = WidgetSettingsForPreset(preset);
-        for (const wchar_t* key : {L"cornerRadius", L"backgroundOpacity", L"showBorder", L"showGlow",
+        for (const wchar_t* key : {L"cornerRadius", L"glassTint", L"showBorder", L"showGlow",
                                    L"clickThrough", L"locked", L"refreshSeconds"}) {
             Check(FindWidgetSetting(schema, key) != nullptr, "常用模板每张卡片都有该键");
         }
@@ -623,8 +623,8 @@ int wmain() {
     const auto* corner = FindWidgetSetting(CommonWidgetSettings(), L"cornerRadius");
     Check(corner && corner->defaultValue == L"32" && corner->hasRange && corner->maximum == 64,
           "圆角默认 32、上限 64:未设置时与旧版零差异。");
-    const auto* opacity = FindWidgetSetting(CommonWidgetSettings(), L"backgroundOpacity");
-    Check(opacity && opacity->defaultValue == L"100", "背景不透明度默认 100%。");
+    const auto* opacity = FindWidgetSetting(CommonWidgetSettings(), L"glassTint");
+    Check(opacity && opacity->defaultValue == L"100", "玻璃浓淡默认 100%。");
     std::wstring toleranceError;
     Check(corner && NormalizeWidgetSettingValue(*corner, L"999", &toleranceError).empty() &&
               !toleranceError.empty(), "超范围的圆角被拒绕。");

@@ -140,7 +140,7 @@ inline std::wstring NormalizeWidgetSettingValue(
 }
 
 // 常用参数模板。这些键在绘制、命中测试和调度里各有一个真实读点:
-//   cornerRadius / backgroundOpacity / showBorder / showGlow → DrawGlassCardBase
+//   cornerRadius / glassTint / showBorder / showGlow → DrawGlassCardBase + 窗口裁剪区域
 //   clickThrough                                            → WM_NCHITTEST
 //   refreshSeconds                                          → ScheduleNextRefresh
 //   locked                                                  → BeginDrag
@@ -148,7 +148,7 @@ inline std::vector<WidgetSettingDefinition> CommonWidgetSettings() {
     return {
         {L"cornerRadius", L"圆角", L"设计画布上的圆角像素,0 是直角。", WidgetSettingType::Integer, L"32",
          {}, 0, 64, true, WidgetSettingGroup::Appearance},
-        {L"backgroundOpacity", L"背景不透明度", L"0 让玻璃底色完全透明,只留文字与光晕。",
+        {L"glassTint", L"玻璃浓淡", L"卡片底色的浓度。分层表面上它同时是真的透明度;直接呈现的表面上表现为底色浓淡（系统合成器忽略像素 alpha）。",
          WidgetSettingType::Integer, L"100", {}, 0, 100, true, WidgetSettingGroup::Appearance},
         {L"showBorder", L"显示描边", L"卡片外圈那一层细亮边。", WidgetSettingType::Boolean, L"1",
          {}, 0, 0, false, WidgetSettingGroup::Appearance},

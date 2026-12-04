@@ -428,13 +428,27 @@ struct NativeWidgetHostApp {
         const float heightDip = static_cast<float>(rc.bottom - rc.top) / dipScale;
         const float cardScale = NativeWidgetCardScale(slot.preset, widthDip, heightDip);
         const int insetPx = std::max(1, static_cast<int>(std::lround(cardScale * dipScale)));
-        const int radiusPx = std::max(1, static_cast<int>(std::lround(
-            NativeWidgetCardRadius(slot.preset, widthDip, heightDip) * dipScale)));
+        // 圆角是模板参数:窗口裁剪区域与 D2D 路径必须用同一个半径,
+        // 否则画出来是圆角、裁出来是旧半径(改设置看不出变化)。
+        const int designRadius = ::whaledesk::desktop::WidgetSettingsStore().GetInt(
+            slot.widgetId, slot.preset, L"cornerRadius");
+        const float radiusDesign = designRadius >= 0
+                                       ? static_cast<float>(designRadius)
+                                       : ::whaledesk::desktop::ResolveNativeWidgetTheme(
+                                             ::whaledesk::desktop::WidgetThemeId::Dark)
+                                             .cardRadius;
+        const int radiusPx = std::max(0, static_cast<int>(std::lround(
+            radiusDesign * cardScale * dipScale)));
+        if (radiusPx == 0) {
+            HRGN square = CreateRectRgn(insetPx, insetPx, rc.right - insetPx + 1, rc.bottom - insetPx + 1);
+            if (!square) return;
+            if (!SetWindowRgn(slot.hwnd, square, FALSE)) DeleteObject(square);
+            return;
+        }
         // CreateRoundRectRgn takes the width/height of the corner ellipse, not
         // its radius. Passing radiusPx here clips at half the painted radius
         // and exposes the opaque swapchain clear color as dark corner wedges.
-        const int cornerDiameterPx = radiusPx * 2;
-        HRGN region = CreateRoundRectRgn(
+        const int cornerDiameterPx = radiusPx * 2;        HRGN region = CreateRoundRectRgn(
             insetPx, insetPx,
             rc.right - insetPx + 1, rc.bottom - insetPx + 1,
             cornerDiameterPx, cornerDiameterPx);
@@ -789,8 +803,8 @@ struct NativeWidgetHostApp {
         // 常用参数模板:每一项都有真实读点,不是只写进文件。
         context.cornerRadiusDesign = static_cast<float>(widgetSettings.GetInt(
             slot.widgetId, slot.preset, L"cornerRadius"));
-        context.backgroundOpacity = std::clamp(
-            widgetSettings.GetInt(slot.widgetId, slot.preset, L"backgroundOpacity") / 100.0f, 0.0f, 1.0f);
+        context.glassTint = std::clamp(
+            widgetSettings.GetInt(slot.widgetId, slot.preset, L"glassTint") / 100.0f, 0.0f, 1.0f);
         context.showBorder = widgetSettings.GetBool(slot.widgetId, slot.preset, L"showBorder");
         context.showGlow = widgetSettings.GetBool(slot.widgetId, slot.preset, L"showGlow");
         if (slot.preset == NativeWidgetPreset::GlassClock) {
