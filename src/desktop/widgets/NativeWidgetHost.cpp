@@ -1123,7 +1123,13 @@ struct NativeWidgetHostApp {
             if (slot.videoWindow && IsWindow(slot.videoWindow)) DestroyWindow(slot.videoWindow);
             slot.videoWindow = nullptr;
         }
-        if (slot.videoWindow && IsWindow(slot.videoWindow)) return slot.video != nullptr;
+        if (slot.videoWindow && IsWindow(slot.videoWindow)) {
+            if (slot.video) {
+                slot.video->SetLooping(settings.GetBool(slot.widgetId, NativeWidgetPreset::VideoPanel, L"loop"));
+                slot.video->SetMuted(settings.GetBool(slot.widgetId, NativeWidgetPreset::VideoPanel, L"muted"));
+            }
+            return slot.video != nullptr;
+        }
         if (configured.empty()) return false;
         if (GetFileAttributesW(configured.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
         const int width = std::max(1, static_cast<int>(slot.region.right - slot.region.left));
