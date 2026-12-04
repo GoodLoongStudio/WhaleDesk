@@ -128,6 +128,53 @@ bool WriteMagentaPng(IWICImagingFactory* factory, const fs::path& path) {
     return SUCCEEDED(encoder->Commit());
 }
 
+// Writes an 8x2 grayscale mask PNG:
+//   x=0..1: opaque black (0)   -> masked out
+//   x=2..3: opaque gray  (128) -> ~50% blend
+//   x=4..7: opaque white (255) -> fully visible
+bool WriteThreeStepMaskPng(IWICImagingFactory* factory, const fs::path& path) {
+    if (!factory) return false;
+    ComPtr<IWICBitmap> bitmap;
+    if (FAILED(factory->CreateBitmap(8, 2, GUID_WICPixelFormat32bppPBGRA,
+                                     WICBitmapCacheOnLoad, bitmap.GetAddressOf())))
+        return false;
+    WICRect rect{0, 0, 8, 2};
+    ComPtr<IWICBitmapLock> lock;
+    if (FAILED(bitmap->Lock(&rect, WICBitmapLockWrite, lock.GetAddressOf()))) return false;
+    UINT stride = 0;
+    UINT bytes = 0;
+    BYTE* data = nullptr;
+    if (FAILED(lock->GetStride(&stride)) || FAILED(lock->GetDataPointer(&bytes, &data)) || !data)
+        return false;
+    for (UINT y = 0; y < 2; ++y) {
+        for (UINT x = 0; x < 8; ++x) {
+            const BYTE v = x < 2 ? 0x00 : (x < 4 ? 0x80 : 0xFF);
+            BYTE* pixel = data + static_cast<std::size_t>(y) * stride + static_cast<std::size_t>(x) * 4u;
+            pixel[0] = v;
+            pixel[1] = v;
+            pixel[2] = v;
+            pixel[3] = 0xFF;
+        }
+    }
+    lock.Reset();
+
+    ComPtr<IWICStream> stream;
+    if (FAILED(factory->CreateStream(stream.GetAddressOf()))) return false;
+    if (FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE))) return false;
+    ComPtr<IWICBitmapEncoder> encoder;
+    if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.GetAddressOf())))
+        return false;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    ComPtr<IPropertyBag2> options;
+    if (FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache))) return false;
+    if (FAILED(encoder->CreateNewFrame(frame.GetAddressOf(), options.GetAddressOf()))) return false;
+    if (FAILED(frame->Initialize(nullptr))) return false;
+    if (FAILED(frame->SetSize(8, 2))) return false;
+    if (FAILED(frame->WriteSource(bitmap.Get(), nullptr))) return false;
+    if (FAILED(frame->Commit())) return false;
+    return SUCCEEDED(encoder->Commit());
+}
+
 } // namespace
 
 int wmain() {
@@ -787,6 +834,123 @@ int wmain() {
              "左下 (16,48) screen 合成符合 (0.75, 0.75, 0.5)");
         Step(hA == 0xFF && nearByte(hR, 128) && nearByte(hG, 128) && nearByte(hB, 128),
              "右下 (48,48) 50% 透明白片 multiply 保持原底色(预乘生效，无过曝)");
+    }
+
+    // Phase 6 (WE-A3): maskTexture (t1) + D3D11 clipRect ScissorRect in one 64x64 frame:
+    //   Layer 0: full-screen solid blue (0, 0, 1)
+    //   Layer 1: full-screen solid red  (1, 0, 0) with 3-step mask PNG (black/gray/white)
+    //            AND clipRect [0, 0, 1, 0.5] (top half only!)
+    //   Layer 2: off-canvas clipped yellow sprite (clipRect [2, 0, 0.5, 0.5]) -> skipped
+    //   Layer 3: unclipped green sprite at bottom-left (-16, +16 -> px 16,48)
+    //            -> proves scissor state resets cleanly after Layer 1!
+    Phase("验证 D3D11 图层遮罩(t1)与 clipRect Scissor 裁切(WE-A3)");
+    renderer.Reset();
+    const bool wroteMaskPng = WriteThreeStepMaskPng(wic.Get(), root / L"assets" / L"mask.png");
+    Step(wroteMaskPng, "写出 8x2 三阶灰度遮罩 PNG");
+
+    constexpr std::string_view maskClipSceneJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-mask-clip","kind":"wallpaper","profile":"wallpaper","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[]},
+        {"id":"node://bg","name":"BgBlue","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://bg/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://bg/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[0.0,0.0,1.0,1.0]},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]},
+        {"id":"node://masked","name":"MaskedRedTopHalf","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://masked/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"clipRect","type":"vec4","default":[0.0,0.0,1.0,0.5]}]},
+          {"id":"component://masked/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[1.0,0.0,0.0,1.0]},
+            {"name":"maskTexture","type":"assetReference","default":"asset://mask/grad"},
+            {"name":"maskChannel","type":"string","default":"luma"},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]},
+        {"id":"node://clipped-out","name":"ClippedOutYellow","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://clipped-out/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"clipRect","type":"vec4","default":[2.0,0.0,0.5,0.5]}]},
+          {"id":"component://clipped-out/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[1.0,1.0,0.0,1.0]},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]},
+        {"id":"node://after-clip","name":"UnclippedGreenBottomLeft","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://after-clip/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[-16.0,16.0]},
+            {"name":"scale","type":"vec2","default":[0.25,0.25]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://after-clip/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[0.0,1.0,0.0,1.0]},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]}
+      ],
+      "assets":[{"id":"asset://mask/grad","type":"image","source":"assets/mask.png"}],
+      "shaders":[],
+      "materials":[{"id":"material://white","model":"builtin","builtinName":"solidColor","properties":[
+        {"name":"color","type":"color","default":[1.0,1.0,1.0,1.0]}],"textures":[]}],
+      "inputs":[{"id":"input://frame/time","type":"float","default":0.0}],
+      "bindings":[],"animations":[]
+    })json";
+
+    const bool wroteMaskScene = wroteMaskPng && WriteTextFile(root / L"scene.json", maskClipSceneJson);
+    Step(wroteMaskScene, "写出带遮罩与 clipRect 裁切的 D3D11 场景");
+
+    error.clear();
+    const bool maskLoaded = wroteMaskScene && renderer.Load(root, window, &error);
+    if (!maskLoaded && !error.empty()) std::printf("      Load 失败: %ls\n", error.c_str());
+    Step(maskLoaded, "加载遮罩与裁切 D3D11 场景");
+
+    const bool maskDrew = maskLoaded && renderer.Draw(0.0f, &error);
+    pump();
+    if (!maskDrew && !error.empty()) std::printf("      Draw 失败: %ls\n", error.c_str());
+    Step(maskDrew, "绘制遮罩与裁切一帧");
+
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool maskRead = maskDrew && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    if (!maskRead && !error.empty()) std::printf("      ReadBack 失败: %ls\n", error.c_str());
+    const bool maskFramed = maskRead && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    Step(maskFramed, "把 64x64 遮罩与裁切帧读回 CPU");
+
+    if (maskFramed) {
+        const auto [m0B, m0G, m0R, m0A] = pixelAt(6, 16);
+        const auto [m5B, m5G, m5R, m5A] = pixelAt(24, 16);
+        const auto [m1B, m1G, m1R, m1A] = pixelAt(52, 16);
+        const auto [cbB, cbG, cbR, cbA] = pixelAt(52, 48);
+        const auto [ugB, ugG, ugR, ugA] = pixelAt(16, 48);
+        std::printf(
+            "      maskBlack=(%u,%u,%u) maskGray=(%u,%u,%u) maskWhite=(%u,%u,%u) clippedBot=(%u,%u,%u) unclippedGreen=(%u,%u,%u)\n",
+            m0R, m0G, m0B, m5R, m5G, m5B, m1R, m1G, m1B, cbR, cbG, cbB, ugR, ugG, ugB);
+        Step(m0A == 0xFF && m0R < 15 && m0G < 15 && m0B > 240,
+             "遮罩黑区 (6,16) 完全透出底层纯蓝");
+        Step(m5A == 0xFF && m5R > 100 && m5R < 155 && m5B > 100 && m5B < 155 && m5G < 15,
+             "遮罩 50% 灰区 (24,16) 红蓝半透明混合");
+        Step(m1A == 0xFF && m1R > 240 && m1G < 15 && m1B < 15,
+             "遮罩白区 (52,16) 全显红层");
+        Step(cbA == 0xFF && cbR < 15 && cbG < 15 && cbB > 240,
+             "下半幅 (52,48) 虽处遮罩白区但被 clipRect 裁掉，露出底层纯蓝");
+        Step(ugA == 0xFF && ugG > 240 && ugR < 15 && ugB < 15,
+             "后续无 clipRect 的绿块 (16,48) 正常绘制 —— Scissor 状态已还原");
     }
 
     Phase("销毁渲染器(离开作用域)");

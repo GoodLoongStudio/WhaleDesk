@@ -146,6 +146,47 @@ int wmain() {
         Check(!WhaleSceneModel::Validate(scene, &error), "非 string 类型 blendMode -> 拒绝");
     }
 
+    std::printf("\n8. SpriteRenderer maskTexture 与 maskChannel 校验(WE-A3)\n");
+    {
+        SceneDefinition scene = Base();
+        AssetDefinition maskAsset{L"asset://mask", AssetType::Image, L"assets/mask.png"};
+        scene.assets.push_back(maskAsset);
+        Sprite(scene).properties.push_back(
+            PropertyDefinition{L"maskTexture", PropertyType::AssetReference, AssetReference{L"asset://mask"}});
+        Check(WhaleSceneModel::Validate(scene, &error), "maskTexture 指向 Image 资产 -> 通过");
+    }
+    {
+        SceneDefinition scene = Base();
+        Sprite(scene).properties.push_back(
+            PropertyDefinition{L"maskTexture", PropertyType::AssetReference, AssetReference{L""}});
+        Check(WhaleSceneModel::Validate(scene, &error), "空 maskTexture -> 通过");
+    }
+    {
+        SceneDefinition scene = Base();
+        Sprite(scene).properties.push_back(
+            PropertyDefinition{L"maskTexture", PropertyType::AssetReference, AssetReference{L"asset://missing-mask"}});
+        Check(!WhaleSceneModel::Validate(scene, &error), "maskTexture 指向缺失资产 -> 拒绝");
+    }
+    {
+        SceneDefinition scene = Base();
+        scene.assets.push_back(AssetDefinition{L"asset://not-img", AssetType::Audio, L"assets/a.wav"});
+        Sprite(scene).properties.push_back(
+            PropertyDefinition{L"maskTexture", PropertyType::AssetReference, AssetReference{L"asset://not-img"}});
+        Check(!WhaleSceneModel::Validate(scene, &error), "maskTexture 指向非 Image 资产 -> 拒绝");
+    }
+    for (const wchar_t* valid : {L"luma", L"alpha", L"red", L"invertLuma"}) {
+        SceneDefinition scene = Base();
+        Sprite(scene).properties.push_back(
+            PropertyDefinition{L"maskChannel", PropertyType::String, std::wstring(valid)});
+        Check(WhaleSceneModel::Validate(scene, &error), "合法 maskChannel -> 通过");
+    }
+    for (const wchar_t* invalid : {L"", L"blue", L"Luma"}) {
+        SceneDefinition scene = Base();
+        Sprite(scene).properties.push_back(
+            PropertyDefinition{L"maskChannel", PropertyType::String, std::wstring(invalid)});
+        Check(!WhaleSceneModel::Validate(scene, &error), "非法 maskChannel -> 拒绝");
+    }
+
     std::printf("\n%s (%d failure(s))\n", failures ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED", failures);
     return failures ? 1 : 0;
 }

@@ -3,6 +3,7 @@
 
 #include "whaledesk/WhaleAnalyticParticleField.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteMaskPolicy.h"
 
 namespace whaledesk::content {
 namespace {
@@ -91,6 +92,19 @@ CapabilityGapReport JudgeSceneAgainstBackend(const SceneRuntimeDefinition& defin
             kSpriteRendererId,
             L"blendMode(" + std::to_wstring(nonNormalBlendSprites) + L" 个非 normal 精灵,如 " +
                 lastBlendMode + L",仅 D3D11 支持)",
+        });
+    }
+
+    // 规则 5:图层遮罩贴图(WE-A3)。仅 D3D11 通过 t1(WhaleMaskTexture)采样支持。
+    std::size_t maskedSprites = 0;
+    for (const auto& item : CollectVisibleSprites(definition.scene)) {
+        if (!item.component) continue;
+        if (!DeclaredSpriteMaskAssetId(*item.component).empty()) ++maskedSprites;
+    }
+    if (maskedSprites > 0) {
+        report.gaps.push_back(CapabilityGap{
+            kSpriteRendererId,
+            L"maskTexture(" + std::to_wstring(maskedSprites) + L" 个带遮罩精灵,仅 D3D11 支持)",
         });
     }
 

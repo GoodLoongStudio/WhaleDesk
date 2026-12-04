@@ -124,4 +124,42 @@ inline ClipRectField ClipRectFromVec4(const Vec4& value) noexcept {
     return ClipRectField{value.x, value.y, value.z, value.w};
 }
 
+// WE-A3: 供 D3D11 RSSetScissorRects 使用的像素整数边界 [left, right) x [top, bottom)。
+struct ScissorRectPixels {
+    long left{0};
+    long top{0};
+    long right{0};
+    long bottom{0};
+};
+
+// 将 ResolveClipRect 产出的画布空间交叠矩形量化并夹紧到目标表面整数像素边界。
+// 表面尺寸非法、输入非有限或量化后宽/高 <= 0 时返回 false(不写入 out)。
+inline bool QuantizeClipRectToPixels(
+    const ClipRectIntersection& intersection,
+    unsigned surfaceWidth,
+    unsigned surfaceHeight,
+    ScissorRectPixels* out) noexcept {
+    if (surfaceWidth == 0u || surfaceHeight == 0u) return false;
+    if (!std::isfinite(intersection.x) || !std::isfinite(intersection.y) ||
+        !std::isfinite(intersection.width) || !std::isfinite(intersection.height))
+        return false;
+    if (intersection.width <= 0.0 || intersection.height <= 0.0) return false;
+
+    const double maxW = static_cast<double>(surfaceWidth);
+    const double maxH = static_cast<double>(surfaceHeight);
+    const long left = static_cast<long>(std::clamp(std::floor(intersection.x), 0.0, maxW));
+    const long top = static_cast<long>(std::clamp(std::floor(intersection.y), 0.0, maxH));
+    const long right = static_cast<long>(std::clamp(std::ceil(intersection.x + intersection.width), 0.0, maxW));
+    const long bottom = static_cast<long>(std::clamp(std::ceil(intersection.y + intersection.height), 0.0, maxH));
+    if (right <= left || bottom <= top) return false;
+
+    if (out) {
+        out->left = left;
+        out->top = top;
+        out->right = right;
+        out->bottom = bottom;
+    }
+    return true;
+}
+
 } // namespace whaledesk::content

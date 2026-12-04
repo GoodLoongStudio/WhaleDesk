@@ -1,5 +1,6 @@
 #include "whaledesk/WhaleSceneModel.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteMaskPolicy.h"
 
 #include <algorithm>
 #include <cwctype>
@@ -161,6 +162,30 @@ bool WhaleSceneModel::Validate(const SceneDefinition& scene, std::wstring* error
                     if (!ParseSpriteBlendMode(*text, &parsed))
                         return Fail(error,
                             L"SpriteRenderer blendMode must be normal, additive, multiply, or screen: " +
+                            *text + L" (component " + component.id + L")");
+                }
+                const auto* maskTexture = FindProperty(component, L"maskTexture");
+                if (maskTexture) {
+                    const auto* reference = std::get_if<AssetReference>(&maskTexture->defaultValue);
+                    if (maskTexture->type != PropertyType::AssetReference || !reference)
+                        return Fail(error, L"SpriteRenderer maskTexture must be an assetReference: " + component.id);
+                    if (!reference->id.empty()) {
+                        const auto* asset = FindAsset(scene, reference->id);
+                        if (!asset)
+                            return Fail(error, L"SpriteRenderer maskTexture references a missing asset: " + reference->id);
+                        if (asset->type != AssetType::Image)
+                            return Fail(error, L"SpriteRenderer maskTexture must reference an Image asset: " + reference->id);
+                    }
+                }
+                const auto* maskChannel = FindProperty(component, L"maskChannel");
+                if (maskChannel) {
+                    const auto* text = std::get_if<std::wstring>(&maskChannel->defaultValue);
+                    if (maskChannel->type != PropertyType::String || !text)
+                        return Fail(error, L"SpriteRenderer maskChannel must be a string: " + component.id);
+                    SpriteMaskChannel parsed = SpriteMaskChannel::Luma;
+                    if (!ParseSpriteMaskChannel(*text, &parsed))
+                        return Fail(error,
+                            L"SpriteRenderer maskChannel must be luma, alpha, red, or invertLuma: " +
                             *text + L" (component " + component.id + L")");
                 }
             }

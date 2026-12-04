@@ -20,6 +20,7 @@
 #include "whaledesk/WhaleClipGeometry.h"
 #include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteMaskPolicy.h"
 
 #include <algorithm>
 #include <cmath>
@@ -144,6 +145,15 @@ bool SelfCheck() {
         ok = ok && !ParseSpriteBlendMode(L"", &mode);
         ok = ok && !ParseSpriteBlendMode(L"add", &mode);
         ok = ok && ParseSpriteBlendMode(L"additive", &mode) && mode == SpriteBlendMode::Additive;
+    }
+    {
+        SpriteMaskChannel ch = SpriteMaskChannel::Luma;
+        ok = ok && !ParseSpriteMaskChannel(L"green", &ch);
+        ok = ok && ParseSpriteMaskChannel(L"invertLuma", &ch) && ch == SpriteMaskChannel::InvertLuma;
+        ScissorRectPixels scissor;
+        ok = ok && !QuantizeClipRectToPixels(ClipRectIntersection{0.0, 0.0, 10.0, 10.0}, 0u, 64u, &scissor);
+        ok = ok && QuantizeClipRectToPixels(ClipRectIntersection{16.0, 16.0, 32.0, 32.0}, 64u, 64u, &scissor) &&
+            scissor.left == 16 && scissor.top == 16 && scissor.right == 48 && scissor.bottom == 48;
     }
     return ok;
 }
@@ -750,6 +760,89 @@ void TestSpriteBlendModes() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 七、WE-A3 / WALL-01 图层遮罩契约、标志位打包与 D3D11 Scissor 量化
+// ---------------------------------------------------------------------------
+
+void TestSpriteMaskAndScissorQuantization() {
+    // 1. maskChannel 往返与非法拒绝。
+    const SpriteMaskChannel channels[4] = {
+        SpriteMaskChannel::Luma,
+        SpriteMaskChannel::Alpha,
+        SpriteMaskChannel::Red,
+        SpriteMaskChannel::InvertLuma,
+    };
+    for (const SpriteMaskChannel expected : channels) {
+        SpriteMaskChannel parsed = SpriteMaskChannel::Luma;
+        Check(ParseSpriteMaskChannel(SpriteMaskChannelKey(expected), &parsed) && parsed == expected,
+              "合法 maskChannel 往返解析一致");
+    }
+    Check(!ParseSpriteMaskChannel(L"", nullptr), "空 maskChannel 拒绝");
+    Check(!ParseSpriteMaskChannel(L"Luma", nullptr), "大写 Luma 拒绝");
+    Check(!ParseSpriteMaskChannel(L"blue", nullptr), "未支持通道 blue 拒绝");
+
+    // 2. PackSpriteObjectFlags 精确位打包(HLSL 以 (uint)(val + 0.5) 解包)。
+    Check(PackSpriteObjectFlags(false, false, SpriteMaskChannel::Luma) == 0.0f, "无遮罩+直通 = 0");
+    Check(PackSpriteObjectFlags(true, false, SpriteMaskChannel::Alpha) == 1.0f, "无遮罩+预乘 = 1(忽略通道位)");
+    Check(PackSpriteObjectFlags(false, true, SpriteMaskChannel::Luma) == 2.0f, "luma 遮罩+直通 = 2");
+    Check(PackSpriteObjectFlags(true, true, SpriteMaskChannel::Alpha) == 7.0f, "alpha 遮罩+预乘 = 1|2|(1<<2)=7");
+    Check(PackSpriteObjectFlags(false, true, SpriteMaskChannel::Red) == 10.0f, "red 遮罩+直通 = 2|(2<<2)=10");
+    Check(PackSpriteObjectFlags(true, true, SpriteMaskChannel::InvertLuma) == 15.0f, "invertLuma+预乘 = 15");
+
+    // 3. EvaluateSpriteMaskFactor 四通道语义。
+    CheckNear(EvaluateSpriteMaskFactor(SpriteMaskChannel::Luma, Color4{0.0, 0.0, 0.0, 1.0}), 0.0, kTolerance, "luma 黑=0");
+    CheckNear(EvaluateSpriteMaskFactor(SpriteMaskChannel::Luma, Color4{1.0, 1.0, 1.0, 1.0}), 1.0, kTolerance, "luma 白=1");
+    CheckNear(EvaluateSpriteMaskFactor(SpriteMaskChannel::Luma, Color4{1.0, 1.0, 1.0, 0.5}), 0.5, kTolerance, "luma 透明白=0.5");
+    CheckNear(EvaluateSpriteMaskFactor(SpriteMaskChannel::Alpha, Color4{0.0, 0.0, 0.0, 0.4}), 0.4, kTolerance, "alpha 只看 a");
+    CheckNear(EvaluateSpriteMaskFactor(SpriteMaskChannel::Red, Color4{0.6, 0.0, 0.0, 0.2}), 0.6, kTolerance, "red 只看 r");
+    CheckNear(EvaluateSpriteMaskFactor(SpriteMaskChannel::InvertLuma, Color4{1.0, 1.0, 1.0, 1.0}), 0.0, kTolerance, "invertLuma 白=0");
+    CheckNear(EvaluateSpriteMaskFactor(SpriteMaskChannel::InvertLuma, Color4{0.0, 0.0, 0.0, 1.0}), 1.0, kTolerance, "invertLuma 黑=1");
+
+    // 4. SceneUsesSpriteMask 忽略禁用节点与空 maskTexture。
+    {
+        SceneDefinition scene;
+        scene.id = L"scene://mask-routing";
+        scene.rootNodeId = L"node://root";
+        SceneNodeDefinition root;
+        root.id = L"node://root";
+        root.enabled = true;
+        SceneNodeDefinition hidden;
+        hidden.id = L"node://hidden";
+        hidden.parentId = L"node://root";
+        hidden.enabled = false;
+        hidden.components.push_back(SceneComponentDefinition{
+            L"comp://hidden/sprite",
+            ComponentKind::SpriteRenderer,
+            {PropertyDefinition{L"maskTexture", PropertyType::AssetReference, AssetReference{L"asset://mask"}}},
+        });
+        scene.nodes = {root, hidden};
+        Check(!SceneUsesSpriteMask(scene), "禁用节点的 maskTexture 不触发 GPU 路由");
+        scene.nodes[1].enabled = true;
+        Check(SceneUsesSpriteMask(scene), "启用节点的 maskTexture 触发 GPU 路由");
+    }
+
+    // 5. QuantizeClipRectToPixels: 像素量化、夹紧与退化输入守卫。
+    {
+        ScissorRectPixels scissor;
+        Check(QuantizeClipRectToPixels(ClipRectIntersection{10.2, 20.8, 30.1, 40.3}, 100u, 100u, &scissor),
+              "小数交叠矩形量化成功");
+        Check(scissor.left == 10 && scissor.top == 20 && scissor.right == 41 && scissor.bottom == 62,
+              "floor(min) / ceil(max) 覆盖全部有效像素");
+
+        Check(QuantizeClipRectToPixels(ClipRectIntersection{-5.0, -5.0, 200.0, 200.0}, 64u, 64u, &scissor),
+              "超界矩形夹紧到表面尺寸");
+        Check(scissor.left == 0 && scissor.top == 0 && scissor.right == 64 && scissor.bottom == 64,
+              "超界夹紧后为 [0,64)x[0,64)");
+
+        Check(!QuantizeClipRectToPixels(ClipRectIntersection{0.0, 0.0, 0.0, 10.0}, 64u, 64u, nullptr),
+              "零宽度返回 false");
+        Check(!QuantizeClipRectToPixels(ClipRectIntersection{kNan, 0.0, 10.0, 10.0}, 64u, 64u, nullptr),
+              "NaN 坐标返回 false");
+        Check(!QuantizeClipRectToPixels(ClipRectIntersection{0.0, 0.0, 10.0, 10.0}, 0u, 64u, nullptr),
+              "零尺寸表面返回 false");
+    }
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -770,11 +863,12 @@ int wmain() {
     TestClipRectTransform();
     TestSpriteOrderAndVisibility();
     TestSpriteBlendModes();
+    TestSpriteMaskAndScissorQuantization();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);
         return 1;
     }
-    std::printf("\nWALL-01 锚点/裁切/多精灵/混合模式:全部 %d 项通过 (ALL CHECKS PASSED)\n", g_checks);
+    std::printf("\nWALL-01 锚点/裁切/多精灵/混合/遮罩:全部 %d 项通过 (ALL CHECKS PASSED)\n", g_checks);
     return 0;
 }

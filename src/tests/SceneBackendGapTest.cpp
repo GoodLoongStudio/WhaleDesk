@@ -155,6 +155,34 @@ void TestNonNormalBlendModeIsGapOnD2DOnly() {
           "禁用节点的非 normal blendMode:D2D 不报假阳性");
 }
 
+void TestMaskTextureIsGapOnD2DOnly() {
+    SceneRuntimeDefinition def;
+    def.scene.spatial = SceneSpatialMode::TwoD;
+    def.scene.rootNodeId = L"node://root";
+    SceneNodeDefinition root;
+    root.id = L"node://root";
+    root.enabled = true;
+    SceneNodeDefinition masked;
+    masked.id = L"node://masked";
+    masked.parentId = L"node://root";
+    masked.enabled = true;
+    masked.components.push_back(SceneComponentDefinition{
+        L"component://masked/sprite",
+        ComponentKind::SpriteRenderer,
+        {PropertyDefinition{L"maskTexture", PropertyType::AssetReference, AssetReference{L"asset://mask"}}},
+    });
+    def.scene.nodes = {root, masked};
+
+    Check(!JudgeSceneAgainstBackend(def, ContentBackend::D2D).Empty(),
+          "maskTexture:D2D 必须报 gap");
+    Check(JudgeSceneAgainstBackend(def, ContentBackend::D3D11).Empty(),
+          "maskTexture:D3D11 不报(已实现)");
+
+    def.scene.nodes[1].enabled = false;
+    Check(JudgeSceneAgainstBackend(def, ContentBackend::D2D).Empty(),
+          "禁用节点的 maskTexture:D2D 不报假阳性");
+}
+
 } // namespace
 
 int wmain() {
@@ -166,6 +194,7 @@ int wmain() {
     TestGapCountAccumulates();
     TestAntiHollow();
     TestNonNormalBlendModeIsGapOnD2DOnly();
+    TestMaskTextureIsGapOnD2DOnly();
 
     std::printf("SceneBackendGapTest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

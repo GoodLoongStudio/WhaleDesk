@@ -1,6 +1,7 @@
 #include "whaledesk/WhaleSceneD3D11Renderer.h"
 
 #include "whaledesk/WhaleAnchorPolicy.h"
+#include "whaledesk/WhaleClipGeometry.h"
 #include "whaledesk/WhaleInputBus.h"
 #include "whaledesk/WhaleLayerParallax.h"
 #include "whaledesk/WhaleAssetDatabase.h"
@@ -20,6 +21,7 @@
 #include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleShaderContract.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
 
 #include <windows.h>
@@ -385,8 +387,20 @@ struct WhaleVertexOutput
 
 float4 WhaleBuiltinSolid(WhaleVertexOutput input) : SV_Target
 {
+    uint flags = (uint)(WhaleObjectReserved0 + 0.5);
     float alpha = WhaleObjectColor.a * WhaleObjectOpacity;
-    float rgbScale = WhaleObjectReserved0 > 0.5 ? alpha : 1.0;
+    if ((flags & 2u) != 0u)
+    {
+        float4 maskSample = WhaleMaskTexture.Sample(WhaleLinearSampler, input.uv);
+        uint ch = (flags >> 2u) & 3u;
+        float maskFactor = 1.0;
+        if (ch == 0u) maskFactor = dot(maskSample.rgb, float3(0.2126, 0.7152, 0.0722)) * maskSample.a;
+        else if (ch == 1u) maskFactor = maskSample.a;
+        else if (ch == 2u) maskFactor = maskSample.r;
+        else maskFactor = 1.0 - dot(maskSample.rgb, float3(0.2126, 0.7152, 0.0722)) * maskSample.a;
+        alpha *= saturate(maskFactor);
+    }
+    float rgbScale = (flags & 1u) != 0u ? alpha : 1.0;
     return float4(WhaleObjectColor.rgb * rgbScale, alpha);
 }
 )HLSL";
@@ -398,9 +412,10 @@ float4 WhaleBuiltinSolid(WhaleVertexOutput input) : SV_Target
 // reason to refuse a non-white tint the way the D2D backend has to — `ID2D1BitmapBrush`
 // has no colour member and `ID2D1RenderTarget` has no effect API.
 //
-// Straight alpha is used for Normal and Additive blend states (WhaleObjectReserved0 == 0).
-// Multiply and Screen require RGB premultiplied by alpha (WhaleObjectReserved0 == 1) so
-// semi-transparent sprites interpolate cleanly toward the destination without brightening.
+// `WhaleObjectReserved0` carries integer flags packed by PackSpriteObjectFlags:
+//   bit 0: premultiply RGB by alpha (Multiply/Screen)
+//   bit 1: sample WhaleMaskTexture (t1) to modulate alpha
+//   bits 2..3: mask channel (0=luma, 1=alpha, 2=red, 3=invertLuma)
 std::string EngineTexturedPixelShader() {
     std::string source(WhaleShaderContract::HlslPreamble());
     source += R"HLSL(
@@ -412,9 +427,21 @@ struct WhaleVertexOutput
 
 float4 WhaleBuiltinTextured(WhaleVertexOutput input) : SV_Target
 {
+    uint flags = (uint)(WhaleObjectReserved0 + 0.5);
     float4 albedo = WhaleInputTexture.Sample(WhaleLinearSampler, input.uv);
     float alpha = albedo.a * WhaleObjectColor.a * WhaleObjectOpacity;
-    float rgbScale = WhaleObjectReserved0 > 0.5 ? alpha : 1.0;
+    if ((flags & 2u) != 0u)
+    {
+        float4 maskSample = WhaleMaskTexture.Sample(WhaleLinearSampler, input.uv);
+        uint ch = (flags >> 2u) & 3u;
+        float maskFactor = 1.0;
+        if (ch == 0u) maskFactor = dot(maskSample.rgb, float3(0.2126, 0.7152, 0.0722)) * maskSample.a;
+        else if (ch == 1u) maskFactor = maskSample.a;
+        else if (ch == 2u) maskFactor = maskSample.r;
+        else maskFactor = 1.0 - dot(maskSample.rgb, float3(0.2126, 0.7152, 0.0722)) * maskSample.a;
+        alpha *= saturate(maskFactor);
+    }
+    float rgbScale = (flags & 1u) != 0u ? alpha : 1.0;
     return float4(albedo.rgb * WhaleObjectColor.rgb * rgbScale, alpha);
 }
 )HLSL";
@@ -483,8 +510,8 @@ struct alignas(16) ObjectConstants {
     float size[2]{};
     float opacity{1.0f};
     // Maps to WhaleObjectReserved0 in WhaleShaderContract ABI v1.
-    // 1.0f asks builtin pixel shaders to premultiply RGB by alpha (Multiply/Screen).
-    float premultiplyAlpha{0.0f};
+    // Encodes premultiplyAlpha + hasMask + maskChannel via PackSpriteObjectFlags.
+    float objectFlags{0.0f};
 };
 static_assert(sizeof(ObjectConstants) == 96);
 static_assert(sizeof(WhaleGpuParameterBlock) == 16 * 16);
@@ -498,7 +525,9 @@ struct WhaleSceneD3D11Renderer::Impl {
         const MaterialDefinition* material{};
         SpriteDrawPath drawPath{SpriteDrawPath::SolidColor};
         SpriteBlendMode blendMode{SpriteBlendMode::Normal};
+        SpriteMaskChannel maskChannel{SpriteMaskChannel::Luma};
         std::wstring textureAssetId;
+        std::wstring maskTextureAssetId;
         bool vertexUsesQuad{true};
         ComPtr<ID3D11VertexShader> customVertexShader;
         ComPtr<ID3D11PixelShader> customPixelShader;
@@ -531,6 +560,7 @@ struct WhaleSceneD3D11Renderer::Impl {
     ComPtr<ID3D11Buffer> parameterBuffer;
     ComPtr<ID3D11Buffer> postProcessBuffer;
     ComPtr<ID3D11SamplerState> linearSampler;
+    ComPtr<ID3D11RasterizerState> scissorRasterizerState;
     std::array<ComPtr<ID3D11BlendState>, kSpriteBlendModeCount> blendStates;
     std::unordered_map<std::wstring, ComPtr<ID3D11ShaderResourceView>> textureCache;
 
@@ -784,6 +814,14 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (!makeBlendState(SpriteBlendMode::Screen,
                             D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ONE,
                             D3D11_BLEND_ZERO, D3D11_BLEND_ONE)) return false;
+
+        D3D11_RASTERIZER_DESC raster{};
+        raster.FillMode = D3D11_FILL_SOLID;
+        raster.CullMode = D3D11_CULL_NONE;
+        raster.DepthClipEnable = TRUE;
+        raster.ScissorEnable = TRUE;
+        if (FAILED(device->CreateRasterizerState(&raster, scissorRasterizerState.GetAddressOf())))
+            return Error(error, L"Cannot create Whale Scene scissor rasterizer state.");
         return true;
     }
 
@@ -800,6 +838,45 @@ struct WhaleSceneD3D11Renderer::Impl {
         const auto* reference = value ? std::get_if<AssetReference>(value) : nullptr;
         if (!reference || reference->id.empty()) return {};
         return *reference;
+    }
+
+    AssetReference SpriteMaskTextureReference(const SceneComponentDefinition& component) const {
+        const auto* value = runtime.GetProperty(PropertyAddress{component.id, L"maskTexture"});
+        if (!value) {
+            if (const auto* declared = FindComponentProperty(component, L"maskTexture"))
+                value = &declared->defaultValue;
+        }
+        const auto* reference = value ? std::get_if<AssetReference>(value) : nullptr;
+        if (!reference || reference->id.empty()) return {};
+        return *reference;
+    }
+
+    bool ResolveSpriteMaskChannelValue(
+        const SceneComponentDefinition& component,
+        SpriteMaskChannel* channel,
+        std::wstring* error) const {
+        if (channel) *channel = SpriteMaskChannel::Luma;
+        const PropertyValue* value = runtime.GetProperty(PropertyAddress{component.id, L"maskChannel"});
+        if (!value) {
+            if (const auto* declared = FindComponentProperty(component, L"maskChannel"))
+                value = &declared->defaultValue;
+        }
+        if (!value) return true;
+        const auto* text = std::get_if<std::wstring>(value);
+        if (!text) {
+            if (error) *error = L"SpriteRenderer maskChannel must be a string: " + component.id;
+            return false;
+        }
+        SpriteMaskChannel parsed = SpriteMaskChannel::Luma;
+        if (!ParseSpriteMaskChannel(*text, &parsed)) {
+            if (error) {
+                *error = L"SpriteRenderer maskChannel must be luma, alpha, red, or invertLuma: " +
+                    *text + L" (component " + component.id + L")";
+            }
+            return false;
+        }
+        if (channel) *channel = parsed;
+        return true;
     }
 
     bool ResolveSpriteBlendModeValue(
@@ -861,13 +938,20 @@ struct WhaleSceneD3D11Renderer::Impl {
             if (!ResolveSpriteBlendModeValue(*item.component, &blendMode, error))
                 return false;
 
+            const auto maskTexture = SpriteMaskTextureReference(*item.component);
+            SpriteMaskChannel maskChannel = SpriteMaskChannel::Luma;
+            if (!ResolveSpriteMaskChannelValue(*item.component, &maskChannel, error))
+                return false;
+
             PreparedSprite prepared;
             prepared.node = item.node;
             prepared.component = item.component;
             prepared.material = resolved;
             prepared.drawPath = path;
             prepared.blendMode = blendMode;
+            prepared.maskChannel = maskChannel;
             prepared.textureAssetId = texture.id;
+            prepared.maskTextureAssetId = maskTexture.id;
             if (path == SpriteDrawPath::ProgrammableMaterial) hasProgrammableMaterial = true;
             sprites.push_back(std::move(prepared));
         }
@@ -915,20 +999,34 @@ struct WhaleSceneD3D11Renderer::Impl {
                         sprite.textureViews[static_cast<std::size_t>(WhaleShaderContract::kInputTextureRegister)],
                         error))
                     return false;
-                continue;
+            } else if (sprite.material) {
+                for (const auto& binding : sprite.material->textures) {
+                    const int registerIndex = TextureRegisterForSlot(binding.slot);
+                    if (registerIndex < 0 || registerIndex >= static_cast<int>(sprite.textureViews.size()))
+                        return Error(error, L"Unknown Whale Shader texture slot: " + binding.slot);
+                    if (sprite.textureViews[static_cast<std::size_t>(registerIndex)])
+                        return Error(error, L"Duplicate Whale Shader texture register: " + binding.slot);
+                    if (!LoadCachedImageTexture(
+                            binding.asset.id,
+                            L"Material texture asset is missing: ",
+                            L"D3D11 v1 texture binding currently accepts image assets only: ",
+                            sprite.textureViews[static_cast<std::size_t>(registerIndex)],
+                            error))
+                        return false;
+                }
             }
-            if (!sprite.material) continue;
-            for (const auto& binding : sprite.material->textures) {
-                const int registerIndex = TextureRegisterForSlot(binding.slot);
-                if (registerIndex < 0 || registerIndex >= static_cast<int>(sprite.textureViews.size()))
-                    return Error(error, L"Unknown Whale Shader texture slot: " + binding.slot);
-                if (sprite.textureViews[static_cast<std::size_t>(registerIndex)])
-                    return Error(error, L"Duplicate Whale Shader texture register: " + binding.slot);
+            if (!sprite.maskTextureAssetId.empty()) {
+                constexpr auto kMaskSlot = static_cast<std::size_t>(WhaleShaderContract::kMaskTextureRegister);
+                if (sprite.textureViews[kMaskSlot]) {
+                    return Error(error,
+                        L"SpriteRenderer maskTexture conflicts with material texture slot t1 (mask): " +
+                        sprite.component->id);
+                }
                 if (!LoadCachedImageTexture(
-                        binding.asset.id,
-                        L"Material texture asset is missing: ",
-                        L"D3D11 v1 texture binding currently accepts image assets only: ",
-                        sprite.textureViews[static_cast<std::size_t>(registerIndex)],
+                        sprite.maskTextureAssetId,
+                        L"SpriteRenderer maskTexture asset is missing from the package: ",
+                        L"SpriteRenderer maskTexture must reference an Image asset: ",
+                        sprite.textureViews[kMaskSlot],
                         error))
                     return false;
             }
@@ -1141,7 +1239,8 @@ struct WhaleSceneD3D11Renderer::Impl {
 
     ObjectConstants BuildSpriteObjectConstants(
         const PreparedSprite& sprite,
-        SpriteBlendMode blendMode) const noexcept {
+        SpriteBlendMode blendMode,
+        SpriteMaskChannel maskChannel) const noexcept {
         ObjectConstants object{};
         BuildNodeWorld(definition.scene, *sprite.node, runtime, width, height, object.world);
         object.size[0] = static_cast<float>(width);
@@ -1167,8 +1266,24 @@ struct WhaleSceneD3D11Renderer::Impl {
                 ResolveNodeOpacity(definition.scene, *sprite.node, runtime),
             0.0,
             1.0));
-        object.premultiplyAlpha = SpriteBlendModeRequiresPremultipliedRgb(blendMode) ? 1.0f : 0.0f;
+        object.objectFlags = PackSpriteObjectFlags(
+            SpriteBlendModeRequiresPremultipliedRgb(blendMode),
+            !sprite.maskTextureAssetId.empty(),
+            maskChannel);
         return object;
+    }
+
+    const Vec4* FindNodeClipRect(const SceneNodeDefinition& node) const noexcept {
+        const auto* transform = FindTransform(node);
+        if (!transform) return nullptr;
+        const PropertyValue* live = runtime.GetProperty(PropertyAddress{transform->id, L"clipRect"});
+        if (const auto* clipValue = live ? std::get_if<Vec4>(live) : nullptr) return clipValue;
+        for (const auto& property : transform->properties) {
+            if (property.name == L"clipRect" && property.type == PropertyType::Vec4) {
+                return std::get_if<Vec4>(&property.defaultValue);
+            }
+        }
+        return nullptr;
     }
 
     bool ExecuteScenePass(
@@ -1209,15 +1324,49 @@ struct WhaleSceneD3D11Renderer::Impl {
         for (const auto& sprite : sprites) {
             if (!sprite.node || !sprite.component) continue;
             SpriteBlendMode blendMode = sprite.blendMode;
-            if (!ResolveSpriteBlendModeValue(*sprite.component, &blendMode, error))
+            if (!ResolveSpriteBlendModeValue(*sprite.component, &blendMode, error)) {
+                context->RSSetState(nullptr);
                 return false;
-            const ObjectConstants object = BuildSpriteObjectConstants(sprite, blendMode);
+            }
+            SpriteMaskChannel maskChannel = sprite.maskChannel;
+            if (!ResolveSpriteMaskChannelValue(*sprite.component, &maskChannel, error)) {
+                context->RSSetState(nullptr);
+                return false;
+            }
+            const ObjectConstants object = BuildSpriteObjectConstants(sprite, blendMode, maskChannel);
             if (sprite.drawPath != SpriteDrawPath::ProgrammableMaterial && object.opacity <= 0.0f) continue;
-            if (!Upload(objectBuffer.Get(), object, error)) return false;
+
+            if (const Vec4* clipValue = FindNodeClipRect(*sprite.node)) {
+                const NodeTransformState transformState = ReadTransformState(*sprite.node, runtime);
+                ClipRectQuery query;
+                query.rect = ClipRectFromVec4(*clipValue);
+                query.position = transformState.position;
+                query.scale = transformState.scale;
+                query.canvasWidth = static_cast<double>(sceneColor->Width());
+                query.canvasHeight = static_cast<double>(sceneColor->Height());
+                ClipRectIntersection hit;
+                ScissorRectPixels scissor;
+                if (!ResolveClipRect(query, &hit) ||
+                    !QuantizeClipRectToPixels(hit, sceneColor->Width(), sceneColor->Height(), &scissor)) {
+                    continue;
+                }
+                const D3D11_RECT rect{scissor.left, scissor.top, scissor.right, scissor.bottom};
+                context->RSSetState(scissorRasterizerState.Get());
+                context->RSSetScissorRects(1, &rect);
+            } else {
+                context->RSSetState(nullptr);
+            }
+
+            if (!Upload(objectBuffer.Get(), object, error)) {
+                context->RSSetState(nullptr);
+                return false;
+            }
 
             ID3D11BlendState* blendState = blendStates[SpriteBlendModeIndex(blendMode)].Get();
-            if (!blendState)
+            if (!blendState) {
+                context->RSSetState(nullptr);
                 return Error(error, L"Whale Scene D3D11 blend state is unavailable.");
+            }
             context->OMSetBlendState(blendState, blendFactor, 0xFFFFFFFFu);
 
             ID3D11VertexShader* vs = sprite.customVertexShader
@@ -1231,8 +1380,10 @@ struct WhaleSceneD3D11Renderer::Impl {
             } else {
                 ps = builtinSolidPixelShader.Get();
             }
-            if (!vs || !ps)
+            if (!vs || !ps) {
+                context->RSSetState(nullptr);
                 return Error(error, L"Whale Scene D3D11 sprite shader is unavailable for " + sprite.component->id);
+            }
 
             context->VSSetShader(vs, nullptr, 0);
             context->PSSetShader(ps, nullptr, 0);
@@ -1248,6 +1399,7 @@ struct WhaleSceneD3D11Renderer::Impl {
 
             context->Draw(sprite.vertexUsesQuad ? 6u : 3u, 0);
         }
+        context->RSSetState(nullptr);
         return true;
     }
 
@@ -1573,6 +1725,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         for (auto& shader : postProcessShaders) shader.Reset();
         renderTargets.Reset();
         for (auto& state : blendStates) state.Reset();
+        scissorRasterizerState.Reset();
         linearSampler.Reset();
         postProcessBuffer.Reset();
         parameterBuffer.Reset();

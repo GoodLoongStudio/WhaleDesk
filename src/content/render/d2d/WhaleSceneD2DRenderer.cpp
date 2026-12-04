@@ -14,6 +14,7 @@
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
 
 #include <windows.h>
@@ -703,6 +704,24 @@ struct WhaleSceneD2DRenderer::Impl {
                         L"SpriteRenderer blendMode \"" + std::wstring(SpriteBlendModeKey(blendMode)) +
                         L"\" is not supported in the D2D backend: render this scene with the D3D11 "
                         L"backend, or use normal blendMode. (component " + component.id + L")");
+                }
+            }
+        }
+
+        // WE-A3: Layer mask textures sample t1 (WhaleMaskTexture) in D3D11. Refuse explicitly
+        // in D2D rather than silently drawing an unmasked sprite.
+        {
+            const PropertyValue* maskValue = runtime.GetProperty(PropertyAddress{component.id, L"maskTexture"});
+            if (!maskValue) {
+                if (const auto* declared = FindDefinitionProperty(component, L"maskTexture"))
+                    maskValue = &declared->defaultValue;
+            }
+            if (maskValue) {
+                const auto* reference = std::get_if<AssetReference>(maskValue);
+                if (reference && !reference->id.empty()) {
+                    return Error(error,
+                        L"SpriteRenderer maskTexture is not supported in the D2D backend: render this "
+                        L"scene with the D3D11 backend, or clear maskTexture. (component " + component.id + L")");
                 }
             }
         }
