@@ -220,6 +220,58 @@ int wmain() {
         Check(!WhaleSceneModel::Validate(scene, &error), "TextRenderer fontAsset 指向非 Font 资产 -> 拒绝");
     }
 
+    std::printf("\n10. SpriteRenderer 2.5D effect 与参数校验(WE-B3/B4)\n");
+    {
+        SceneDefinition scene = Base();
+        scene.assets.push_back(AssetDefinition{L"asset://tex", AssetType::Image, L"assets/tex.png"});
+        scene.assets.push_back(AssetDefinition{L"asset://depth", AssetType::Image, L"assets/depth.png"});
+        auto& sprite = Sprite(scene);
+        sprite.properties.push_back(PropertyDefinition{L"texture", PropertyType::AssetReference, AssetReference{L"asset://tex"}});
+        sprite.properties.push_back(PropertyDefinition{L"maskTexture", PropertyType::AssetReference, AssetReference{L"asset://depth"}});
+        sprite.properties.push_back(PropertyDefinition{L"effect", PropertyType::String, std::wstring(L"depthParallax")});
+        sprite.properties.push_back(PropertyDefinition{L"effectStrength", PropertyType::Float, 0.05});
+        sprite.properties.push_back(PropertyDefinition{L"effectFocus", PropertyType::Float, 0.5});
+        Check(WhaleSceneModel::Validate(scene, &error), "depthParallax 配齐 texture + maskTexture -> 通过");
+    }
+    {
+        SceneDefinition scene = Base();
+        scene.assets.push_back(AssetDefinition{L"asset://tex", AssetType::Image, L"assets/tex.png"});
+        auto& sprite = Sprite(scene);
+        sprite.properties.push_back(PropertyDefinition{L"texture", PropertyType::AssetReference, AssetReference{L"asset://tex"}});
+        sprite.properties.push_back(PropertyDefinition{L"effect", PropertyType::String, std::wstring(L"depthParallax")});
+        Check(!WhaleSceneModel::Validate(scene, &error), "depthParallax 缺少 maskTexture 深度图 -> 拒绝");
+    }
+    for (const wchar_t* valid : {L"waterFlow", L"ripple", L"foliageSway"}) {
+        SceneDefinition scene = Base();
+        scene.assets.push_back(AssetDefinition{L"asset://tex", AssetType::Image, L"assets/tex.png"});
+        auto& sprite = Sprite(scene);
+        sprite.properties.push_back(PropertyDefinition{L"texture", PropertyType::AssetReference, AssetReference{L"asset://tex"}});
+        sprite.properties.push_back(PropertyDefinition{L"effect", PropertyType::String, std::wstring(valid)});
+        Check(WhaleSceneModel::Validate(scene, &error), "waterFlow/ripple/foliageSway 配 texture -> 通过");
+    }
+    {
+        SceneDefinition scene = Base();
+        Sprite(scene).properties.push_back(PropertyDefinition{L"effect", PropertyType::String, std::wstring(L"foliageSway")});
+        Check(!WhaleSceneModel::Validate(scene, &error), "foliageSway 缺少 texture -> 拒绝");
+    }
+    {
+        SceneDefinition scene = Base();
+        scene.assets.push_back(AssetDefinition{L"asset://tex", AssetType::Image, L"assets/tex.png"});
+        auto& sprite = Sprite(scene);
+        sprite.properties.push_back(PropertyDefinition{L"texture", PropertyType::AssetReference, AssetReference{L"asset://tex"}});
+        sprite.properties.push_back(PropertyDefinition{L"effect", PropertyType::String, std::wstring(L"unknownFx")});
+        Check(!WhaleSceneModel::Validate(scene, &error), "非法 effect 名 -> 拒绝");
+    }
+    {
+        SceneDefinition scene = Base();
+        scene.assets.push_back(AssetDefinition{L"asset://tex", AssetType::Image, L"assets/tex.png"});
+        auto& sprite = Sprite(scene);
+        sprite.properties.push_back(PropertyDefinition{L"texture", PropertyType::AssetReference, AssetReference{L"asset://tex"}});
+        sprite.properties.push_back(PropertyDefinition{L"effect", PropertyType::String, std::wstring(L"ripple")});
+        sprite.properties.push_back(PropertyDefinition{L"effectStrength", PropertyType::Float, 0.9});
+        Check(!WhaleSceneModel::Validate(scene, &error), "effectStrength 超出 [0,0.25] -> 拒绝");
+    }
+
     std::printf("\n%s (%d failure(s))\n", failures ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED", failures);
     return failures ? 1 : 0;
 }

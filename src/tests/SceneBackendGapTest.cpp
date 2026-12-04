@@ -183,6 +183,34 @@ void TestMaskTextureIsGapOnD2DOnly() {
           "禁用节点的 maskTexture:D2D 不报假阳性");
 }
 
+void TestSpriteEffectIsGapOnD2DOnly() {
+    SceneRuntimeDefinition def;
+    def.scene.spatial = SceneSpatialMode::TwoD;
+    def.scene.rootNodeId = L"node://root";
+    SceneNodeDefinition root;
+    root.id = L"node://root";
+    root.enabled = true;
+    SceneNodeDefinition fxNode;
+    fxNode.id = L"node://fx";
+    fxNode.parentId = L"node://root";
+    fxNode.enabled = true;
+    fxNode.components.push_back(SceneComponentDefinition{
+        L"component://fx/sprite",
+        ComponentKind::SpriteRenderer,
+        {PropertyDefinition{L"effect", PropertyType::String, std::wstring(L"depthParallax")}},
+    });
+    def.scene.nodes = {root, fxNode};
+
+    Check(!JudgeSceneAgainstBackend(def, ContentBackend::D2D).Empty(),
+          "2.5D effect:D2D 必须报 gap");
+    Check(JudgeSceneAgainstBackend(def, ContentBackend::D3D11).Empty(),
+          "2.5D effect:D3D11 不报(已实现)");
+
+    def.scene.nodes[1].enabled = false;
+    Check(JudgeSceneAgainstBackend(def, ContentBackend::D2D).Empty(),
+          "禁用节点的 2.5D effect:D2D 不报假阳性");
+}
+
 } // namespace
 
 int wmain() {
@@ -195,6 +223,7 @@ int wmain() {
     TestAntiHollow();
     TestNonNormalBlendModeIsGapOnD2DOnly();
     TestMaskTextureIsGapOnD2DOnly();
+    TestSpriteEffectIsGapOnD2DOnly();
 
     std::printf("SceneBackendGapTest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

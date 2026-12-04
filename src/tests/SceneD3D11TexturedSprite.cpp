@@ -27,6 +27,7 @@
 // that a failure means the textured path and nothing else.
 #include "whaledesk/WhaleAnalyticParticleField.h"
 #include "whaledesk/WhaleSceneD3D11Renderer.h"
+#include "whaledesk/WhaleSceneRuntime.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -37,8 +38,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -215,6 +218,52 @@ bool WriteTwoFrameParticleSheetPng(IWICImagingFactory* factory, const fs::path& 
     if (FAILED(encoder->CreateNewFrame(frame.GetAddressOf(), options.GetAddressOf()))) return false;
     if (FAILED(frame->Initialize(nullptr))) return false;
     if (FAILED(frame->SetSize(8, 2))) return false;
+    if (FAILED(frame->WriteSource(bitmap.Get(), nullptr))) return false;
+    if (FAILED(frame->Commit())) return false;
+    return SUCCEEDED(encoder->Commit());
+}
+
+// Writes a 2x4 depth map PNG:
+//   top half    (y=0..1): opaque white (depth = 1.0, foreground)
+//   bottom half (y=2..3): opaque black (depth = 0.0, anchored background)
+bool WriteTopWhiteBottomBlackDepthPng(IWICImagingFactory* factory, const fs::path& path) {
+    if (!factory) return false;
+    ComPtr<IWICBitmap> bitmap;
+    if (FAILED(factory->CreateBitmap(2, 4, GUID_WICPixelFormat32bppPBGRA,
+                                     WICBitmapCacheOnLoad, bitmap.GetAddressOf())))
+        return false;
+    WICRect rect{0, 0, 2, 4};
+    ComPtr<IWICBitmapLock> lock;
+    if (FAILED(bitmap->Lock(&rect, WICBitmapLockWrite, lock.GetAddressOf()))) return false;
+    UINT stride = 0;
+    UINT bytes = 0;
+    BYTE* data = nullptr;
+    if (FAILED(lock->GetStride(&stride)) || FAILED(lock->GetDataPointer(&bytes, &data)) || !data)
+        return false;
+    for (UINT y = 0; y < 4; ++y) {
+        const BYTE v = y < 2 ? 0xFF : 0x00;
+        for (UINT x = 0; x < 2; ++x) {
+            BYTE* pixel = data + static_cast<std::size_t>(y) * stride + static_cast<std::size_t>(x) * 4u;
+            pixel[0] = v;
+            pixel[1] = v;
+            pixel[2] = v;
+            pixel[3] = 0xFF;
+        }
+    }
+    lock.Reset();
+
+    ComPtr<IWICStream> stream;
+    if (FAILED(factory->CreateStream(stream.GetAddressOf()))) return false;
+    if (FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE))) return false;
+    ComPtr<IWICBitmapEncoder> encoder;
+    if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.GetAddressOf())))
+        return false;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    ComPtr<IPropertyBag2> options;
+    if (FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache))) return false;
+    if (FAILED(encoder->CreateNewFrame(frame.GetAddressOf(), options.GetAddressOf()))) return false;
+    if (FAILED(frame->Initialize(nullptr))) return false;
+    if (FAILED(frame->SetSize(2, 4))) return false;
     if (FAILED(frame->WriteSource(bitmap.Get(), nullptr))) return false;
     if (FAILED(frame->Commit())) return false;
     return SUCCEEDED(encoder->Commit());
@@ -1213,6 +1262,123 @@ int wmain() {
         std::printf("      particle frame1 center=(%u,%u,%u)\n", cR, cG, cB);
         Step(cA == 0xFF && cG > 200 && cR < 20 && cB > 100,
              "frame 1 中心切换为青色(绿贴图 additive 叠加暗蓝底色)");
+    }
+
+    // Phase 9 (WE-B3/B4): 2.5D depthParallax pixel readback in D3D11.
+    //   Albedo: 8x2 split texture (left half x<32 = RED, right half x>=32 = GREEN).
+    //   Depth map: 2x4 (top half y<32 = WHITE depth 1.0, bottom half y>=32 = BLACK depth 0.0).
+    //   effectStrength=0.25, effectFocus=0.0.
+    //   When pointer/x = 1.0 (dir=+1): top half shifts right by 0.25 UV -> (38,16) samples RED,
+    //                                   bottom half stays unshifted    -> (38,48) stays GREEN!
+    //   When pointer/x = 0.0 (dir=-1): top half shifts left by 0.25 UV  -> (26,16) samples GREEN,
+    //                                   bottom half stays unshifted    -> (26,48) stays RED!
+    Phase("验证 D3D11 2.5D 深度视差与动态精灵特效(WE-B3/B4)");
+    renderer.Reset();
+    const bool wroteDepthMap = WriteTopWhiteBottomBlackDepthPng(
+        wic.Get(), root / L"assets" / L"depth_map.png");
+    Step(wroteDepthMap, "写出 2x4 上白下黑深度图 PNG");
+
+    constexpr std::string_view depthParallaxSceneJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-depth-parallax","kind":"wallpaper","profile":"wallpaper","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[]},
+        {"id":"node://card","name":"DepthCard","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://card/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://card/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[1.0,1.0,1.0,1.0]},
+            {"name":"texture","type":"assetReference","default":"asset://split/albedo"},
+            {"name":"maskTexture","type":"assetReference","default":"asset://split/depth"},
+            {"name":"effect","type":"string","default":"depthParallax"},
+            {"name":"effectStrength","type":"float","default":0.25},
+            {"name":"effectFocus","type":"float","default":0.0}]}
+        ]}
+      ],
+      "assets":[
+        {"id":"asset://split/albedo","type":"image","source":"assets/particle_sheet.png"},
+        {"id":"asset://split/depth","type":"image","source":"assets/depth_map.png"}
+      ],
+      "shaders":[],"materials":[],
+      "inputs":[
+        {"id":"input://frame/time","type":"float","default":0.0},
+        {"id":"input://pointer/x","type":"float","default":0.5},
+        {"id":"input://pointer/y","type":"float","default":0.5}
+      ],
+      "bindings":[],"animations":[]
+    })json";
+
+    const bool wroteParallaxScene = wroteDepthMap && WriteTextFile(root / L"scene.json", depthParallaxSceneJson);
+    Step(wroteParallaxScene, "写出含 depthParallax 的 2.5D 视差场景");
+
+    error.clear();
+    const bool parallaxLoaded = wroteParallaxScene && renderer.Load(root, window, &error);
+    if (!parallaxLoaded && !error.empty()) std::printf("      Load 失败: %ls\n", error.c_str());
+    Step(parallaxLoaded, "加载 depthParallax D3D11 场景");
+
+    bool parallaxSetRight = parallaxLoaded && renderer.Runtime() &&
+        renderer.Runtime()->SetInput(L"input://pointer/x", 1.0, &error) &&
+        renderer.Runtime()->SetInput(L"input://pointer/y", 0.5, &error);
+    const bool parallaxDrewRight = parallaxSetRight && renderer.Draw(0.0f, &error);
+    pump();
+    Step(parallaxDrewRight, "设置 pointer/x=1.0 并绘制深度视差帧");
+
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool parallaxReadRight = parallaxDrewRight && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    const bool parallaxFramedRight = parallaxReadRight && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    if (parallaxFramedRight) {
+        const auto [tB, tG, tR, tA] = pixelAt(38, 16);
+        const auto [bB, bG, bR, bA] = pixelAt(38, 48);
+        std::printf("      pointerX=1.0 top(38,16)=(%u,%u,%u) bot(38,48)=(%u,%u,%u)\n", tR, tG, tB, bR, bG, bB);
+        Step(tA == 0xFF && tR > 200 && tG < 30,
+             "前景白深度区 (38,16) 随指针右移采样到左半红区");
+        Step(bA == 0xFF && bG > 200 && bR < 30,
+             "背景黑深度区 (38,48) 零位移保持原右半绿区");
+    }
+
+    bool parallaxSetLeft = parallaxLoaded && renderer.Runtime() &&
+        renderer.Runtime()->SetInput(L"input://pointer/x", 0.0, &error);
+    const bool parallaxDrewLeft = parallaxSetLeft && renderer.Draw(0.1f, &error);
+    pump();
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool parallaxReadLeft = parallaxDrewLeft && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    const bool parallaxFramedLeft = parallaxReadLeft && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    if (parallaxFramedLeft) {
+        const auto [tB, tG, tR, tA] = pixelAt(26, 16);
+        const auto [bB, bG, bR, bA] = pixelAt(26, 48);
+        std::printf("      pointerX=0.0 top(26,16)=(%u,%u,%u) bot(26,48)=(%u,%u,%u)\n", tR, tG, tB, bR, bG, bB);
+        Step(tA == 0xFF && tG > 200 && tR < 30,
+             "前景白深度区 (26,16) 随指针左移采样到右半绿区");
+        Step(bA == 0xFF && bR > 200 && bG < 30,
+             "背景黑深度区 (26,48) 零位移保持原左半红区");
+    }
+
+    // Smoke-verify waterFlow / ripple / foliageSway compile & render cleanly on D3D11.
+    for (const char* fxName : {"waterFlow", "ripple", "foliageSway"}) {
+        renderer.Reset();
+        std::string fxJson(depthParallaxSceneJson);
+        const auto pos = fxJson.find("\"depthParallax\"");
+        if (pos != std::string::npos) {
+            fxJson.replace(pos, std::strlen("\"depthParallax\""), std::string("\"") + fxName + "\"");
+        }
+        const bool okWrite = WriteTextFile(root / L"scene.json", fxJson);
+        error.clear();
+        const bool okLoad = okWrite && renderer.Load(root, window, &error);
+        const bool okDraw = okLoad && renderer.Draw(0.5f, &error);
+        pump();
+        if (!okDraw && !error.empty()) std::printf("      effect %s 失败: %ls\n", fxName, error.c_str());
+        Step(okDraw, "动态精灵特效在 D3D11 编译并成功渲染");
     }
 
     Phase("销毁渲染器(离开作用域)");

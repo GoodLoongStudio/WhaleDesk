@@ -16,6 +16,7 @@
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
 
@@ -743,6 +744,30 @@ struct WhaleSceneD2DRenderer::Impl {
                     return Error(error,
                         L"SpriteRenderer maskTexture is not supported in the D2D backend: render this "
                         L"scene with the D3D11 backend, or clear maskTexture. (component " + component.id + L")");
+                }
+            }
+        }
+
+        // WE-B3/B4: 2.5D sprite shader effects (depthParallax, waterFlow, ripple, foliageSway)
+        // execute in D3D11 pixel shaders. Refuse explicitly in D2D rather than silently dropping.
+        {
+            const PropertyValue* effectValue = runtime.GetProperty(PropertyAddress{component.id, L"effect"});
+            if (!effectValue) {
+                if (const auto* declared = FindDefinitionProperty(component, L"effect"))
+                    effectValue = &declared->defaultValue;
+            }
+            if (effectValue) {
+                const auto* text = std::get_if<std::wstring>(effectValue);
+                SpriteEffectKind effectKind = SpriteEffectKind::None;
+                if (!text || !ParseSpriteEffectKind(*text, &effectKind)) {
+                    return Error(error,
+                        L"SpriteRenderer effect is invalid (component " + component.id + L").");
+                }
+                if (effectKind != SpriteEffectKind::None) {
+                    return Error(error,
+                        L"SpriteRenderer effect \"" + std::wstring(SpriteEffectKindKey(effectKind)) +
+                        L"\" is not supported in the D2D backend: render this scene with the D3D11 "
+                        L"backend, or set effect to none. (component " + component.id + L")");
                 }
             }
         }

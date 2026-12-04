@@ -1,9 +1,11 @@
 #include "whaledesk/WhaleFontAssetPolicy.h"
 #include "whaledesk/WhaleSceneModel.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cwctype>
 #include <filesystem>
 #include <unordered_map>
@@ -189,6 +191,60 @@ bool WhaleSceneModel::Validate(const SceneDefinition& scene, std::wstring* error
                             L"SpriteRenderer maskChannel must be luma, alpha, red, or invertLuma: " +
                             *text + L" (component " + component.id + L")");
                 }
+                const auto* effect = FindProperty(component, L"effect");
+                SpriteEffectKind parsedEffect = SpriteEffectKind::None;
+                if (effect) {
+                    const auto* text = std::get_if<std::wstring>(&effect->defaultValue);
+                    if (effect->type != PropertyType::String || !text)
+                        return Fail(error, L"SpriteRenderer effect must be a string: " + component.id);
+                    if (!ParseSpriteEffectKind(*text, &parsedEffect))
+                        return Fail(error,
+                            L"SpriteRenderer effect must be none, depthParallax, waterFlow, ripple, or foliageSway: " +
+                            *text + L" (component " + component.id + L")");
+                    if (parsedEffect != SpriteEffectKind::None) {
+                        const auto* texRef = texture ? std::get_if<AssetReference>(&texture->defaultValue) : nullptr;
+                        if (!texRef || texRef->id.empty()) {
+                            return Fail(error,
+                                L"SpriteRenderer effect \"" + *text +
+                                L"\" requires a non-empty texture assetReference: " + component.id);
+                        }
+                        if (parsedEffect == SpriteEffectKind::DepthParallax) {
+                            const auto* maskRef = maskTexture ? std::get_if<AssetReference>(&maskTexture->defaultValue) : nullptr;
+                            if (!maskRef || maskRef->id.empty()) {
+                                return Fail(error,
+                                    L"SpriteRenderer effect \"depthParallax\" requires a non-empty maskTexture depth map: " +
+                                    component.id);
+                            }
+                        }
+                    }
+                }
+                auto validateFloatProp = [&](std::wstring_view propName, double lo, double hi) -> bool {
+                    const auto* prop = FindProperty(component, propName);
+                    if (!prop) return true;
+                    const auto* val = std::get_if<double>(&prop->defaultValue);
+                    if (prop->type != PropertyType::Float || !val || !std::isfinite(*val) || *val < lo || *val > hi) {
+                        return Fail(error,
+                            L"SpriteRenderer " + std::wstring(propName) + L" is invalid or out of range: " + component.id);
+                    }
+                    return true;
+                };
+                if (!validateFloatProp(L"effectStrength", 0.0, 0.25) ||
+                    !validateFloatProp(L"effectSpeed", -20.0, 20.0) ||
+                    !validateFloatProp(L"effectFrequency", 0.1, 100.0) ||
+                    !validateFloatProp(L"effectFocus", 0.0, 1.0))
+                    return false;
+                auto validateVec2Prop = [&](std::wstring_view propName) -> bool {
+                    const auto* prop = FindProperty(component, propName);
+                    if (!prop) return true;
+                    const auto* val = std::get_if<Vec2>(&prop->defaultValue);
+                    if (prop->type != PropertyType::Vec2 || !val || !std::isfinite(val->x) || !std::isfinite(val->y)) {
+                        return Fail(error,
+                            L"SpriteRenderer " + std::wstring(propName) + L" must be a finite vec2: " + component.id);
+                    }
+                    return true;
+                };
+                if (!validateVec2Prop(L"effectDirection") || !validateVec2Prop(L"effectCenter"))
+                    return false;
             }
             if (component.kind == ComponentKind::TextRenderer) {
                 const auto* fontAsset = FindProperty(component, L"fontAsset");

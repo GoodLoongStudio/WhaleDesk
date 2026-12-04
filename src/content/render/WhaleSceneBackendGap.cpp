@@ -3,6 +3,7 @@
 
 #include "whaledesk/WhaleAnalyticParticleField.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 
 namespace whaledesk::content {
@@ -105,6 +106,24 @@ CapabilityGapReport JudgeSceneAgainstBackend(const SceneRuntimeDefinition& defin
         report.gaps.push_back(CapabilityGap{
             kSpriteRendererId,
             L"maskTexture(" + std::to_wstring(maskedSprites) + L" 个带遮罩精灵,仅 D3D11 支持)",
+        });
+    }
+
+    // 规则 6:2.5D 精灵特效(WE-B3/B4)。depthParallax/waterFlow/ripple/foliageSway 仅 D3D11 支持。
+    std::size_t effectSprites = 0;
+    std::wstring lastEffect;
+    for (const auto& item : CollectVisibleSprites(definition.scene)) {
+        if (!item.component) continue;
+        const SpriteEffectKind kind = DeclaredSpriteEffectKind(*item.component);
+        if (kind == SpriteEffectKind::None) continue;
+        ++effectSprites;
+        lastEffect = std::wstring(SpriteEffectKindKey(kind));
+    }
+    if (effectSprites > 0) {
+        report.gaps.push_back(CapabilityGap{
+            kSpriteRendererId,
+            L"effect(" + std::to_wstring(effectSprites) + L" 个 2.5D 精灵特效,如 " +
+                lastEffect + L",仅 D3D11 支持)",
         });
     }
 

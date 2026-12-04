@@ -21,6 +21,7 @@
 #include "whaledesk/WhaleFontAssetPolicy.h"
 #include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 
 #include <algorithm>
@@ -887,6 +888,57 @@ void TestFontAssetAndTextStylePolicy() {
     Check(NormalizeSceneFontFamily(L"Consolas") == L"Consolas", "非空字体族原样保留");
 }
 
+// ---------------------------------------------------------------------------
+// 九、WE-B3 / WE-B4 2.5D 精灵特效策略
+// ---------------------------------------------------------------------------
+
+void TestSpriteEffectPolicy() {
+    SpriteEffectKind kind = SpriteEffectKind::None;
+    Check(ParseSpriteEffectKind(L"none", &kind) && kind == SpriteEffectKind::None, "effect=none");
+    Check(ParseSpriteEffectKind(L"depthParallax", &kind) && kind == SpriteEffectKind::DepthParallax,
+          "effect=depthParallax");
+    Check(ParseSpriteEffectKind(L"waterFlow", &kind) && kind == SpriteEffectKind::WaterFlow,
+          "effect=waterFlow");
+    Check(ParseSpriteEffectKind(L"ripple", &kind) && kind == SpriteEffectKind::Ripple,
+          "effect=ripple");
+    Check(ParseSpriteEffectKind(L"foliageSway", &kind) && kind == SpriteEffectKind::FoliageSway,
+          "effect=foliageSway");
+    Check(!ParseSpriteEffectKind(L"", &kind), "空 effect 拒绝");
+    Check(!ParseSpriteEffectKind(L"DepthParallax", &kind), "大写 DepthParallax 拒绝");
+    Check(!ParseSpriteEffectKind(L"shake", &kind), "未知 effect 拒绝");
+
+    Check(SpriteEffectKindKey(SpriteEffectKind::DepthParallax) == L"depthParallax", "depthParallax key");
+    Check(SpriteEffectKindKey(SpriteEffectKind::FoliageSway) == L"foliageSway", "foliageSway key");
+
+    CheckNear(ClampSpriteEffectStrength(0.5), 0.25, kTolerance, "strength 上限 0.25");
+    CheckNear(ClampSpriteEffectStrength(-1.0), 0.0, kTolerance, "strength 下限 0.0");
+    CheckNear(ClampSpriteEffectStrength(kNan), 0.0, kTolerance, "strength NaN 回退 0");
+    CheckNear(ClampSpriteEffectSpeed(50.0), 20.0, kTolerance, "speed 上限 20");
+    CheckNear(ClampSpriteEffectFrequency(0.0), 0.1, kTolerance, "frequency 下限 0.1");
+    CheckNear(ClampSpriteEffectFocus(2.0), 1.0, kTolerance, "focus 上限 1.0");
+
+    SceneDefinition scene;
+    scene.id = L"scene://effect-policy";
+    scene.kind = ContentKind::Wallpaper;
+    scene.rootNodeId = L"node://root";
+    SceneNodeDefinition root;
+    root.id = L"node://root";
+    root.enabled = true;
+    SceneNodeDefinition layer;
+    layer.id = L"node://layer";
+    layer.parentId = L"node://root";
+    layer.enabled = true;
+    layer.components.push_back(SceneComponentDefinition{
+        L"component://layer/sprite",
+        ComponentKind::SpriteRenderer,
+        {PropertyDefinition{L"effect", PropertyType::String, std::wstring(L"waterFlow")}},
+    });
+    scene.nodes = {root, layer};
+    Check(SceneUsesSpriteEffect(scene), "可见节点声明 waterFlow -> SceneUsesSpriteEffect=true");
+    scene.nodes[1].enabled = false;
+    Check(!SceneUsesSpriteEffect(scene), "禁用节点声明 waterFlow -> SceneUsesSpriteEffect=false");
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -909,6 +961,7 @@ int wmain() {
     TestSpriteBlendModes();
     TestSpriteMaskAndScissorQuantization();
     TestFontAssetAndTextStylePolicy();
+    TestSpriteEffectPolicy();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

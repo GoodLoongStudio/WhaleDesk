@@ -23,6 +23,7 @@
 #include "whaledesk/WhaleSceneSpriteOrder.h"
 #include "whaledesk/WhaleShaderContract.h"
 #include "whaledesk/WhaleSpriteBlendMode.h"
+#include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
 
@@ -510,6 +511,109 @@ float4 WhaleBuiltinTextured(WhaleVertexOutput input) : SV_Target
     return source;
 }
 
+// WE-B3 / WE-B4: Engine-provided 2.5D sprite effects (depthParallax, waterFlow,
+// ripple, foliageSway). Uses private cbuffer b4 so WhaleShaderContract ABI v1
+// (b0..b3) stays untouched.
+std::string EngineEffectPixelShader() {
+    std::string source(WhaleShaderContract::HlslPreamble());
+    source += R"HLSL(
+cbuffer WhaleSpriteEffect : register(b4)
+{
+    uint WhaleEffectKind;
+    float WhaleEffectStrength;
+    float WhaleEffectSpeed;
+    float WhaleEffectFrequency;
+    float WhaleEffectParam0;
+    float WhaleEffectParam1;
+    float WhaleEffectFocus;
+    float WhaleEffectHasMask;
+};
+
+struct WhaleVertexOutput
+{
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+float WhaleReadEffectMask(float2 uv, uint ch)
+{
+    float4 s = WhaleMaskTexture.Sample(WhaleLinearSampler, uv);
+    if (ch == 0u) return saturate(dot(s.rgb, float3(0.2126, 0.7152, 0.0722)) * s.a);
+    if (ch == 1u) return saturate(s.a);
+    if (ch == 2u) return saturate(s.r);
+    return saturate(1.0 - dot(s.rgb, float3(0.2126, 0.7152, 0.0722)) * s.a);
+}
+
+float4 WhaleBuiltinEffect(WhaleVertexOutput input) : SV_Target
+{
+    uint flags = (uint)(WhaleObjectReserved0 + 0.5);
+    uint ch = (flags >> 2u) & 3u;
+    float maskWeight = WhaleEffectHasMask > 0.5 ? WhaleReadEffectMask(input.uv, ch) : 1.0;
+    float4 albedo = float4(0.0, 0.0, 0.0, 1.0);
+
+    if (WhaleEffectKind == 1u)
+    {
+        // depthParallax: t1 is a depth map (0=far, 1=near). Two-step refinement keeps
+        // foreground edges crisp while shifting along pointer direction (Param0, Param1).
+        float2 dir = float2(WhaleEffectParam0, WhaleEffectParam1);
+        float d0 = WhaleReadEffectMask(input.uv, ch);
+        float2 uv1 = saturate(input.uv - dir * ((d0 - WhaleEffectFocus) * WhaleEffectStrength));
+        float d1 = WhaleReadEffectMask(uv1, ch);
+        float dAvg = 0.5 * (d0 + d1);
+        float2 sampleUv = saturate(input.uv - dir * ((dAvg - WhaleEffectFocus) * WhaleEffectStrength));
+        albedo = WhaleInputTexture.Sample(WhaleLinearSampler, sampleUv);
+    }
+    else if (WhaleEffectKind == 2u)
+    {
+        // waterFlow: dual-phase cross-faded UV flow modulated by optional mask.
+        float2 flowDir = float2(WhaleEffectParam0, WhaleEffectParam1);
+        float dirLen = length(flowDir);
+        flowDir = dirLen > 1e-4 ? (flowDir / dirLen) : float2(1.0, 0.0);
+        float phase0 = frac(WhaleTime * WhaleEffectSpeed);
+        float phase1 = frac(WhaleTime * WhaleEffectSpeed + 0.5);
+        float blend = abs(2.0 * phase0 - 1.0);
+        float wave = sin(dot(input.uv, flowDir.yx) * WhaleEffectFrequency + WhaleTime * WhaleEffectSpeed * 6.2831853) * 0.15;
+        float2 perp = float2(-flowDir.y, flowDir.x);
+        float2 disp0 = (flowDir * (phase0 - 0.5) + perp * wave) * WhaleEffectStrength * maskWeight;
+        float2 disp1 = (flowDir * (phase1 - 0.5) - perp * wave) * WhaleEffectStrength * maskWeight;
+        float4 c0 = WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv - disp0));
+        float4 c1 = WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv - disp1));
+        albedo = lerp(c0, c1, blend);
+    }
+    else if (WhaleEffectKind == 3u)
+    {
+        // ripple: animated radial wave around (Param0, Param1), weighted by optional mask.
+        float2 delta = input.uv - float2(WhaleEffectParam0, WhaleEffectParam1);
+        float dist = length(delta);
+        float2 radial = dist > 1e-4 ? (delta / dist) : float2(0.0, 0.0);
+        float wave = sin(dist * WhaleEffectFrequency - WhaleTime * WhaleEffectSpeed * 6.2831853);
+        float falloff = exp(-dist * 2.0);
+        float2 sampleUv = saturate(input.uv + radial * (wave * falloff * WhaleEffectStrength * maskWeight));
+        albedo = WhaleInputTexture.Sample(WhaleLinearSampler, sampleUv);
+    }
+    else if (WhaleEffectKind == 4u)
+    {
+        // foliageSway: multi-harmonic wind sway weighted by mask (black=anchored root).
+        float t = WhaleTime * WhaleEffectSpeed;
+        float swayX = sin(t * 2.3 + input.uv.y * WhaleEffectFrequency + input.uv.x * 2.0) * 0.7
+                    + sin(t * 4.1 + input.uv.y * WhaleEffectFrequency * 1.9) * 0.3;
+        float swayY = cos(t * 1.9 + input.uv.x * WhaleEffectFrequency) * 0.35;
+        float2 sampleUv = saturate(input.uv + float2(swayX, swayY) * (WhaleEffectStrength * maskWeight));
+        albedo = WhaleInputTexture.Sample(WhaleLinearSampler, sampleUv);
+    }
+    else
+    {
+        albedo = WhaleInputTexture.Sample(WhaleLinearSampler, input.uv);
+    }
+
+    float alpha = albedo.a * WhaleObjectColor.a * WhaleObjectOpacity;
+    float rgbScale = (flags & 1u) != 0u ? alpha : 1.0;
+    return float4(albedo.rgb * WhaleObjectColor.rgb * rgbScale, alpha);
+}
+)HLSL";
+    return source;
+}
+
 std::string EngineCopyPixelShader() {
     std::string source(WhaleShaderContract::HlslPreamble());
     source += R"HLSL(
@@ -578,6 +682,18 @@ struct alignas(16) ObjectConstants {
 static_assert(sizeof(ObjectConstants) == 96);
 static_assert(sizeof(WhaleGpuParameterBlock) == 16 * 16);
 
+struct alignas(16) SpriteEffectConstants {
+    std::uint32_t kind{};
+    float strength{};
+    float speed{};
+    float frequency{};
+    float param0{};
+    float param1{};
+    float focus{0.5f};
+    float hasMask{0.0f};
+};
+static_assert(sizeof(SpriteEffectConstants) == 32);
+
 } // namespace
 
 struct WhaleSceneD3D11Renderer::Impl {
@@ -588,6 +704,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         SpriteDrawPath drawPath{SpriteDrawPath::SolidColor};
         SpriteBlendMode blendMode{SpriteBlendMode::Normal};
         SpriteMaskChannel maskChannel{SpriteMaskChannel::Luma};
+        SpriteEffectKind effectKind{SpriteEffectKind::None};
         std::wstring textureAssetId;
         std::wstring maskTextureAssetId;
         bool vertexUsesQuad{true};
@@ -615,12 +732,14 @@ struct WhaleSceneD3D11Renderer::Impl {
     ComPtr<ID3D11VertexShader> builtinSceneVertexShader;
     ComPtr<ID3D11PixelShader> builtinSolidPixelShader;
     ComPtr<ID3D11PixelShader> builtinTexturedPixelShader;
+    ComPtr<ID3D11PixelShader> builtinEffectPixelShader;
     ComPtr<ID3D11PixelShader> copyPixelShader;
     std::array<ComPtr<ID3D11PixelShader>, kPostProcessEffectCount> postProcessShaders;
     ComPtr<ID3D11Buffer> frameBuffer;
     ComPtr<ID3D11Buffer> objectBuffer;
     ComPtr<ID3D11Buffer> parameterBuffer;
     ComPtr<ID3D11Buffer> postProcessBuffer;
+    ComPtr<ID3D11Buffer> effectBuffer;
     ComPtr<ID3D11SamplerState> linearSampler;
     ComPtr<ID3D11RasterizerState> scissorRasterizerState;
     std::array<ComPtr<ID3D11BlendState>, kSpriteBlendModeCount> blendStates;
@@ -838,6 +957,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (!CreateConstantBuffer(sizeof(ObjectConstants), objectBuffer.GetAddressOf(), error)) return false;
         if (!CreateConstantBuffer(sizeof(WhaleGpuParameterBlock), parameterBuffer.GetAddressOf(), error)) return false;
         if (!CreateConstantBuffer(sizeof(WhalePostProcessConstants), postProcessBuffer.GetAddressOf(), error)) return false;
+        if (!CreateConstantBuffer(sizeof(SpriteEffectConstants), effectBuffer.GetAddressOf(), error)) return false;
 
         D3D11_SAMPLER_DESC sampler{};
         sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -1007,6 +1127,8 @@ struct WhaleSceneD3D11Renderer::Impl {
             if (!ResolveSpriteMaskChannelValue(*item.component, &maskChannel, error))
                 return false;
 
+            const SpriteEffectKind effectKind = DeclaredSpriteEffectKind(*item.component);
+
             PreparedSprite prepared;
             prepared.node = item.node;
             prepared.component = item.component;
@@ -1014,6 +1136,7 @@ struct WhaleSceneD3D11Renderer::Impl {
             prepared.drawPath = path;
             prepared.blendMode = blendMode;
             prepared.maskChannel = maskChannel;
+            prepared.effectKind = effectKind;
             prepared.textureAssetId = texture.id;
             prepared.maskTextureAssetId = maskTexture.id;
             if (path == SpriteDrawPath::ProgrammableMaterial) hasProgrammableMaterial = true;
@@ -1148,10 +1271,12 @@ struct WhaleSceneD3D11Renderer::Impl {
         builtinSceneVertexShader.Reset();
         builtinSolidPixelShader.Reset();
         builtinTexturedPixelShader.Reset();
+        builtinEffectPixelShader.Reset();
 
         bool needBuiltinSceneVs = false;
         bool needBuiltinSolidPs = false;
         bool needBuiltinTexturedPs = false;
+        bool needBuiltinEffectPs = false;
 
         for (auto& sprite : sprites) {
             sprite.customVertexShader.Reset();
@@ -1189,7 +1314,8 @@ struct WhaleSceneD3D11Renderer::Impl {
                     return Error(error, L"Cannot create programmable Whale Scene pixel shader.");
             } else if (sprite.drawPath == SpriteDrawPath::SpriteTexture) {
                 needBuiltinSceneVs = true;
-                needBuiltinTexturedPs = true;
+                if (sprite.effectKind != SpriteEffectKind::None) needBuiltinEffectPs = true;
+                else needBuiltinTexturedPs = true;
             } else {
                 needBuiltinSceneVs = true;
                 needBuiltinSolidPs = true;
@@ -1213,6 +1339,15 @@ struct WhaleSceneD3D11Renderer::Impl {
                     texturedPsCode->GetBufferPointer(), texturedPsCode->GetBufferSize(), nullptr,
                     builtinTexturedPixelShader.GetAddressOf())))
                 return Error(error, L"Cannot create Whale Scene textured pixel shader.");
+        }
+        if (needBuiltinEffectPs) {
+            ComPtr<ID3DBlob> effectPsCode;
+            const auto source = EngineEffectPixelShader();
+            if (!CompileShader(source, "WhaleBuiltinEffect", "ps_5_0", &effectPsCode, error)) return false;
+            if (FAILED(device->CreatePixelShader(
+                    effectPsCode->GetBufferPointer(), effectPsCode->GetBufferSize(), nullptr,
+                    builtinEffectPixelShader.GetAddressOf())))
+                return Error(error, L"Cannot create Whale Scene 2.5D effect pixel shader.");
         }
         if (needBuiltinSolidPs) {
             ComPtr<ID3DBlob> solidPsCode;
@@ -1366,6 +1501,55 @@ struct WhaleSceneD3D11Renderer::Impl {
         return object;
     }
 
+    SpriteEffectConstants BuildSpriteEffectConstants(
+        const PreparedSprite& sprite,
+        const FrameConstants& frame) const noexcept {
+        SpriteEffectConstants out{};
+        out.kind = static_cast<std::uint32_t>(sprite.effectKind);
+        out.hasMask = sprite.maskTextureAssetId.empty() ? 0.0f : 1.0f;
+
+        auto readProp = [&](std::wstring_view name) -> const PropertyValue* {
+            if (const auto* live = runtime.GetProperty(PropertyAddress{sprite.component->id, std::wstring(name)}))
+                return live;
+            if (const auto* declared = FindComponentProperty(*sprite.component, name))
+                return &declared->defaultValue;
+            return nullptr;
+        };
+
+        out.strength = static_cast<float>(ClampSpriteEffectStrength(
+            ReadFloat(readProp(L"effectStrength"), DefaultSpriteEffectStrength(sprite.effectKind))));
+        out.speed = static_cast<float>(ClampSpriteEffectSpeed(
+            ReadFloat(readProp(L"effectSpeed"), DefaultSpriteEffectSpeed(sprite.effectKind))));
+        out.frequency = static_cast<float>(ClampSpriteEffectFrequency(
+            ReadFloat(readProp(L"effectFrequency"), DefaultSpriteEffectFrequency(sprite.effectKind))));
+        out.focus = static_cast<float>(ClampSpriteEffectFocus(
+            ReadFloat(readProp(L"effectFocus"), 0.5)));
+
+        if (sprite.effectKind == SpriteEffectKind::DepthParallax) {
+            double px = frame.resolution[0] > 0.0f
+                ? static_cast<double>(frame.mousePosition[0]) / static_cast<double>(frame.resolution[0])
+                : 0.5;
+            double py = frame.resolution[1] > 0.0f
+                ? static_cast<double>(frame.mousePosition[1]) / static_cast<double>(frame.resolution[1])
+                : 0.5;
+            if (WhaleSceneRuntimeModel::FindInput(definition, inputbus::kPointerX))
+                px = ReadFloat(runtime.GetInput(inputbus::kPointerX), 0.5);
+            if (WhaleSceneRuntimeModel::FindInput(definition, inputbus::kPointerY))
+                py = ReadFloat(runtime.GetInput(inputbus::kPointerY), 0.5);
+            out.param0 = static_cast<float>(std::clamp((px - 0.5) * 2.0, -1.0, 1.0));
+            out.param1 = static_cast<float>(std::clamp((py - 0.5) * 2.0, -1.0, 1.0));
+        } else if (sprite.effectKind == SpriteEffectKind::WaterFlow) {
+            const Vec2 dir = ReadVec2(readProp(L"effectDirection"), Vec2{1.0, 0.0});
+            out.param0 = static_cast<float>(dir.x);
+            out.param1 = static_cast<float>(dir.y);
+        } else if (sprite.effectKind == SpriteEffectKind::Ripple) {
+            const Vec2 center = ReadVec2(readProp(L"effectCenter"), Vec2{0.5, 0.5});
+            out.param0 = static_cast<float>(std::clamp(center.x, 0.0, 1.0));
+            out.param1 = static_cast<float>(std::clamp(center.y, 0.0, 1.0));
+        }
+        return out;
+    }
+
     const Vec4* FindNodeClipRect(const SceneNodeDefinition& node) const noexcept {
         const auto* transform = FindTransform(node);
         if (!transform) return nullptr;
@@ -1469,7 +1653,18 @@ struct WhaleSceneD3D11Renderer::Impl {
             if (sprite.drawPath == SpriteDrawPath::ProgrammableMaterial) {
                 ps = sprite.customPixelShader.Get();
             } else if (sprite.drawPath == SpriteDrawPath::SpriteTexture) {
-                ps = builtinTexturedPixelShader.Get();
+                if (sprite.effectKind != SpriteEffectKind::None) {
+                    const SpriteEffectConstants effectConstants = BuildSpriteEffectConstants(sprite, frame);
+                    if (!Upload(effectBuffer.Get(), effectConstants, error)) {
+                        context->RSSetState(nullptr);
+                        return false;
+                    }
+                    ID3D11Buffer* effectCb = effectBuffer.Get();
+                    context->PSSetConstantBuffers(4, 1, &effectCb);
+                    ps = builtinEffectPixelShader.Get();
+                } else {
+                    ps = builtinTexturedPixelShader.Get();
+                }
             } else {
                 ps = builtinSolidPixelShader.Get();
             }
@@ -1962,10 +2157,12 @@ struct WhaleSceneD3D11Renderer::Impl {
         scissorRasterizerState.Reset();
         linearSampler.Reset();
         postProcessBuffer.Reset();
+        effectBuffer.Reset();
         parameterBuffer.Reset();
         objectBuffer.Reset();
         frameBuffer.Reset();
         copyPixelShader.Reset();
+        builtinEffectPixelShader.Reset();
         builtinTexturedPixelShader.Reset();
         builtinSolidPixelShader.Reset();
         builtinSceneVertexShader.Reset();
