@@ -27,6 +27,9 @@
 #include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhaleSpriteMaterialPolicy.h"
+#include "whaledesk/WhaleScene3DMath.h"
+#include "whaledesk/WhalePuppetMeshDeformer.h"
+#include "whaledesk/WhaleHdrAndSafetyPolicy.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -35,6 +38,12 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 #include <dxgi.h>
+#if defined(__has_include)
+#if __has_include(<dxgi1_6.h>)
+#include <dxgi1_6.h>
+#define WHALEDESK_HAS_DXGI16 1
+#endif
+#endif
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -153,6 +162,21 @@ Vec2 ReadVec2(const PropertyValue* value, Vec2 fallback) {
     const auto* vector = value ? std::get_if<Vec2>(value) : nullptr;
     if (!vector || !std::isfinite(vector->x) || !std::isfinite(vector->y)) return fallback;
     return *vector;
+}
+
+Vec3 ReadVec3(const PropertyValue* value, Vec3 fallback) {
+    if (const auto* vector = value ? std::get_if<Vec3>(value) : nullptr) {
+        if (std::isfinite(vector->x) && std::isfinite(vector->y) && std::isfinite(vector->z)) return *vector;
+    }
+    if (const auto* vec2 = value ? std::get_if<Vec2>(value) : nullptr) {
+        if (std::isfinite(vec2->x) && std::isfinite(vec2->y)) return Vec3{vec2->x, vec2->y, fallback.z};
+    }
+    return fallback;
+}
+
+bool ReadBool(const PropertyValue* value, bool fallback) {
+    const auto* flag = value ? std::get_if<bool>(value) : nullptr;
+    return flag ? *flag : fallback;
 }
 
 double ReadFloat(const PropertyValue* value, double fallback) {
@@ -632,6 +656,211 @@ float4 WhaleBuiltinCopy(WhaleVertexOutput input) : SV_Target
     return source;
 }
 
+// WE-D2: Dynamic deformed 2D puppet vertex shader that transforms deformed quad
+// vertices through WhaleWorld while preserving source UVs.
+std::string EnginePuppetVertexShader() {
+    std::string source(WhaleShaderContract::HlslPreamble());
+    source += R"HLSL(
+struct PuppetVertexInput
+{
+    float2 pos : POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+struct WhaleVertexOutput
+{
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+WhaleVertexOutput WhaleBuiltinPuppetVertex(PuppetVertexInput input)
+{
+    WhaleVertexOutput output;
+    output.position = mul(WhaleWorld, float4(input.pos, 0.0, 1.0));
+    output.uv = input.uv;
+    return output;
+}
+)HLSL";
+    return source;
+}
+
+// WE-D1: 3D mesh vertex & Blinn-Phong + 12-light + Linear/Exponential fog pixel shaders.
+std::string EngineScene3DVertexShader() {
+    return R"HLSL(
+struct GpuLight3D
+{
+    float4 posAndType;
+    float4 dirAndRange;
+    float4 colorAndIntensity;
+    float4 spotParams;
+};
+
+cbuffer WhaleScene3D : register(b0)
+{
+    row_major float4x4 WhaleViewProj;
+    float4 WhaleCameraPosAndAmbient;
+    float4 WhaleFogColorAndEnabled;
+    float4 WhaleFogParams;
+    GpuLight3D WhaleLights[12];
+};
+
+cbuffer WhaleMeshObject3D : register(b1)
+{
+    row_major float4x4 WhaleMeshWorld;
+    float4 WhaleMeshBaseColor;
+    float4 WhaleMeshMaterialParams;
+};
+
+struct Mesh3DVertexInput
+{
+    float3 pos : POSITION;
+    float3 normal : NORMAL;
+    float2 uv : TEXCOORD0;
+};
+
+struct Mesh3DVertexOutput
+{
+    float4 position : SV_Position;
+    float3 worldPos : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float2 uv : TEXCOORD2;
+};
+
+Mesh3DVertexOutput WhaleScene3DVertex(Mesh3DVertexInput input)
+{
+    Mesh3DVertexOutput output;
+    float4 wp = mul(float4(input.pos, 1.0), WhaleMeshWorld);
+    output.position = mul(wp, WhaleViewProj);
+    output.worldPos = wp.xyz;
+    float3 wn = mul(float4(input.normal, 0.0), WhaleMeshWorld).xyz;
+    output.worldNormal = normalize(wn + float3(0.0, 1e-5, 0.0));
+    output.uv = input.uv;
+    return output;
+}
+)HLSL";
+}
+
+std::string EngineScene3DPixelShader() {
+    return R"HLSL(
+struct GpuLight3D
+{
+    float4 posAndType;
+    float4 dirAndRange;
+    float4 colorAndIntensity;
+    float4 spotParams;
+};
+
+cbuffer WhaleScene3D : register(b0)
+{
+    row_major float4x4 WhaleViewProj;
+    float4 WhaleCameraPosAndAmbient;
+    float4 WhaleFogColorAndEnabled;
+    float4 WhaleFogParams;
+    GpuLight3D WhaleLights[12];
+};
+
+cbuffer WhaleMeshObject3D : register(b1)
+{
+    row_major float4x4 WhaleMeshWorld;
+    float4 WhaleMeshBaseColor;
+    float4 WhaleMeshMaterialParams;
+};
+
+Texture2D WhaleMeshAlbedo : register(t0);
+SamplerState WhaleMeshSampler : register(s0);
+
+struct Mesh3DVertexOutput
+{
+    float4 position : SV_Position;
+    float3 worldPos : TEXCOORD0;
+    float3 worldNormal : TEXCOORD1;
+    float2 uv : TEXCOORD2;
+};
+
+float4 WhaleScene3DPixel(Mesh3DVertexOutput input) : SV_Target
+{
+    float3 N = normalize(input.worldNormal);
+    float3 V = normalize(WhaleCameraPosAndAmbient.xyz - input.worldPos);
+
+    float4 texColor = WhaleMeshMaterialParams.z > 0.5
+        ? WhaleMeshAlbedo.Sample(WhaleMeshSampler, input.uv)
+        : float4(1.0, 1.0, 1.0, 1.0);
+    float3 albedo = WhaleMeshBaseColor.rgb * texColor.rgb;
+    float alpha = saturate(WhaleMeshBaseColor.a * texColor.a * WhaleMeshMaterialParams.w);
+
+    float roughness = clamp(WhaleMeshMaterialParams.x, 0.05, 1.0);
+    float shininess = lerp(128.0, 8.0, roughness);
+    float specStrength = lerp(0.18, 0.75, clamp(WhaleMeshMaterialParams.y, 0.0, 1.0));
+
+    float3 lit = albedo * WhaleCameraPosAndAmbient.w;
+    int count = clamp((int)(WhaleFogParams.w + 0.5), 0, 12);
+
+    [loop]
+    for (int i = 0; i < count; ++i)
+    {
+        int lightType = (int)(WhaleLights[i].posAndType.w + 0.5);
+        float3 lightColor = WhaleLights[i].colorAndIntensity.rgb * WhaleLights[i].colorAndIntensity.w;
+        float3 L = float3(0.0, 1.0, 0.0);
+        float atten = 1.0;
+
+        if (lightType == 3)
+        {
+            // Directional
+            L = normalize(-WhaleLights[i].dirAndRange.xyz);
+        }
+        else
+        {
+            float3 toLight = WhaleLights[i].posAndType.xyz - input.worldPos;
+            float dist = max(length(toLight), 1e-4);
+            L = toLight / dist;
+            float range = WhaleLights[i].dirAndRange.w;
+            if (range > 0.001)
+            {
+                float ratio = saturate(1.0 - dist / range);
+                atten = ratio * ratio;
+            }
+            else
+            {
+                atten = 1.0 / (1.0 + 0.08 * dist * dist);
+            }
+            if (lightType == 1)
+            {
+                // Spot cone
+                float3 spotDir = normalize(WhaleLights[i].dirAndRange.xyz);
+                float cosAngle = dot(-L, spotDir);
+                float outerC = WhaleLights[i].spotParams.y;
+                float innerC = max(WhaleLights[i].spotParams.x, outerC + 1e-4);
+                atten *= saturate((cosAngle - outerC) / (innerC - outerC));
+            }
+        }
+
+        float ndotl = max(dot(N, L), 0.0);
+        float3 H = normalize(L + V);
+        float spec = pow(max(dot(N, H), 0.0), shininess) * specStrength;
+        lit += (albedo * ndotl + spec) * lightColor * atten;
+    }
+
+    if (WhaleFogColorAndEnabled.w > 0.5)
+    {
+        float camDist = length(WhaleCameraPosAndAmbient.xyz - input.worldPos);
+        float fogFactor = 0.0;
+        if (WhaleFogParams.x < 0.5)
+        {
+            float denom = max(WhaleFogParams.z - WhaleFogParams.y, 1e-4);
+            fogFactor = saturate((camDist - WhaleFogParams.y) / denom);
+        }
+        else
+        {
+            fogFactor = saturate(1.0 - exp(-max(WhaleFogParams.y, 0.0) * camDist));
+        }
+        lit = lerp(lit, WhaleFogColorAndEnabled.rgb, fogFactor);
+    }
+
+    return float4(saturate(lit), alpha);
+}
+)HLSL";
+}
+
 bool CompileShader(
     std::string_view source,
     std::string_view entry,
@@ -716,6 +945,30 @@ struct WhaleSceneD3D11Renderer::Impl {
         ComPtr<ID3D11PixelShader> customPixelShader;
         std::array<ComPtr<ID3D11ShaderResourceView>, 16> textureViews;
         std::unique_ptr<WhaleD3D11VideoTexture> videoTexture;
+        // WE-D2: Optional 2D Puppet control-point deformed grid.
+        PuppetMeshConfig puppetConfig{};
+        PuppetSpringState puppetSpring{};
+        ComPtr<ID3D11Buffer> puppetVertexBuffer;
+        ComPtr<ID3D11Buffer> puppetIndexBuffer;
+        UINT puppetIndexCount{0};
+        std::vector<PuppetMeshVertex> puppetVertices;
+    };
+
+    // WE-D1: Prepared 3D mesh entry for spatial:3d scenes.
+    struct PreparedMesh3D {
+        const SceneNodeDefinition* node{};
+        const SceneComponentDefinition* component{};
+        std::wstring meshAssetId;
+        std::wstring primitiveName;
+        std::wstring textureAssetId;
+        LoadedMesh3D cpuMesh;
+        ComPtr<ID3D11Buffer> vertexBuffer;
+        ComPtr<ID3D11Buffer> indexBuffer;
+        UINT indexCount{0};
+        ComPtr<ID3D11ShaderResourceView> textureView;
+        Color4 baseColor{0.85, 0.88, 0.94, 1.0};
+        float roughness{0.45f};
+        float metallic{0.15f};
     };
 
     HWND window{};
@@ -726,15 +979,25 @@ struct WhaleSceneD3D11Renderer::Impl {
     WhaleParticleRuntime particleRuntime;
     WhaleD3D11ParticleRenderer particleRenderer;
     std::vector<PreparedSprite> sprites;
+    std::vector<PreparedMesh3D> meshes3D;
 
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IDXGISwapChain> swapChain;
     ComPtr<ID3D11RenderTargetView> backbufferRenderTargetView;
+    ComPtr<ID3D11Texture2D> depthStencilTexture;
+    ComPtr<ID3D11DepthStencilView> depthStencilView;
+    ComPtr<ID3D11DepthStencilState> depthStencilState3D;
+    ComPtr<ID3D11RasterizerState> rasterizerState3D;
     WhaleD3D11RenderTargetPool renderTargets;
 
     ComPtr<ID3D11VertexShader> fullscreenVertexShader;
     ComPtr<ID3D11VertexShader> builtinSceneVertexShader;
+    ComPtr<ID3D11VertexShader> puppetVertexShader;
+    ComPtr<ID3D11InputLayout> puppetInputLayout;
+    ComPtr<ID3D11VertexShader> scene3DVertexShader;
+    ComPtr<ID3D11PixelShader> scene3DPixelShader;
+    ComPtr<ID3D11InputLayout> scene3DInputLayout;
     ComPtr<ID3D11PixelShader> builtinSolidPixelShader;
     ComPtr<ID3D11PixelShader> builtinTexturedPixelShader;
     ComPtr<ID3D11PixelShader> builtinEffectPixelShader;
@@ -745,11 +1008,16 @@ struct WhaleSceneD3D11Renderer::Impl {
     ComPtr<ID3D11Buffer> parameterBuffer;
     ComPtr<ID3D11Buffer> postProcessBuffer;
     ComPtr<ID3D11Buffer> effectBuffer;
+    ComPtr<ID3D11Buffer> scene3DBuffer;
+    ComPtr<ID3D11Buffer> meshObject3DBuffer;
     ComPtr<ID3D11SamplerState> linearSampler;
     ComPtr<ID3D11RasterizerState> scissorRasterizerState;
     std::array<ComPtr<ID3D11BlendState>, kSpriteBlendModeCount> blendStates;
     std::unordered_map<std::wstring, ComPtr<ID3D11ShaderResourceView>> textureCache;
     std::vector<ComPtr<ID3D11ShaderResourceView>> emitterTextures;
+
+    SwapChainColorProfile activeColorProfile{SwapChainColorProfile::SdrBgra8};
+    ShaderExecutionGuard shaderGuard{};
 
     PostProcessRenderPlan postProcessPlan;
     RenderGraphDefinition renderGraph;
@@ -840,11 +1108,76 @@ struct WhaleSceneD3D11Renderer::Impl {
         HRESULT hr = create(D3D_DRIVER_TYPE_HARDWARE);
         if (FAILED(hr)) hr = create(D3D_DRIVER_TYPE_WARP);
         if (FAILED(hr)) return Error(error, L"Cannot create D3D11 device/swap-chain for Whale Scene.");
+
+        // WE-D3: Opt-in HDR swap-chain color space negotiation when declared by the scene
+        // and supported by the display output (SDR BGRA8 remains default for zero drift).
+        activeColorProfile = SwapChainColorProfile::SdrBgra8;
+        bool hdrRequested = false;
+        if (const auto* root = WhaleSceneModel::FindNode(definition.scene, definition.scene.rootNodeId)) {
+            if (const auto* tf = FindTransform(*root)) {
+                hdrRequested = ReadBool(runtime.GetProperty(PropertyAddress{tf->id, L"enableHdr"}), false);
+            }
+        }
+#if defined(WHALEDESK_HAS_DXGI16)
+        if (hdrRequested && swapChain) {
+            HdrDisplayCapability displayCap{};
+            ComPtr<IDXGIOutput> output;
+            if (SUCCEEDED(swapChain->GetContainingOutput(output.GetAddressOf())) && output) {
+                ComPtr<IDXGIOutput6> output6;
+                if (SUCCEEDED(output.As(&output6)) && output6) {
+                    DXGI_OUTPUT_DESC1 outDesc{};
+                    if (SUCCEEDED(output6->GetDesc1(&outDesc))) {
+                        displayCap.monitorSupportsHdr =
+                            (outDesc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+                        displayCap.maxLuminanceNits = outDesc.MaxLuminance;
+                    }
+                }
+            }
+            const auto negotiated = NegotiateSwapChainColorProfile(hdrRequested, displayCap, true);
+            if (negotiated == SwapChainColorProfile::HdrScRgbFp16) {
+                ComPtr<IDXGISwapChain3> sc3;
+                if (SUCCEEDED(swapChain.As(&sc3)) && sc3) {
+                    UINT support = 0;
+                    if (SUCCEEDED(sc3->CheckColorSpaceSupport(
+                            DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, &support)) &&
+                        (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0 &&
+                        SUCCEEDED(swapChain->ResizeBuffers(
+                            0, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 0)) &&
+                        SUCCEEDED(sc3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709))) {
+                        activeColorProfile = SwapChainColorProfile::HdrScRgbFp16;
+                    }
+                }
+            }
+        }
+#else
+        (void)hdrRequested;
+#endif
+
         if (!CreateBackbuffer(error)) return false;
+        if (definition.scene.spatial == SceneSpatialMode::ThreeD && !CreateDepthBuffer(error)) return false;
 
         std::wstring poolError;
         if (!renderTargets.Build(device.Get(), renderGraph, width, height, &poolError))
             return Error(error, poolError.empty() ? L"Cannot build Whale Scene render targets." : poolError);
+        return true;
+    }
+
+    bool CreateDepthBuffer(std::wstring* error) {
+        depthStencilView.Reset();
+        depthStencilTexture.Reset();
+        D3D11_TEXTURE2D_DESC depthDesc{};
+        depthDesc.Width = width;
+        depthDesc.Height = height;
+        depthDesc.MipLevels = 1;
+        depthDesc.ArraySize = 1;
+        depthDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        depthDesc.SampleDesc.Count = 1;
+        depthDesc.Usage = D3D11_USAGE_DEFAULT;
+        depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        if (FAILED(device->CreateTexture2D(&depthDesc, nullptr, depthStencilTexture.GetAddressOf())))
+            return Error(error, L"Cannot create 3D depth-stencil texture.");
+        if (FAILED(device->CreateDepthStencilView(depthStencilTexture.Get(), nullptr, depthStencilView.GetAddressOf())))
+            return Error(error, L"Cannot create 3D depth-stencil view.");
         return true;
     }
 
@@ -964,6 +1297,8 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (!CreateConstantBuffer(sizeof(WhaleGpuParameterBlock), parameterBuffer.GetAddressOf(), error)) return false;
         if (!CreateConstantBuffer(sizeof(WhalePostProcessConstants), postProcessBuffer.GetAddressOf(), error)) return false;
         if (!CreateConstantBuffer(sizeof(SpriteEffectConstants), effectBuffer.GetAddressOf(), error)) return false;
+        if (!CreateConstantBuffer(sizeof(GpuScene3DConstants), scene3DBuffer.GetAddressOf(), error)) return false;
+        if (!CreateConstantBuffer(sizeof(GpuMeshObject3DConstants), meshObject3DBuffer.GetAddressOf(), error)) return false;
 
         D3D11_SAMPLER_DESC sampler{};
         sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -1012,6 +1347,20 @@ struct WhaleSceneD3D11Renderer::Impl {
         raster.ScissorEnable = TRUE;
         if (FAILED(device->CreateRasterizerState(&raster, scissorRasterizerState.GetAddressOf())))
             return Error(error, L"Cannot create Whale Scene scissor rasterizer state.");
+
+        D3D11_RASTERIZER_DESC raster3D{};
+        raster3D.FillMode = D3D11_FILL_SOLID;
+        raster3D.CullMode = D3D11_CULL_NONE;
+        raster3D.DepthClipEnable = TRUE;
+        if (FAILED(device->CreateRasterizerState(&raster3D, rasterizerState3D.GetAddressOf())))
+            return Error(error, L"Cannot create Whale Scene 3D rasterizer state.");
+
+        D3D11_DEPTH_STENCIL_DESC dsDesc{};
+        dsDesc.DepthEnable = TRUE;
+        dsDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+        dsDesc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+        if (FAILED(device->CreateDepthStencilState(&dsDesc, depthStencilState3D.GetAddressOf())))
+            return Error(error, L"Cannot create Whale Scene 3D depth-stencil state.");
         return true;
     }
 
@@ -1114,11 +1463,136 @@ struct WhaleSceneD3D11Renderer::Impl {
         return {};
     }
 
+    PuppetMeshConfig ReadPuppetConfig(const SceneComponentDefinition& component) const noexcept {
+        PuppetMeshConfig cfg{};
+        auto readProp = [&](std::wstring_view name) -> const PropertyValue* {
+            if (const auto* live = runtime.GetProperty(PropertyAddress{component.id, std::wstring(name)}))
+                return live;
+            if (const auto* declared = FindComponentProperty(component, name))
+                return &declared->defaultValue;
+            return nullptr;
+        };
+        const std::wstring modeText = ReadString(readProp(L"puppetMode"));
+        PuppetMotionMode mode = PuppetMotionMode::None;
+        if (ParsePuppetMotionMode(modeText, &mode)) cfg.mode = mode;
+        cfg.gridCols = static_cast<std::uint32_t>(std::max<std::int64_t>(2, ReadInt(readProp(L"puppetCols"), 12)));
+        cfg.gridRows = static_cast<std::uint32_t>(std::max<std::int64_t>(2, ReadInt(readProp(L"puppetRows"), 12)));
+        cfg.amplitude = static_cast<float>(ReadFloat(readProp(L"puppetAmplitude"), 0.035));
+        cfg.speed = static_cast<float>(ReadFloat(readProp(L"puppetSpeed"), 1.5));
+        cfg.stiffness = static_cast<float>(ReadFloat(readProp(L"puppetStiffness"), 28.0));
+        cfg.damping = static_cast<float>(ReadFloat(readProp(L"puppetDamping"), 6.0));
+        cfg.pinX = static_cast<float>(ReadFloat(readProp(L"puppetPinX"), 0.5));
+        cfg.pinY = static_cast<float>(ReadFloat(readProp(L"puppetPinY"), 0.5));
+        cfg.radius = static_cast<float>(ReadFloat(readProp(L"puppetRadius"), 0.45));
+        return ClampPuppetConfig(cfg);
+    }
+
+    bool ResolveSceneMeshes3D(std::wstring* error) {
+        meshes3D.clear();
+        if (definition.scene.spatial != SceneSpatialMode::ThreeD) return true;
+
+        auto loadMeshData = [&](const std::wstring& assetId, const std::wstring& primitive, LoadedMesh3D* out) -> bool {
+            if (!assetId.empty()) {
+                const auto* asset = assets.Find(assetId);
+                if (!asset || asset->type != AssetType::Mesh) {
+                    return Error(error, L"3D mesh asset is missing or not a Mesh asset: " + assetId);
+                }
+                std::wstring ext = asset->resolvedPath.extension().wstring();
+                for (wchar_t& ch : ext) ch = static_cast<wchar_t>(std::towlower(ch));
+                const std::string bytes = ReadTextFile(asset->resolvedPath, 32u * 1024u * 1024u);
+                if (ext == L".obj") {
+                    if (!ParseObjMesh(bytes, out))
+                        return Error(error, L"Failed to parse Wavefront .obj mesh: " + assetId);
+                    return true;
+                }
+                if (ext == L".glb") {
+                    if (!ParseGlbMesh(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size(), out))
+                        return Error(error, L"Failed to parse glTF .glb mesh: " + assetId);
+                    return true;
+                }
+                *out = BuildPrimitiveCubeMesh(0.6f);
+                return true;
+            }
+            if (primitive == L"sphere") { *out = BuildPrimitiveSphereMesh(); return true; }
+            if (primitive == L"plane") { *out = BuildPrimitivePlaneMesh(); return true; }
+            *out = BuildPrimitiveCubeMesh(0.6f);
+            return true;
+        };
+
+        for (const auto& node : definition.scene.nodes) {
+            if (!IsNodeEffectivelyEnabled(definition.scene, node)) continue;
+            for (const auto& comp : node.components) {
+                std::wstring meshAssetId;
+                std::wstring primitiveName;
+                std::wstring texAssetId;
+                Color4 baseColor{0.85, 0.88, 0.94, 1.0};
+                float roughness = 0.45f;
+                float metallic = 0.15f;
+
+                if (const auto* p = FindComponentProperty(comp, L"meshAsset")) {
+                    if (const auto* ref = std::get_if<AssetReference>(&p->defaultValue)) meshAssetId = ref->id;
+                }
+                if (const auto* p = FindComponentProperty(comp, L"meshPrimitive")) {
+                    primitiveName = ReadString(&p->defaultValue);
+                }
+                if (meshAssetId.empty() && primitiveName.empty()) continue;
+
+                if (const auto* p = FindComponentProperty(comp, L"texture")) {
+                    if (const auto* ref = std::get_if<AssetReference>(&p->defaultValue)) texAssetId = ref->id;
+                }
+                if (const auto* p = FindComponentProperty(comp, L"baseColor")) {
+                    baseColor = ReadColor(&p->defaultValue, baseColor);
+                } else if (const auto* p2 = FindComponentProperty(comp, L"tint")) {
+                    baseColor = ReadColor(&p2->defaultValue, baseColor);
+                }
+                if (const auto* p = FindComponentProperty(comp, L"roughness"))
+                    roughness = static_cast<float>(std::clamp(ReadFloat(&p->defaultValue, 0.45), 0.05, 1.0));
+                if (const auto* p = FindComponentProperty(comp, L"metallic"))
+                    metallic = static_cast<float>(std::clamp(ReadFloat(&p->defaultValue, 0.15), 0.0, 1.0));
+
+                PreparedMesh3D entry;
+                entry.node = &node;
+                entry.component = &comp;
+                entry.meshAssetId = meshAssetId;
+                entry.primitiveName = primitiveName;
+                entry.textureAssetId = texAssetId;
+                entry.baseColor = baseColor;
+                entry.roughness = roughness;
+                entry.metallic = metallic;
+                if (!loadMeshData(meshAssetId, primitiveName, &entry.cpuMesh)) return false;
+                meshes3D.push_back(std::move(entry));
+            }
+        }
+
+        if (meshes3D.empty()) {
+            const auto* root = WhaleSceneModel::FindNode(definition.scene, definition.scene.rootNodeId);
+            if (!root && !definition.scene.nodes.empty()) root = &definition.scene.nodes.front();
+            std::wstring firstMeshId;
+            for (const auto& a : definition.scene.assets) {
+                if (a.type == AssetType::Mesh) { firstMeshId = a.id; break; }
+            }
+            if (root && !firstMeshId.empty()) {
+                PreparedMesh3D entry;
+                entry.node = root;
+                entry.meshAssetId = firstMeshId;
+                if (!loadMeshData(firstMeshId, L"", &entry.cpuMesh)) return false;
+                meshes3D.push_back(std::move(entry));
+            } else if (root && sprites.empty()) {
+                PreparedMesh3D entry;
+                entry.node = root;
+                entry.primitiveName = L"cube";
+                entry.cpuMesh = BuildPrimitiveCubeMesh(0.6f);
+                meshes3D.push_back(std::move(entry));
+            }
+        }
+        return true;
+    }
+
     bool ResolveSceneSprites(std::wstring* error) {
         sprites.clear();
         hasProgrammableMaterial = false;
         const auto visible = CollectVisibleDrawableLayers(definition.scene);
-        if (visible.empty())
+        if (visible.empty() && definition.scene.spatial != SceneSpatialMode::ThreeD)
             return Error(error, L"Scene has no SpriteRenderer or VideoRenderer for the D3D11 backend.");
 
         sprites.reserve(visible.size());
@@ -1194,12 +1668,13 @@ struct WhaleSceneD3D11Renderer::Impl {
             prepared.blendMode = blendMode;
             prepared.maskChannel = maskChannel;
             prepared.effectKind = effectKind;
+            prepared.puppetConfig = ReadPuppetConfig(*item.component);
             prepared.textureAssetId = texture.id;
             prepared.maskTextureAssetId = maskTexture.id;
             if (path == SpriteDrawPath::ProgrammableMaterial) hasProgrammableMaterial = true;
             sprites.push_back(std::move(prepared));
         }
-        return !sprites.empty();
+        return !sprites.empty() || definition.scene.spatial == SceneSpatialMode::ThreeD;
     }
 
     bool LoadCachedImageTexture(
@@ -1303,6 +1778,75 @@ struct WhaleSceneD3D11Renderer::Impl {
                     error))
                 return false;
         }
+
+        // WE-D1: Upload 3D mesh GPU buffers & optional albedo textures.
+        for (auto& mesh : meshes3D) {
+            mesh.vertexBuffer.Reset();
+            mesh.indexBuffer.Reset();
+            mesh.indexCount = 0;
+            if (!mesh.cpuMesh.Valid()) continue;
+
+            D3D11_BUFFER_DESC vbDesc{};
+            vbDesc.ByteWidth = static_cast<UINT>(mesh.cpuMesh.vertices.size() * sizeof(MeshVertex3D));
+            vbDesc.Usage = D3D11_USAGE_IMMUTABLE;
+            vbDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            D3D11_SUBRESOURCE_DATA vbData{};
+            vbData.pSysMem = mesh.cpuMesh.vertices.data();
+            if (FAILED(device->CreateBuffer(&vbDesc, &vbData, mesh.vertexBuffer.GetAddressOf())))
+                return Error(error, L"Cannot create 3D mesh vertex buffer.");
+
+            D3D11_BUFFER_DESC ibDesc{};
+            ibDesc.ByteWidth = static_cast<UINT>(mesh.cpuMesh.indices.size() * sizeof(std::uint32_t));
+            ibDesc.Usage = D3D11_USAGE_IMMUTABLE;
+            ibDesc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+            D3D11_SUBRESOURCE_DATA ibData{};
+            ibData.pSysMem = mesh.cpuMesh.indices.data();
+            if (FAILED(device->CreateBuffer(&ibDesc, &ibData, mesh.indexBuffer.GetAddressOf())))
+                return Error(error, L"Cannot create 3D mesh index buffer.");
+            mesh.indexCount = static_cast<UINT>(mesh.cpuMesh.indices.size());
+
+            if (!mesh.textureAssetId.empty()) {
+                if (!LoadCachedImageTexture(
+                        mesh.textureAssetId,
+                        L"3D mesh texture asset is missing: ",
+                        L"3D mesh texture must reference an Image asset: ",
+                        mesh.textureView,
+                        error))
+                    return false;
+            }
+        }
+
+        // WE-D2: Allocate dynamic vertex buffer & static index buffer for puppet-deformed sprites.
+        for (auto& sprite : sprites) {
+            sprite.puppetVertexBuffer.Reset();
+            sprite.puppetIndexBuffer.Reset();
+            sprite.puppetIndexCount = 0;
+            if (sprite.puppetConfig.mode == PuppetMotionMode::None) continue;
+
+            std::vector<std::uint32_t> indices;
+            BuildPuppetGridIndices(sprite.puppetConfig.gridCols, sprite.puppetConfig.gridRows, &indices);
+            const std::size_t vertCount =
+                static_cast<std::size_t>(sprite.puppetConfig.gridCols + 1u) *
+                static_cast<std::size_t>(sprite.puppetConfig.gridRows + 1u);
+
+            D3D11_BUFFER_DESC vbDesc{};
+            vbDesc.ByteWidth = static_cast<UINT>(vertCount * sizeof(PuppetMeshVertex));
+            vbDesc.Usage = D3D11_USAGE_DYNAMIC;
+            vbDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            vbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            if (FAILED(device->CreateBuffer(&vbDesc, nullptr, sprite.puppetVertexBuffer.GetAddressOf())))
+                return Error(error, L"Cannot create 2D puppet dynamic vertex buffer.");
+
+            D3D11_BUFFER_DESC ibDesc{};
+            ibDesc.ByteWidth = static_cast<UINT>(indices.size() * sizeof(std::uint32_t));
+            ibDesc.Usage = D3D11_USAGE_IMMUTABLE;
+            ibDesc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+            D3D11_SUBRESOURCE_DATA ibData{};
+            ibData.pSysMem = indices.data();
+            if (FAILED(device->CreateBuffer(&ibDesc, &ibData, sprite.puppetIndexBuffer.GetAddressOf())))
+                return Error(error, L"Cannot create 2D puppet index buffer.");
+            sprite.puppetIndexCount = static_cast<UINT>(indices.size());
+        }
         return true;
     }
 
@@ -1321,6 +1865,9 @@ struct WhaleSceneD3D11Renderer::Impl {
             return Error(error, L"Shader source asset is missing from the package asset database.");
         const auto userSource = ReadTextFile(asset->resolvedPath);
         if (userSource.empty()) return Error(error, L"Shader source file is empty or unreadable.");
+        std::wstring safetyError;
+        if (!ValidateShaderSourceSafetyBudget(userSource, &safetyError))
+            return Error(error, safetyError);
         source->assign(WhaleShaderContract::HlslPreamble());
         source->append("\n");
         source->append(userSource);
@@ -1340,16 +1887,23 @@ struct WhaleSceneD3D11Renderer::Impl {
             return Error(error, L"Cannot create Whale Scene fullscreen vertex shader.");
 
         builtinSceneVertexShader.Reset();
+        puppetVertexShader.Reset();
+        puppetInputLayout.Reset();
+        scene3DVertexShader.Reset();
+        scene3DPixelShader.Reset();
+        scene3DInputLayout.Reset();
         builtinSolidPixelShader.Reset();
         builtinTexturedPixelShader.Reset();
         builtinEffectPixelShader.Reset();
 
         bool needBuiltinSceneVs = false;
+        bool needPuppetVs = false;
         bool needBuiltinSolidPs = false;
         bool needBuiltinTexturedPs = false;
         bool needBuiltinEffectPs = false;
 
         for (auto& sprite : sprites) {
+            if (sprite.puppetConfig.mode != PuppetMotionMode::None) needPuppetVs = true;
             sprite.customVertexShader.Reset();
             sprite.customPixelShader.Reset();
             sprite.vertexUsesQuad = true;
@@ -1401,6 +1955,51 @@ struct WhaleSceneD3D11Renderer::Impl {
                     sceneVsCode->GetBufferPointer(), sceneVsCode->GetBufferSize(), nullptr,
                     builtinSceneVertexShader.GetAddressOf())))
                 return Error(error, L"Cannot create transformed Whale Scene vertex shader.");
+        }
+        if (needPuppetVs) {
+            ComPtr<ID3DBlob> puppetVsCode;
+            const auto puppetSource = EnginePuppetVertexShader();
+            if (!CompileShader(puppetSource, "WhaleBuiltinPuppetVertex", "vs_5_0", &puppetVsCode, error)) return false;
+            if (FAILED(device->CreateVertexShader(
+                    puppetVsCode->GetBufferPointer(), puppetVsCode->GetBufferSize(), nullptr,
+                    puppetVertexShader.GetAddressOf())))
+                return Error(error, L"Cannot create Whale Scene 2D puppet vertex shader.");
+            const D3D11_INPUT_ELEMENT_DESC puppetLayout[] = {
+                {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0},
+            };
+            if (FAILED(device->CreateInputLayout(
+                    puppetLayout, static_cast<UINT>(std::size(puppetLayout)),
+                    puppetVsCode->GetBufferPointer(), puppetVsCode->GetBufferSize(),
+                    puppetInputLayout.GetAddressOf())))
+                return Error(error, L"Cannot create Whale Scene 2D puppet input layout.");
+        }
+        if (!meshes3D.empty()) {
+            ComPtr<ID3DBlob> vs3dCode;
+            const auto vs3dSource = EngineScene3DVertexShader();
+            if (!CompileShader(vs3dSource, "WhaleScene3DVertex", "vs_5_0", &vs3dCode, error)) return false;
+            if (FAILED(device->CreateVertexShader(
+                    vs3dCode->GetBufferPointer(), vs3dCode->GetBufferSize(), nullptr,
+                    scene3DVertexShader.GetAddressOf())))
+                return Error(error, L"Cannot create Whale Scene 3D vertex shader.");
+            const D3D11_INPUT_ELEMENT_DESC meshLayout[] = {
+                {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
+            };
+            if (FAILED(device->CreateInputLayout(
+                    meshLayout, static_cast<UINT>(std::size(meshLayout)),
+                    vs3dCode->GetBufferPointer(), vs3dCode->GetBufferSize(),
+                    scene3DInputLayout.GetAddressOf())))
+                return Error(error, L"Cannot create Whale Scene 3D mesh input layout.");
+
+            ComPtr<ID3DBlob> ps3dCode;
+            const auto ps3dSource = EngineScene3DPixelShader();
+            if (!CompileShader(ps3dSource, "WhaleScene3DPixel", "ps_5_0", &ps3dCode, error)) return false;
+            if (FAILED(device->CreatePixelShader(
+                    ps3dCode->GetBufferPointer(), ps3dCode->GetBufferSize(), nullptr,
+                    scene3DPixelShader.GetAddressOf())))
+                return Error(error, L"Cannot create Whale Scene 3D pixel shader.");
         }
         if (needBuiltinTexturedPs) {
             ComPtr<ID3DBlob> texturedPsCode;
@@ -1469,17 +2068,9 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (package.manifest.kind != ContentKind::Wallpaper || package.manifest.runtime != ContentRuntimeKind::Scene)
             return Error(error, L"Whale Scene D3D11 renderer requires a wallpaper scene package.");
         if (!WhaleSceneSerializer::DeserializePackage(package, &definition, &lastError)) return Error(error, lastError);
-        // Same rule as the D2D backend, and the plan says 3D lands *here* — but "planned
-        // home" is not "implemented". There is no projection matrix, no depth buffer and
-        // no mesh loader in this file, so a 3D scene would load and then draw flat with
-        // every light and the fog silently dropped. The model validator accepts 3D
-        // scenes on purpose; the renderer has to be the one to say it cannot draw them.
-        if (definition.scene.spatial == SceneSpatialMode::ThreeD) {
-            return Error(error,
-                L"This package declares spatial:3d, which neither the D2D11 nor the D2D scene backend "
-                L"can render yet: lights, fog, mesh assets and the third axis are not implemented. "
-                L"Declare spatial:2d. (scene " + definition.scene.id + L")");
-        }
+        // WE-D1: D3D11 executes spatial:3d scenes (mesh assets/primitives, camera,
+        // depth buffer, up to 12 lights, and Linear/Exponential fog), while D2D continues
+        // to refuse spatial:3d explicitly.
         if (!WhaleParticleSerializer::DeserializeEmitters(package.entrySourceUtf8, &definition, &lastError))
             return Error(error, lastError);
         if (!assets.Build(package.root, definition, &lastError)) return Error(error, lastError);
@@ -1501,6 +2092,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (!runtime.Initialize(definition, &lastError)) return Error(error, lastError);
         if (!particleRuntime.Initialize(definition, &lastError)) return Error(error, lastError);
         if (!ResolveSceneSprites(error)) return false;
+        if (!ResolveSceneMeshes3D(error)) return false;
         if (!BuildRenderGraph(error)) return false;
         if (!CreateDeviceAndSwapChain(error)) return false;
         if (!CreateStates(error)) return false;
@@ -1634,11 +2226,177 @@ struct WhaleSceneD3D11Renderer::Impl {
         return nullptr;
     }
 
+    bool ExecuteScene3DMeshPass(
+        WhaleD3D11RenderTarget* sceneColor,
+        const FrameConstants& frame,
+        std::wstring* error) {
+        if (meshes3D.empty() || !scene3DVertexShader || !scene3DPixelShader || !scene3DInputLayout || !depthStencilView)
+            return true;
+
+        ID3D11RenderTargetView* target = sceneColor->RenderTargetView();
+        context->OMSetRenderTargets(1, &target, depthStencilView.Get());
+        context->ClearDepthStencilView(depthStencilView.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+        context->OMSetDepthStencilState(depthStencilState3D.Get(), 0);
+        context->RSSetState(rasterizerState3D.Get());
+        context->OMSetBlendState(blendStates[SpriteBlendModeIndex(SpriteBlendMode::Normal)].Get(), nullptr, 0xFFFFFFFFu);
+
+        Vec3 eye{0.0, 0.9, -3.2};
+        Vec3 lookTarget{0.0, 0.0, 0.0};
+        double fov = 50.0;
+        double nearZ = 0.1;
+        double farZ = 100.0;
+        bool ortho = false;
+        if (const auto* root = WhaleSceneModel::FindNode(definition.scene, definition.scene.rootNodeId)) {
+            if (const auto* tf = FindTransform(*root)) {
+                eye = ReadVec3(runtime.GetProperty(PropertyAddress{tf->id, L"cameraPosition"}), eye);
+                lookTarget = ReadVec3(runtime.GetProperty(PropertyAddress{tf->id, L"cameraTarget"}), lookTarget);
+                fov = ReadFloat(runtime.GetProperty(PropertyAddress{tf->id, L"cameraFov"}), fov);
+                nearZ = ReadFloat(runtime.GetProperty(PropertyAddress{tf->id, L"cameraNear"}), nearZ);
+                farZ = ReadFloat(runtime.GetProperty(PropertyAddress{tf->id, L"cameraFar"}), farZ);
+                ortho = ReadBool(runtime.GetProperty(PropertyAddress{tf->id, L"cameraOrtho"}), false);
+            }
+        }
+
+        const float aspect = static_cast<float>(sceneColor->Width()) / static_cast<float>(std::max(1u, sceneColor->Height()));
+        const Float3 eyeF{static_cast<float>(eye.x), static_cast<float>(eye.y), static_cast<float>(eye.z)};
+        const Float3 targetF{static_cast<float>(lookTarget.x), static_cast<float>(lookTarget.y), static_cast<float>(lookTarget.z)};
+        const Mat4RowMajor view = Mat4LookAtLH(eyeF, targetF);
+        const Mat4RowMajor proj = ortho
+            ? Mat4OrthographicLH(4.0f * aspect, 4.0f, static_cast<float>(nearZ), static_cast<float>(farZ))
+            : Mat4PerspectiveFovLH(static_cast<float>(fov), aspect, static_cast<float>(nearZ), static_cast<float>(farZ));
+        const Mat4RowMajor vp = Mat4Multiply(view, proj);
+
+        GpuScene3DConstants sceneCb{};
+        std::copy(std::begin(vp.m), std::end(vp.m), std::begin(sceneCb.viewProj));
+        sceneCb.cameraPosAndAmbient[0] = eyeF.x;
+        sceneCb.cameraPosAndAmbient[1] = eyeF.y;
+        sceneCb.cameraPosAndAmbient[2] = eyeF.z;
+        sceneCb.cameraPosAndAmbient[3] = 0.22f;
+
+        if (!definition.fog.empty()) {
+            const auto& fog = definition.fog.front();
+            sceneCb.fogColorAndEnabled[0] = static_cast<float>(std::clamp(fog.color.r, 0.0, 1.0));
+            sceneCb.fogColorAndEnabled[1] = static_cast<float>(std::clamp(fog.color.g, 0.0, 1.0));
+            sceneCb.fogColorAndEnabled[2] = static_cast<float>(std::clamp(fog.color.b, 0.0, 1.0));
+            sceneCb.fogColorAndEnabled[3] = 1.0f;
+            sceneCb.fogParams[0] = (fog.mode == FogMode::Exponential) ? 1.0f : 0.0f;
+            sceneCb.fogParams[1] = static_cast<float>(fog.startOrDensity);
+            sceneCb.fogParams[2] = static_cast<float>(fog.end);
+            if (sprites.empty()) {
+                const float fogClear[4]{sceneCb.fogColorAndEnabled[0], sceneCb.fogColorAndEnabled[1],
+                                        sceneCb.fogColorAndEnabled[2], 1.0f};
+                context->ClearRenderTargetView(target, fogClear);
+            }
+        }
+
+        const std::size_t lightCount = std::min<std::size_t>(definition.lights.size(), kMaxLightsPerScene);
+        sceneCb.fogParams[3] = static_cast<float>(lightCount);
+        for (std::size_t i = 0; i < lightCount; ++i) {
+            const auto& light = definition.lights[i];
+            Vec3 pos{0.0, 2.5, -2.5};
+            Vec3 dir{0.35, -0.75, 0.55};
+            if (const auto* ln = WhaleSceneModel::FindNode(definition.scene, light.nodeId)) {
+                if (const auto* tf = FindTransform(*ln)) {
+                    pos = ReadVec3(runtime.GetProperty(PropertyAddress{tf->id, L"position3D"}), pos);
+                    dir = ReadVec3(runtime.GetProperty(PropertyAddress{tf->id, L"direction3D"}), dir);
+                }
+            }
+            const Float3 nDir = Float3Normalize({static_cast<float>(dir.x), static_cast<float>(dir.y), static_cast<float>(dir.z)},
+                                                {0.0f, -1.0f, 0.0f});
+            auto& dst = sceneCb.lights[i];
+            dst.posAndType[0] = static_cast<float>(pos.x);
+            dst.posAndType[1] = static_cast<float>(pos.y);
+            dst.posAndType[2] = static_cast<float>(pos.z);
+            dst.posAndType[3] = static_cast<float>(static_cast<int>(light.type));
+            dst.dirAndRange[0] = nDir.x;
+            dst.dirAndRange[1] = nDir.y;
+            dst.dirAndRange[2] = nDir.z;
+            dst.dirAndRange[3] = static_cast<float>(std::max(0.0, light.range));
+            dst.colorAndIntensity[0] = static_cast<float>(std::clamp(light.color.r, 0.0, 1.0));
+            dst.colorAndIntensity[1] = static_cast<float>(std::clamp(light.color.g, 0.0, 1.0));
+            dst.colorAndIntensity[2] = static_cast<float>(std::clamp(light.color.b, 0.0, 1.0));
+            dst.colorAndIntensity[3] = static_cast<float>(std::max(0.0, light.intensity));
+            dst.spotParams[0] = static_cast<float>(light.spotInnerCos);
+            dst.spotParams[1] = static_cast<float>(light.spotOuterCos);
+        }
+        if (lightCount == 0) {
+            sceneCb.fogParams[3] = 1.0f;
+            sceneCb.lights[0].posAndType[3] = 3.0f; // Directional
+            sceneCb.lights[0].dirAndRange[0] = 0.35f;
+            sceneCb.lights[0].dirAndRange[1] = -0.75f;
+            sceneCb.lights[0].dirAndRange[2] = 0.55f;
+            sceneCb.lights[0].colorAndIntensity[0] = 1.0f;
+            sceneCb.lights[0].colorAndIntensity[1] = 0.98f;
+            sceneCb.lights[0].colorAndIntensity[2] = 0.95f;
+            sceneCb.lights[0].colorAndIntensity[3] = 1.0f;
+        }
+
+        if (!Upload(scene3DBuffer.Get(), sceneCb, error)) return false;
+
+        context->IASetInputLayout(scene3DInputLayout.Get());
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(scene3DVertexShader.Get(), nullptr, 0);
+        context->PSSetShader(scene3DPixelShader.Get(), nullptr, 0);
+        ID3D11Buffer* cbs[2]{scene3DBuffer.Get(), meshObject3DBuffer.Get()};
+        context->VSSetConstantBuffers(0, 2, cbs);
+        context->PSSetConstantBuffers(0, 2, cbs);
+        ID3D11SamplerState* sampler = linearSampler.Get();
+        context->PSSetSamplers(0, 1, &sampler);
+
+        for (const auto& mesh : meshes3D) {
+            if (!mesh.vertexBuffer || !mesh.indexBuffer || mesh.indexCount == 0) continue;
+            Vec3 pos{0.0, 0.0, 0.0};
+            Vec3 rot{0.0, static_cast<double>(frame.time) * 25.0, 0.0};
+            Vec3 scale{1.0, 1.0, 1.0};
+            double opacity = 1.0;
+            if (mesh.node) {
+                if (const auto* tf = FindTransform(*mesh.node)) {
+                    pos = ReadVec3(runtime.GetProperty(PropertyAddress{tf->id, L"position3D"}), pos);
+                    rot = ReadVec3(runtime.GetProperty(PropertyAddress{tf->id, L"rotation3D"}), rot);
+                    scale = ReadVec3(runtime.GetProperty(PropertyAddress{tf->id, L"scale3D"}), scale);
+                    opacity = ReadFloat(runtime.GetProperty(PropertyAddress{tf->id, L"opacity"}), 1.0);
+                }
+            }
+            const Mat4RowMajor world = Mat4TRS(
+                {static_cast<float>(pos.x), static_cast<float>(pos.y), static_cast<float>(pos.z)},
+                {static_cast<float>(rot.x), static_cast<float>(rot.y), static_cast<float>(rot.z)},
+                {static_cast<float>(scale.x), static_cast<float>(scale.y), static_cast<float>(scale.z)});
+
+            GpuMeshObject3DConstants objCb{};
+            std::copy(std::begin(world.m), std::end(world.m), std::begin(objCb.world));
+            objCb.baseColor[0] = static_cast<float>(mesh.baseColor.r);
+            objCb.baseColor[1] = static_cast<float>(mesh.baseColor.g);
+            objCb.baseColor[2] = static_cast<float>(mesh.baseColor.b);
+            objCb.baseColor[3] = static_cast<float>(mesh.baseColor.a);
+            objCb.materialParams[0] = mesh.roughness;
+            objCb.materialParams[1] = mesh.metallic;
+            objCb.materialParams[2] = mesh.textureView ? 1.0f : 0.0f;
+            objCb.materialParams[3] = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+            if (!Upload(meshObject3DBuffer.Get(), objCb, error)) return false;
+
+            ID3D11ShaderResourceView* tex = mesh.textureView.Get();
+            context->PSSetShaderResources(0, 1, &tex);
+
+            const UINT stride = sizeof(MeshVertex3D);
+            const UINT offset = 0;
+            ID3D11Buffer* vb = mesh.vertexBuffer.Get();
+            context->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
+            context->IASetIndexBuffer(mesh.indexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
+            context->DrawIndexed(mesh.indexCount, 0, 0);
+        }
+
+        context->OMSetDepthStencilState(nullptr, 0);
+        context->RSSetState(nullptr);
+        context->IASetInputLayout(nullptr);
+        context->OMSetRenderTargets(1, &target, nullptr);
+        return true;
+    }
+
     bool ExecuteScenePass(
         const FrameConstants& frame,
         const WhaleGpuParameterBlock& parameters,
         std::wstring* error) {
-        if (sprites.empty()) return Error(error, L"Whale Scene D3D11 sprite list is empty.");
+        if (sprites.empty() && meshes3D.empty()) return Error(error, L"Whale Scene D3D11 sprite list is empty.");
         auto* sceneColor = renderTargets.Find(kSceneColorResource);
         if (!sceneColor || !sceneColor->Valid()) return Error(error, L"SceneColor render target is unavailable.");
 
@@ -1648,6 +2406,11 @@ struct WhaleSceneD3D11Renderer::Impl {
         const float clear[4]{0.0f, 0.0f, 0.0f, 1.0f};
         context->ClearRenderTargetView(target, clear);
         SetViewport(sceneColor->Width(), sceneColor->Height());
+
+        if (definition.scene.spatial == SceneSpatialMode::ThreeD && !meshes3D.empty()) {
+            if (!ExecuteScene3DMeshPass(sceneColor, frame, error)) return false;
+        }
+        if (sprites.empty()) return true;
 
         if (!Upload(frameBuffer.Get(), frame, error)) return false;
         if (!Upload(parameterBuffer.Get(), parameters, error)) return false;
@@ -1726,13 +2489,21 @@ struct WhaleSceneD3D11Renderer::Impl {
             }
             context->OMSetBlendState(blendState, blendFactor, 0xFFFFFFFFu);
 
-            ID3D11VertexShader* vs = sprite.customVertexShader
-                ? sprite.customVertexShader.Get()
-                : builtinSceneVertexShader.Get();
+            const bool usePuppet =
+                sprite.puppetConfig.mode != PuppetMotionMode::None &&
+                sprite.puppetVertexBuffer && sprite.puppetIndexBuffer && sprite.puppetIndexCount > 0 &&
+                puppetVertexShader && puppetInputLayout && !sprite.customVertexShader;
+
+            ID3D11VertexShader* vs = usePuppet
+                ? puppetVertexShader.Get()
+                : ((sprite.customVertexShader && !shaderGuard.IsIsolated())
+                       ? sprite.customVertexShader.Get()
+                       : builtinSceneVertexShader.Get());
             ID3D11PixelShader* ps = nullptr;
-            if (sprite.drawPath == SpriteDrawPath::ProgrammableMaterial) {
+            if (sprite.drawPath == SpriteDrawPath::ProgrammableMaterial && !shaderGuard.IsIsolated()) {
                 ps = sprite.customPixelShader.Get();
-            } else if (sprite.drawPath == SpriteDrawPath::SpriteTexture) {
+            } else if (sprite.drawPath == SpriteDrawPath::SpriteTexture ||
+                       (sprite.drawPath == SpriteDrawPath::ProgrammableMaterial && sprite.textureViews[0])) {
                 if (sprite.effectKind != SpriteEffectKind::None) {
                     const SpriteEffectConstants effectConstants = BuildSpriteEffectConstants(sprite, frame);
                     if (!Upload(effectBuffer.Get(), effectConstants, error)) {
@@ -1765,7 +2536,30 @@ struct WhaleSceneD3D11Renderer::Impl {
             for (std::size_t i = 0; i < 8; ++i) userTextures[i] = sprite.textureViews[8 + i].Get();
             context->PSSetShaderResources(WhaleShaderContract::kFirstUserTextureRegister, 8, userTextures);
 
-            context->Draw(sprite.vertexUsesQuad ? 6u : 3u, 0);
+            if (usePuppet) {
+                sprite.puppetSpring.Step(
+                    frame.deltaTime,
+                    frame.mouseVelocity[0] * 0.002f,
+                    frame.mouseVelocity[1] * 0.002f,
+                    sprite.puppetConfig);
+                EvaluatePuppetMeshVertices(sprite.puppetConfig, frame.time, sprite.puppetSpring, &sprite.puppetVertices);
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(context->Map(sprite.puppetVertexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+                    std::memcpy(mapped.pData, sprite.puppetVertices.data(),
+                                sprite.puppetVertices.size() * sizeof(PuppetMeshVertex));
+                    context->Unmap(sprite.puppetVertexBuffer.Get(), 0);
+                }
+                const UINT stride = sizeof(PuppetMeshVertex);
+                const UINT offset = 0;
+                ID3D11Buffer* vb = sprite.puppetVertexBuffer.Get();
+                context->IASetInputLayout(puppetInputLayout.Get());
+                context->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
+                context->IASetIndexBuffer(sprite.puppetIndexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
+                context->DrawIndexed(sprite.puppetIndexCount, 0, 0);
+                context->IASetInputLayout(nullptr);
+            } else {
+                context->Draw(sprite.vertexUsesQuad ? 6u : 3u, 0);
+            }
         }
         context->RSSetState(nullptr);
         return true;
@@ -2082,10 +2876,16 @@ struct WhaleSceneD3D11Renderer::Impl {
         context->OMSetRenderTargets(0, nullptr, nullptr);
         const HRESULT present = swapChain->Present(0, 0);
         if (present == DXGI_ERROR_DEVICE_REMOVED || present == DXGI_ERROR_DEVICE_RESET) {
+            shaderGuard.RecordDeviceRemoved();
+            if (hasProgrammableMaterial) shaderGuard.ForceIsolate();
             const HRESULT reason = device ? device->GetDeviceRemovedReason() : present;
             return Error(error, L"Whale Scene GPU device was removed/reset, HRESULT=" + std::to_wstring(reason));
         }
-        if (FAILED(present)) return Error(error, L"Whale Scene D3D11 Present failed.");
+        if (FAILED(present)) {
+            shaderGuard.RecordFrameFault();
+            return Error(error, L"Whale Scene D3D11 Present failed.");
+        }
+        shaderGuard.RecordHealthyFrame();
         return true;
     }
 
@@ -2212,6 +3012,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         width = nextWidth;
         height = nextHeight;
         if (!CreateBackbuffer(error)) return false;
+        if (definition.scene.spatial == SceneSpatialMode::ThreeD && !CreateDepthBuffer(error)) return false;
 
         std::wstring poolError;
         if (!renderTargets.Build(device.Get(), renderGraph, width, height, &poolError))
@@ -2230,13 +3031,20 @@ struct WhaleSceneD3D11Renderer::Impl {
         particleRuntime.Reset();
         packageFonts.Reset();
         sprites.clear();
+        meshes3D.clear();
         emitterTextures.clear();
         textureCache.clear();
         for (auto& shader : postProcessShaders) shader.Reset();
         renderTargets.Reset();
         for (auto& state : blendStates) state.Reset();
         scissorRasterizerState.Reset();
+        rasterizerState3D.Reset();
+        depthStencilState3D.Reset();
+        depthStencilView.Reset();
+        depthStencilTexture.Reset();
         linearSampler.Reset();
+        meshObject3DBuffer.Reset();
+        scene3DBuffer.Reset();
         postProcessBuffer.Reset();
         effectBuffer.Reset();
         parameterBuffer.Reset();
@@ -2246,12 +3054,19 @@ struct WhaleSceneD3D11Renderer::Impl {
         builtinEffectPixelShader.Reset();
         builtinTexturedPixelShader.Reset();
         builtinSolidPixelShader.Reset();
+        scene3DPixelShader.Reset();
+        scene3DVertexShader.Reset();
+        scene3DInputLayout.Reset();
+        puppetVertexShader.Reset();
+        puppetInputLayout.Reset();
         builtinSceneVertexShader.Reset();
         fullscreenVertexShader.Reset();
         backbufferRenderTargetView.Reset();
         swapChain.Reset();
         context.Reset();
         device.Reset();
+        activeColorProfile = SwapChainColorProfile::SdrBgra8;
+        shaderGuard.Reset();
         runtime.Reset();
         assets.Clear();
         definition = {};

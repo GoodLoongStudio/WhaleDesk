@@ -1449,6 +1449,129 @@ int wmain() {
         Step(okDraw, "扩展后处理在 D3D11 编译并成功渲染");
     }
 
+    // Phase 11 (WE-D1): 3D scene (.obj cube + directional light + linear fog) rendered
+    // through D3D11 depth-buffered 3D mesh pipeline with pixel readback!
+    Phase("验证 D3D11 3D 场景网格、灯光与雾效像素回读(WE-D1)");
+    renderer.Reset();
+    constexpr std::string_view unitCubeObj =
+        "v -0.8 -0.8 -0.8\nv 0.8 -0.8 -0.8\nv 0.8 0.8 -0.8\nv -0.8 0.8 -0.8\n"
+        "v -0.8 -0.8  0.8\nv 0.8 -0.8  0.8\nv 0.8 0.8  0.8\nv -0.8 0.8  0.8\n"
+        "f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 3 4 8 7\nf 1 5 8 4\nf 2 3 7 6\n";
+    const bool wroteObjMesh = WriteTextFile(root / L"assets" / L"cube.obj", unitCubeObj);
+    Step(wroteObjMesh, "写出 3D 测试立方体 Wavefront .obj 资产");
+
+    constexpr std::string_view scene3DJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-3d-mesh","kind":"wallpaper","profile":"wallpaper","spatial":"3d","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[
+          {"id":"component://root/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://root/mesh","kind":"custom","properties":[
+            {"name":"meshAsset","type":"assetReference","default":"asset://mesh/cube"},
+            {"name":"baseColor","type":"color","default":[1.0,0.85,0.2,1.0]}]}
+        ]}
+      ],
+      "assets":[{"id":"asset://mesh/cube","type":"mesh","source":"assets/cube.obj"}],
+      "shaders":[],"materials":[],
+      "lights":[
+        {"id":"light://sun","type":"directional","nodeId":"node://root","color":[1.0,1.0,1.0,1.0],"intensity":1.2,"range":0.0}
+      ],
+      "fog":[
+        {"id":"fog://mist","mode":"linear","color":[0.05,0.12,0.45,1.0],"start":6.0,"end":24.0}
+      ],
+      "inputs":[{"id":"input://frame/time","type":"float","default":0.0}],
+      "bindings":[],"animations":[]
+    })json";
+
+    const bool wrote3DScene = wroteObjMesh && WriteTextFile(root / L"scene.json", scene3DJson);
+    error.clear();
+    const bool loaded3D = wrote3DScene && renderer.Load(root, window, &error);
+    if (!loaded3D && !error.empty()) std::printf("      3D Load 失败: %ls\n", error.c_str());
+    Step(loaded3D, "D3D11 成功加载 spatial:3d 网格/灯光/雾场景");
+
+    const bool drew3D = loaded3D && renderer.Draw(0.4f, &error);
+    pump();
+    if (!drew3D && !error.empty()) std::printf("      3D Draw 失败: %ls\n", error.c_str());
+    Step(drew3D, "D3D11 成功渲染 3D 立方体一帧");
+
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool read3D = drew3D && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    const bool framed3D = read3D && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    Step(framed3D, "把 64x64 3D 场景像素读回 CPU");
+    if (framed3D) {
+        const auto [bgB, bgG, bgR, bgA] = pixelAt(2, 2);
+        const auto [cB, cG, cR, cA] = pixelAt(32, 32);
+        std::printf("      3D corner(fog)=(%u,%u,%u) center(lit cube)=(%u,%u,%u)\n", bgR, bgG, bgB, cR, cG, cB);
+        Step(bgA == 0xFF && bgB > 90 && bgR < 30,
+             "角点 (2,2) 呈现蓝色雾背景");
+        Step(cA == 0xFF && cR > 90 && cG > 70 && cR > bgR + 50,
+             "中心 (32,32) 呈现受方向光照亮的暖黄色 3D 立方体像素");
+    }
+
+    // Phase 12 (WE-D2): 2D Puppet mesh deformation in D3D11 (sway mode moves bottom
+    // vertices visibly across time t=0.0 -> t=0.4s on the split red/green texture).
+    Phase("验证 D3D11 2D Puppet 控制点网格实时形变(WE-D2)");
+    renderer.Reset();
+    constexpr std::string_view puppetSceneJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-puppet","kind":"wallpaper","profile":"wallpaper","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[]},
+        {"id":"node://puppet","name":"PuppetLayer","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://puppet/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://puppet/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[1.0,1.0,1.0,1.0]},
+            {"name":"texture","type":"assetReference","default":"asset://split/albedo"},
+            {"name":"puppetMode","type":"string","default":"sway"},
+            {"name":"puppetCols","type":"int","default":8},
+            {"name":"puppetRows","type":"int","default":8},
+            {"name":"puppetAmplitude","type":"float","default":0.16},
+            {"name":"puppetSpeed","type":"float","default":2.5}]}
+        ]}
+      ],
+      "assets":[{"id":"asset://split/albedo","type":"image","source":"assets/particle_sheet.png"}],
+      "shaders":[],"materials":[],
+      "inputs":[{"id":"input://frame/time","type":"float","default":0.0}],
+      "bindings":[],"animations":[]
+    })json";
+
+    const bool wrotePuppetScene = WriteTextFile(root / L"scene.json", puppetSceneJson);
+    error.clear();
+    const bool puppetLoaded = wrotePuppetScene && renderer.Load(root, window, &error);
+    if (!puppetLoaded && !error.empty()) std::printf("      Puppet Load 失败: %ls\n", error.c_str());
+    Step(puppetLoaded, "D3D11 成功加载 2D Puppet 网格形变场景");
+
+    std::vector<unsigned char> puppetFrame0, puppetFrame1;
+    const bool pupDraw0 = puppetLoaded && renderer.Draw(0.0f, &error) &&
+        renderer.ReadBackPixels(&puppetFrame0, &width, &height, &error);
+    const bool pupDraw1 = pupDraw0 && renderer.Draw(0.4f, &error) &&
+        renderer.ReadBackPixels(&puppetFrame1, &width, &height, &error);
+    pump();
+    Step(pupDraw1 && puppetFrame0.size() == puppetFrame1.size() && !puppetFrame0.empty(),
+         "D3D11 成功渲染并回读 Puppet t=0.0 与 t=0.4 两帧");
+    if (pupDraw1 && puppetFrame0.size() == puppetFrame1.size()) {
+        unsigned diffPixels = 0;
+        for (std::size_t i = 0; i + 3 < puppetFrame0.size(); i += 4) {
+            const int d = std::abs(static_cast<int>(puppetFrame0[i]) - static_cast<int>(puppetFrame1[i])) +
+                          std::abs(static_cast<int>(puppetFrame0[i + 1]) - static_cast<int>(puppetFrame1[i + 1])) +
+                          std::abs(static_cast<int>(puppetFrame0[i + 2]) - static_cast<int>(puppetFrame1[i + 2]));
+            if (d > 40) ++diffPixels;
+        }
+        std::printf("      puppet sway diffPixels(t=0 -> t=0.4)=%u\n", diffPixels);
+        Step(diffPixels > 20, "Puppet 动态顶点网格随时间产生可观测像素形变");
+    }
+
     Phase("销毁渲染器(离开作用域)");
     Phase("释放 COM 对象(必须在 CoUninitialize 之前)");
     if (window) DestroyWindow(window);

@@ -28,10 +28,16 @@
 #include "whaledesk/WhaleVideoAssetPolicy.h"
 #include "whaledesk/WhaleWebParameterStore.h"
 #include "whaledesk/WallpaperWebAudioEnvelope.h"
+#include "whaledesk/WhaleScene3DMath.h"
+#include "whaledesk/WhalePuppetMeshDeformer.h"
+#include "whaledesk/WhaleHdrAndSafetyPolicy.h"
+#include "whaledesk/WhaleApplicationWallpaperPolicy.h"
+#include "whaledesk/WhaleSystemSyncPolicy.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -1151,6 +1157,260 @@ void TestWebParameterStoreAndEnvelopes() {
     Check(BuildWebMediaPlaybackEnvelope(99) == "{\"type\":\"mediaPlayback\",\"state\":2}", "BuildWebMediaPlaybackEnvelope 夹紧上限");
 }
 
+// ---------------------------------------------------------------------------
+// 十四、WE-D1 3D 数学、OBJ/GLB 网格解析、相机投影与雾效
+// ---------------------------------------------------------------------------
+
+void TestScene3DMathAndMeshLoaders() {
+    Check(IsSupportedMeshExtension(L"assets/ship.obj"), ".obj 合法");
+    Check(IsSupportedMeshExtension(L"assets/SHIP.GLB"), ".GLB 合法");
+    Check(IsSupportedMeshExtension(L"assets/hero.gltf"), ".gltf 合法");
+    Check(IsSupportedMeshExtension(L"assets/model.fbx"), ".fbx 合法");
+    Check(!IsSupportedMeshExtension(L"assets/bad.ply"), ".ply 拒绝");
+
+    const Mat4RowMajor trs = Mat4TRS({2.0f, 3.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {2.0f, 2.0f, 2.0f});
+    const Float3 transformed = Mat4TransformPoint(trs, {1.0f, 0.5f, -1.0f});
+    CheckNear(transformed.x, 4.0, 1e-4, "TRS x = 1*2 + 2");
+    CheckNear(transformed.y, 4.0, 1e-4, "TRS y = 0.5*2 + 3");
+    CheckNear(transformed.z, 2.0, 1e-4, "TRS z = -1*2 + 4");
+
+    const Mat4RowMajor view = Mat4LookAtLH({0.0f, 0.0f, -4.0f}, {0.0f, 0.0f, 0.0f});
+    const Mat4RowMajor proj = Mat4PerspectiveFovLH(60.0f, 16.0f / 9.0f, 0.1f, 100.0f);
+    const Mat4RowMajor vp = Mat4Multiply(view, proj);
+    const Float3 centerNdc = Mat4TransformPoint(vp, {0.0f, 0.0f, 0.0f});
+    CheckNear(centerNdc.x, 0.0, 1e-4, "原点投影在 NDC X=0");
+    CheckNear(centerNdc.y, 0.0, 1e-4, "原点投影在 NDC Y=0");
+    Check(centerNdc.z > 0.0f && centerNdc.z < 1.0f, "原点投影深度位于 (0,1)");
+
+    const Mat4RowMajor ortho = Mat4OrthographicLH(4.0f, 4.0f, 0.1f, 50.0f);
+    const Float3 orthoPt = Mat4TransformPoint(ortho, {2.0f, -2.0f, 10.0f});
+    CheckNear(orthoPt.x, 1.0, 1e-4, "正交投影 x=2 -> NDC 1");
+    CheckNear(orthoPt.y, -1.0, 1e-4, "正交投影 y=-2 -> NDC -1");
+
+    // Wavefront .obj quad fan triangulation + auto flat normals.
+    const std::string objQuad =
+        "v -1 -1 0\n"
+        "v 1 -1 0\n"
+        "v 1 1 0\n"
+        "v -1 1 0\n"
+        "vt 0 0\n"
+        "vt 1 0\n"
+        "vt 1 1\n"
+        "vt 0 1\n"
+        "f 1/1 2/2 3/3 4/4\n";
+    LoadedMesh3D objMesh;
+    Check(ParseObjMesh(objQuad, &objMesh) && objMesh.Valid(), "解析四边面 OBJ 成功");
+    Check(objMesh.indices.size() == 6u, "四边面扇形三角化为 2 个三角形 (6 索引)");
+    Check(std::fabs(objMesh.vertices[0].normal[2]) > 0.9f, "无 vn 时自动生成 Z 轴法线");
+
+    // Minimal valid glTF 2.0 binary (.glb) triangle test.
+    std::vector<std::uint8_t> binBuf;
+    const float triPos[9] = {0.0f, 0.5f, 0.0f, 0.5f, -0.5f, 0.0f, -0.5f, -0.5f, 0.0f};
+    const std::uint16_t triIdx[3] = {0u, 1u, 2u};
+    binBuf.resize(sizeof(triPos) + sizeof(triIdx) + 2u, 0u); // 4-byte aligned
+    std::memcpy(binBuf.data(), triPos, sizeof(triPos));
+    std::memcpy(binBuf.data() + sizeof(triPos), triIdx, sizeof(triIdx));
+
+    std::string glbJson =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"bufferViews\":["
+        "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
+        "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6}],"
+        "\"accessors\":["
+        "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+        "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}]}";
+    while (glbJson.size() % 4u != 0u) glbJson.push_back(' ');
+
+    const std::uint32_t totalBytes = static_cast<std::uint32_t>(12u + 8u + glbJson.size() + 8u + binBuf.size());
+    std::vector<std::uint8_t> glb(totalBytes, 0u);
+    auto writeU32 = [&](std::size_t off, std::uint32_t val) { std::memcpy(glb.data() + off, &val, 4u); };
+    writeU32(0, 0x46546C67u);
+    writeU32(4, 2u);
+    writeU32(8, totalBytes);
+    writeU32(12, static_cast<std::uint32_t>(glbJson.size()));
+    writeU32(16, 0x4E4F534Au);
+    std::memcpy(glb.data() + 20, glbJson.data(), glbJson.size());
+    const std::size_t binOff = 20u + glbJson.size();
+    writeU32(binOff, static_cast<std::uint32_t>(binBuf.size()));
+    writeU32(binOff + 4, 0x004E4942u);
+    std::memcpy(glb.data() + binOff + 8, binBuf.data(), binBuf.size());
+
+    LoadedMesh3D glbMesh;
+    Check(ParseGlbMesh(glb.data(), glb.size(), &glbMesh) && glbMesh.Valid(), "解析 glTF 2.0 .glb 二进制网格成功");
+    Check(glbMesh.vertices.size() == 3u && glbMesh.indices.size() == 3u, "GLB 顶点/索引数量正确");
+
+    Check(BuildPrimitiveCubeMesh().indices.size() == 36u, "内置立方体 36 索引");
+    Check(BuildPrimitiveSphereMesh().Valid() && BuildPrimitivePlaneMesh().Valid(), "内置球体与平面网格有效");
+
+    CheckNear(EvaluateFogFactor(FogMode::Linear, 5.0, 15.0, 10.0), 0.5, 1e-6, "线性雾中点系数 = 0.5");
+    CheckNear(EvaluateFogFactor(FogMode::Linear, 5.0, 15.0, 2.0), 0.0, 1e-6, "线性雾近距前 = 0");
+    CheckNear(EvaluateFogFactor(FogMode::Linear, 5.0, 15.0, 20.0), 1.0, 1e-6, "线性雾远距后 = 1");
+    Check(EvaluateFogFactor(FogMode::Exponential, 0.2, 0.0, 5.0) > 0.6, "指数雾随距离单调增强");
+}
+
+// ---------------------------------------------------------------------------
+// 十五、WE-D2 2D Puppet 网格变形、有界弹簧物理与 3D 蒙皮
+// ---------------------------------------------------------------------------
+
+void TestPuppetMeshAndSpringPhysics() {
+    PuppetMotionMode mode = PuppetMotionMode::None;
+    Check(ParsePuppetMotionMode(L"breathe", &mode) && mode == PuppetMotionMode::Breathe, "parse breathe");
+    Check(ParsePuppetMotionMode(L"sway", &mode) && mode == PuppetMotionMode::Sway, "parse sway");
+    Check(ParsePuppetMotionMode(L"spring", &mode) && mode == PuppetMotionMode::Spring, "parse spring");
+    Check(ParsePuppetMotionMode(L"blink", &mode) && mode == PuppetMotionMode::Blink, "parse blink");
+    Check(!ParsePuppetMotionMode(L"invalid", &mode), "未知 puppetMode 拒绝");
+
+    PuppetMeshConfig cfg;
+    cfg.mode = PuppetMotionMode::Spring;
+    cfg.gridCols = 8;
+    cfg.gridRows = 8;
+    cfg.amplitude = 0.08f;
+
+    // Stress spring integrator with large dt spikes & extreme impulses -> must stay finite & bounded.
+    PuppetSpringState spring;
+    for (int i = 0; i < 120; ++i) {
+        spring.Step(5.0f, 999.0f, -999.0f, cfg);
+    }
+    Check(std::isfinite(spring.dispX) && std::isfinite(spring.dispY) &&
+          std::fabs(spring.dispX) <= cfg.amplitude * 1.51f &&
+          std::fabs(spring.dispY) <= cfg.amplitude * 1.51f,
+          "极端时间步长与冲击下弹簧物理有界不发散");
+
+    // Relax back toward equilibrium with zero impulse.
+    for (int i = 0; i < 200; ++i) spring.Step(1.0f / 60.0f, 0.0f, 0.0f, cfg);
+    Check(std::fabs(spring.dispX) < 0.01f && std::fabs(spring.dispY) < 0.01f,
+          "零外力阻尼收敛回平衡位置");
+
+    std::vector<PuppetMeshVertex> verts0, verts1;
+    cfg.mode = PuppetMotionMode::Sway;
+    EvaluatePuppetMeshVertices(cfg, 0.0f, spring, &verts0);
+    EvaluatePuppetMeshVertices(cfg, 0.5f, spring, &verts1);
+    Check(verts0.size() == 81u && verts1.size() == 81u, "8x8 网格产出 81 顶点");
+    Check(std::fabs(verts0.back().ndcX - verts1.back().ndcX) > 0.01f, "sway 随时间真实移动底部控制顶点");
+    CheckNear(verts0.back().u, verts1.back().u, 1e-6, "源 UV 保持不变");
+
+    // 3D Linear-Blend Skinning across 2 translated bones (50/50 weight).
+    std::vector<std::array<float, 16>> bones(2);
+    auto m0 = Mat4Translation({2.0f, 0.0f, 0.0f});
+    auto m1 = Mat4Translation({0.0f, 4.0f, 0.0f});
+    std::copy(std::begin(m0.m), std::end(m0.m), bones[0].begin());
+    std::copy(std::begin(m1.m), std::end(m1.m), bones[1].begin());
+    BoneSkinInfluence inf{{0, 1, 0, 0}, {0.5f, 0.5f, 0.0f, 0.0f}};
+    const auto skinned = EvaluateLinearBlendSkinning3D({0.0f, 0.0f, 0.0f}, inf, bones);
+    CheckNear(skinned[0], 1.0, 1e-5, "LBS 混合骨骼 X = 1.0");
+    CheckNear(skinned[1], 2.0, 1e-5, "LBS 混合骨骼 Y = 2.0");
+}
+
+// ---------------------------------------------------------------------------
+// 十六、WE-D3 HDR 协商、Shader 安全隔离与受控表达式沙箱
+// ---------------------------------------------------------------------------
+
+void TestHdrAndSafetyIsolation() {
+    HdrDisplayCapability sdrMon{false, 250.0f, 80.0f};
+    HdrDisplayCapability hdrMon{true, 600.0f, 120.0f};
+    Check(NegotiateSwapChainColorProfile(false, hdrMon) == SwapChainColorProfile::SdrBgra8, "未请求 HDR 保持 SDR");
+    Check(NegotiateSwapChainColorProfile(true, sdrMon) == SwapChainColorProfile::SdrBgra8, "非 HDR 显示器降级 SDR");
+    Check(NegotiateSwapChainColorProfile(true, hdrMon, true) == SwapChainColorProfile::HdrScRgbFp16, "HDR 显示器优先 FP16 scRGB");
+    Check(NegotiateSwapChainColorProfile(true, hdrMon, false) == SwapChainColorProfile::Hdr10Rgb10A2, "HDR10 RGB10A2 协商");
+    CheckNear(ComputeHdrLinearGain(hdrMon), 5.0, 1e-4, "600nit/120nit HDR 线性增益 = 5.0");
+
+    Check(ValidateShaderSourceSafetyBudget("float4 main() : SV_Target { return float4(1,0,0,1); }"), "正常 HLSL 通过安全预算");
+    Check(!ValidateShaderSourceSafetyBudget("float4 main() : SV_Target { while (true) {} return 0; }"), "拒绝死循环 while(true)");
+    Check(!ValidateShaderSourceSafetyBudget("float4 main() : SV_Target { for (;;) {} return 0; }"), "拒绝死循环 for(;;)");
+    Check(!ValidateShaderSourceSafetyBudget(std::string(kMaxCustomShaderBytes + 1, 'a')), "拒绝超 256KiB 着色器");
+
+    ShaderExecutionGuard guard;
+    Check(!guard.IsIsolated(), "初始未隔离");
+    Check(guard.RecordDeviceRemoved(), "第 1 次设备移除允许恢复");
+    Check(guard.RecordDeviceRemoved(), "第 2 次设备移除允许恢复");
+    Check(!guard.RecordDeviceRemoved() && guard.IsIsolated(), "超过恢复上限后自动隔离自定义 Shader");
+
+    ScriptEvalContext ctx{};
+    ctx.time = 1.0;
+    ctx.bass = 0.5;
+    ctx.params[0] = 2.0;
+    double out = 0.0;
+    Check(SafeExpressionEvaluator::Evaluate("clamp(bass * p0 + 0.25, 0, 1)", ctx, &out) && std::fabs(out - 1.0) < 1e-6,
+          "沙箱表达式 clamp/乘法/变量求值正确");
+    Check(SafeExpressionEvaluator::Evaluate("lerp(10, 20, smoothstep(0, 1, 0.5))", ctx, &out) && std::fabs(out - 15.0) < 1e-6,
+          "沙箱表达式 lerp + smoothstep 求值正确");
+    Check(!SafeExpressionEvaluator::Evaluate("1 / 0", ctx, &out), "沙箱拒绝除零");
+    Check(!SafeExpressionEvaluator::Evaluate("system(1)", ctx, &out), "沙箱拒绝未白名单函数");
+}
+
+// ---------------------------------------------------------------------------
+// 十七、WE-D4 Application 壁纸策略与主窗口打分
+// ---------------------------------------------------------------------------
+
+void TestApplicationWallpaperPolicy() {
+    using namespace whaledesk::wallpaper;
+    ApplicationWallpaperSpec okSpec;
+    okSpec.executablePath = L"D:\\Wallpapers\\OceanApp\\OceanApp.exe";
+    Check(ValidateApplicationWallpaperSpec(okSpec), "合法独立 .exe 通过校验");
+
+    ApplicationWallpaperSpec badExt = okSpec;
+    badExt.executablePath = L"D:\\Wallpapers\\script.bat";
+    Check(!ValidateApplicationWallpaperSpec(badExt), "非 .exe 脚本被拒绝");
+
+    ApplicationWallpaperSpec badShell = okSpec;
+    badShell.executablePath = L"C:\\Windows\\System32\\powershell.exe";
+    Check(!ValidateApplicationWallpaperSpec(badShell), "系统命令行 powershell.exe 被拦截");
+
+    ApplicationWallpaperSpec badChars = okSpec;
+    badChars.executablePath = L"D:\\a&b.exe";
+    Check(!ValidateApplicationWallpaperSpec(badChars), "含 Shell 元字符路径被拒绝");
+
+    CandidateWindowInfo hidden{false, false, false, 1920, 1080, L"Ocean"};
+    CandidateWindowInfo tool{true, true, false, 1920, 1080, L"Ocean"};
+    CandidateWindowInfo mainWin{true, false, false, 1920, 1080, L"OceanApp Render"};
+    Check(ScoreApplicationWindowCandidate(hidden) < 0, "不可见窗口不入选");
+    Check(ScoreApplicationWindowCandidate(tool) < 0, "ToolWindow 不入选");
+    Check(ScoreApplicationWindowCandidate(mainWin, L"OceanApp") > 50000, "标题命中的主渲染窗口获得最高分");
+}
+
+// ---------------------------------------------------------------------------
+// 十八、WE-D5 系统主题色提取、屏保命令行与外设 RGB 联动策略
+// ---------------------------------------------------------------------------
+
+void TestSystemSyncAndEcosystemHooks() {
+    using namespace whaledesk::wallpaper;
+    // 16x16 BGRA frame: dark gray backdrop + vivid cyan center patch (R=0, G=200, B=240).
+    std::vector<std::uint8_t> frame(16u * 16u * 4u, 0u);
+    for (unsigned y = 0; y < 16; ++y) {
+        for (unsigned x = 0; x < 16; ++x) {
+            const std::size_t idx = (y * 16u + x) * 4u;
+            const bool vivid = (x >= 4 && x < 12 && y >= 4 && y < 12);
+            frame[idx + 0] = vivid ? 240u : 20u; // B
+            frame[idx + 1] = vivid ? 200u : 20u; // G
+            frame[idx + 2] = vivid ? 0u : 20u;   // R
+            frame[idx + 3] = 255u;
+        }
+    }
+    Rgb8 accent{};
+    Check(ExtractDominantAccentColorBgra(frame.data(), 16u, 16u, &accent), "提取壁纸主色成功");
+    Check(accent.r < 20 && accent.g > 180 && accent.b > 220, "高饱和青色击败暗灰背景成为主强调色");
+    Check(PackDwmAccentAbgr(Rgb8{0x12, 0x34, 0x56}) == 0xFF563412u, "DWM ABGR 字节序打包正确");
+
+    const auto scrFull = ParseScreensaverArguments({L"whaledesk.scr", L"/S"});
+    Check(scrFull.mode == ScreensaverLaunchMode::Fullscreen, "解析 /S 全屏屏保模式");
+    const auto scrPrev = ParseScreensaverArguments({L"whaledesk.scr", L"/p", L"123456"});
+    Check(scrPrev.mode == ScreensaverLaunchMode::Preview && scrPrev.parentHwndValue == 123456u, "解析 /p <hwnd> 预览模式");
+    const auto scrCfg = ParseScreensaverArguments({L"whaledesk.scr", L"/c:7890"});
+    Check(scrCfg.mode == ScreensaverLaunchMode::Configure && scrCfg.parentHwndValue == 7890u, "解析 /c:<hwnd> 配置模式");
+    const auto scrNone = ParseScreensaverArguments({L"whaledesk.exe", L"--startup"});
+    Check(scrNone.mode == ScreensaverLaunchMode::None, "普通启动参数不触发屏保");
+
+    PeripheralRgbSyncPolicy rgbPolicy;
+    Check(!rgbPolicy.ShouldEmitUpdate(1000.0, 0.0, accent, Rgb8{}, false), "默认关闭外设 RGB 联动时零输出");
+    rgbPolicy.enabled = true;
+    rgbPolicy.backend = ParsePeripheralRgbBackend(L"razer");
+    Check(rgbPolicy.ShouldEmitUpdate(1000.0, 0.0, accent, Rgb8{}, false), "开启后首次触发输出");
+    Check(!rgbPolicy.ShouldEmitUpdate(1050.0, 1000.0, Rgb8{255, 0, 0}, accent, true), "100ms 节流窗口内不重复发送");
+    Check(!rgbPolicy.ShouldEmitUpdate(1200.0, 1000.0, accent, accent, true), "颜色无变化不发送");
+    Check(rgbPolicy.ShouldEmitUpdate(1200.0, 1000.0, Rgb8{255, 0, 0}, accent, true), "超节流间隔且色差足够时发送");
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -1178,6 +1438,11 @@ int wmain() {
     TestAudioDuckingPolicy();
     TestVideoAssetAndSeamlessLoopPolicy();
     TestWebParameterStoreAndEnvelopes();
+    TestScene3DMathAndMeshLoaders();
+    TestPuppetMeshAndSpringPhysics();
+    TestHdrAndSafetyIsolation();
+    TestApplicationWallpaperPolicy();
+    TestSystemSyncAndEcosystemHooks();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

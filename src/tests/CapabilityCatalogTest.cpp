@@ -68,6 +68,10 @@ int wmain() {
           "videoRenderer 已在 D3D11 上经视频纹理管线真实执行。");
     Check(QueryCapability("scene.videoRenderer", BackendBit(ContentBackend::D2D)).klass == CapabilityQueryClass::BackendUnsupported,
           "videoRenderer 在 D2D 上为后端不支持。");
+    Check(QueryCapability("asset.mesh", BackendBit(ContentBackend::D3D11)).klass == CapabilityQueryClass::Real,
+          "asset.mesh 已在 D3D11 3D 管线中真实执行。");
+    Check(QueryCapability("asset.mesh", BackendBit(ContentBackend::D2D)).klass == CapabilityQueryClass::BackendUnsupported,
+          "asset.mesh 在 D2D 上为后端不支持。");
 
     const auto backend = QueryCapability("scene.textRenderer", BackendBit(ContentBackend::D3D11));
     Check(backend.klass == CapabilityQueryClass::Real,

@@ -6,6 +6,7 @@
 #include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhaleVideoAssetPolicy.h"
+#include "whaledesk/WhalePuppetMeshDeformer.h"
 
 namespace whaledesk::content {
 namespace {
@@ -134,6 +135,14 @@ CapabilityGapReport JudgeSceneAgainstBackend(const SceneRuntimeDefinition& defin
         report.gaps.push_back(CapabilityGap{
             kVideoRendererId,
             L"videoRenderer(Scene 视频纹理图层,仅 D3D11 支持)",
+        });
+    }
+
+    // 规则 8:2D Puppet 网格变形与弹簧物理(WE-D2)。仅 D3D11 动态顶点网格支持。
+    if (SceneUsesPuppetMesh(definition.scene)) {
+        report.gaps.push_back(CapabilityGap{
+            kSpriteRendererId,
+            L"puppetMode(2D Puppet 控制点网格变形/弹簧物理,仅 D3D11 支持)",
         });
     }
 

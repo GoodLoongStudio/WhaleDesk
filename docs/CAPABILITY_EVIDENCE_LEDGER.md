@@ -49,7 +49,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | 分析型粒子 | 已实现（Sparkle / CometTrail / PetalFall，双后端） | `WhaleAnalyticParticleField.cpp` | 无风/力/碰撞 |
 | 模拟型粒子 | 已实现，**仅 D3D11**（纹理/序列帧/旋转/混合模式/风/湍流/漩涡/吸引/鼠标力场/边界/音频联动） | `WhaleParticleRuntime.cpp:59-229`、`WhaleD3D11ParticleRenderer.cpp` | D2D 无此路径（已通过能力缺口与自动路由切至 D3D11） |
 | 后处理 | 已实现 13 效果（含 `godRays`/`chromaticAberration`/`glitch`/`depthOfField`/`colorGrading`）、真实多 Pass、Bloom 真分支，**仅 D3D11** | `WhalePostProcessCompiler.cpp:38-178`、`WhalePostProcessShaderLibrary.cpp` | D2D 明确拒绝启用的 `postProcesses` |
-| 自定义 HLSL | 已实现且**对内容包开放**（D3D11 vs/ps） | `WhaleShaderContract.cpp:8-85`、`WhaleSceneD3D11Renderer.cpp:1238-1375` | 与 ADV-04"先隔离后开放 AI Shader"冲突；`userAuthored` 不门禁 |
+| 自定义 HLSL | 已实现且**对内容包开放**（D3D11 vs/ps），已接入源码安全预算校验（256KiB/死循环拒绝）与设备移除自动隔离回退 | `WhaleShaderContract.cpp:8-85`、`WhaleHdrAndSafetyPolicy.h`、`WhaleSceneD3D11Renderer.cpp` | AI Shader 创作指引留待阶段 5 |
 | 音频输入 | 已实现（WASAPI loopback → 5 频段 + 电平 + 节拍边沿 + 16 段频谱；HLSL `WhaleAudio*` 常量与粒子实时消费） | `WhaleWallpaperAudioTap.cpp`、`WhaleInputBus.h:239-335`、`WhaleInputBusPublisher.h` | 阶段 5 补充 AI 创作指引 |
 | 指针输入 | 已实现（归属、归一化、事件边沿） | `IndependentWallpaperHost.cpp:363-423` | D3D11 走私有直读路径，未经归一化 |
 | 事件/脉冲 | `input://event/pulse` 无生产者 | `WhaleSceneFrameScheduler.cpp:141` | 声明即通过 |
@@ -57,7 +57,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | 多显示器 | 已实现（每显示器一个 host 槽位） | `IndependentWallpaperHost.cpp:505-536` | 真机未验 |
 | 画幅适配 | D2D 已实现 authored-canvas cover（按背景图尺寸推导） | `WhaleSceneD2DRenderer.cpp:532-587` | D3D11 是另一套坐标模型；`fitMode` 无渲染器读取 |
 | 数据绑定源 | 仅 `Parameter` / `Input` 两种 | `WhaleSceneRuntimeModel.h:19-22` | 无 clock/media 源 kind |
-| 3D 空间 | 声明 + 校验 + 序列化，渲染器明确拒绝 | `WhaleSceneD2DRenderer.cpp:423-429`、`WhaleSceneD3D11Renderer.cpp:1406-1411` | S6 建设项 |
+| 3D 空间 | 声明 + 校验 + 序列化，**D3D11 已实现渲染**（`.obj`/`.glb`/内置图元网格、透视/正交相机、深度缓冲、最多 12 盏灯与线性/指数雾），D2D 明确拒绝 | `WhaleSceneD2DRenderer.cpp:423-429`、`WhaleScene3DMath.h`、`WhaleSceneD3D11Renderer.cpp` | AI 创作指引留待阶段 5 |
 
 ## 3. 组件能力台账
 

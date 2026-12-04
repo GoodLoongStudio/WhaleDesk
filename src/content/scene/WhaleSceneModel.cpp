@@ -350,8 +350,9 @@ bool WhaleSceneModel::Validate(const SceneDefinition& scene, std::wstring* error
     for (const auto& asset : scene.assets) {
         if (asset.type == AssetType::Mesh) {
             const auto extension = Lower(fs::path(asset.source).extension().wstring());
-            if (extension != L".obj" && extension != L".fbx") {
-                return Fail(error, L"Mesh asset must use a .obj or .fbx source: " + asset.id);
+            if (extension != L".obj" && extension != L".fbx" &&
+                extension != L".gltf" && extension != L".glb") {
+                return Fail(error, L"Mesh asset must use a .obj, .fbx, .gltf, or .glb source: " + asset.id);
             }
         } else if (asset.type == AssetType::Font) {
             if (!IsSupportedFontExtension(asset.source)) {

@@ -11,6 +11,9 @@
 #include "whaledesk/WhaleSpriteEffectPolicy.h"
 #include "whaledesk/WhaleSpriteMaskPolicy.h"
 #include "whaledesk/WhaleVideoAssetPolicy.h"
+#include "whaledesk/WhalePuppetMeshDeformer.h"
+#include "whaledesk/WhaleScene3DMath.h"
+#include "whaledesk/WhaleApplicationWallpaperHost.h"
 #include "whaledesk/WhaleSceneTimelinePolicy.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/VideoWallpaperPlayer.h"
@@ -88,10 +91,12 @@ bool CanonicalSceneUsesGpu(const fs::path& packageRoot, bool* usesGpu, std::wstr
             }
         }
     }
-    if (content::SceneUsesNonNormalBlendMode(definition.scene) ||
+    if (content::SceneIsThreeD(definition.scene) ||
+        content::SceneUsesNonNormalBlendMode(definition.scene) ||
         content::SceneUsesSpriteMask(definition.scene) ||
         content::SceneUsesSpriteEffect(definition.scene) ||
-        content::SceneUsesVideoRenderer(definition.scene)) {
+        content::SceneUsesVideoRenderer(definition.scene) ||
+        content::SceneUsesPuppetMesh(definition.scene)) {
         *usesGpu = true;
         return true;
     }
@@ -111,6 +116,8 @@ struct IndependentWallpaperHost::Impl {
         std::unique_ptr<wallpaper::AnimatedImageSequence> animation;
         unsigned animationFrame{~0u};
         std::unique_ptr<VideoWallpaperPlayer> video;
+        std::unique_ptr<wallpaper::WhaleApplicationWallpaperHost> appHost;
+        wallpaper::DesktopShellHost appShell;
         std::unique_ptr<content::WhaleSceneD2DRenderer> canonicalScene;
         std::unique_ptr<content::WhaleSceneD3D11Renderer> gpuScene;
         // Per slot, not per host: pointer coordinates are normalised against the
@@ -288,6 +295,10 @@ struct IndependentWallpaperHost::Impl {
     }
 
     void FallbackSlotToWhaleCloud(Slot& slot, const std::wstring& reason) {
+        if (slot.appHost) {
+            slot.appHost->Stop();
+            slot.appHost.reset();
+        }
         if (slot.video) {
             slot.video->Stop();
             slot.video.reset();
@@ -313,6 +324,22 @@ struct IndependentWallpaperHost::Impl {
     }
 
     bool PrepareSlot(Slot& slot) {
+        // WE-D4: Controlled Application (.exe) wallpaper hosted under a Job Object.
+        if (!slot.wallpaper.source.empty() &&
+            _wcsicmp(slot.wallpaper.source.extension().c_str(), L".exe") == 0) {
+            wallpaper::ApplicationWallpaperSpec spec;
+            spec.executablePath = slot.wallpaper.source.wstring();
+            RECT desktopRect = slot.wallpaper.region;
+            if (slot.window && IsWindow(slot.window)) GetWindowRect(slot.window, &desktopRect);
+            slot.appHost = std::make_unique<wallpaper::WhaleApplicationWallpaperHost>();
+            std::wstring appError;
+            if (!slot.appHost->Start(spec, desktopRect, slot.appShell, &appError)) {
+                FallbackSlotToWhaleCloud(slot, appError.empty() ? L"应用类壁纸启动失败，已回退鲸鱼云境" : appError);
+            } else {
+                slot.appHost->SetPaused(paused);
+            }
+            return true;
+        }
         if (slot.wallpaper.kind == wallpaper::ResolvedWallpaperKind::Video) {
             slot.video = std::make_unique<VideoWallpaperPlayer>();
             ApplyVideoSettings(*slot.video);
@@ -515,6 +542,10 @@ struct IndependentWallpaperHost::Impl {
     }
 
     void ReleaseSlotResources(Slot& slot) {
+        if (slot.appHost) {
+            slot.appHost->Stop();
+            slot.appHost.reset();
+        }
         if (slot.video) {
             slot.video->Stop();
             slot.video.reset();
@@ -554,6 +585,7 @@ struct IndependentWallpaperHost::Impl {
             PrepareSlot(slot);
         }
 
+        if (slot.appHost) slot.appHost->SetPaused(pause);
         if (slot.video) slot.video->SetPaused(pause);
         if (pause) slot.sceneClock.Pause();
         else slot.sceneClock.Resume();
@@ -739,7 +771,11 @@ void IndependentWallpaperHost::Tick(int targetFps) {
             if (slot->lastTickMs != 0 && nowMs - slot->lastTickMs < minInterval) continue;
         }
         slot->lastTickMs = nowMs;
-        if (slot->video) {
+        if (slot->appHost) {
+            if (!slot->appHost->EmbeddedWindow()) {
+                slot->appHost->TryDiscoverAndEmbed(slot->appShell);
+            }
+        } else if (slot->video) {
             slot->video->Tick();
             const auto error = slot->video->LastErrorText();
             if (!error.empty()) slot->error = error;
@@ -757,6 +793,7 @@ void IndependentWallpaperHost::SetPaused(bool paused) {
         if (slot->stoppedByPolicy) continue;
         const bool effectivePause = paused || slot->slotAction == wallpaper::PerformanceAction::Pause ||
                                     slot->slotAction == wallpaper::PerformanceAction::Stop;
+        if (slot->appHost) slot->appHost->SetPaused(effectivePause);
         if (slot->video) slot->video->SetPaused(effectivePause);
         if (effectivePause) slot->sceneClock.Pause(); else slot->sceneClock.Resume();
     }

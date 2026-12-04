@@ -95,8 +95,9 @@ constexpr std::array<CapabilityEntry, 77> kCatalog{{
      {true, false, false, false, false}, "无", "", "scene 不加载本地音频资源"},
     {"asset.script", 1, CapabilityCarrier::AssetType, BackendBit(None),
      {true, false, false, false, false}, "无", "", "声明式内容不执行代码"},
-    {"asset.mesh", 1, CapabilityCarrier::AssetType, BackendBit(None),
-     {true, false, false, false, false}, "无", "", "3D 网格属 S6;渲染器当前明确拒绝 3D"},
+    {"asset.mesh", 1, CapabilityCarrier::AssetType, BackendBit(D3D11),
+     {true, true, true, false, false}, ".obj/.glb/.gltf/.fbx;最多 12 盏灯与线性/指数雾", "",
+     "D3D11 3D 场景已支持网格/透视与正交相机/深度缓冲/12 盏灯光照与雾效,D2D 显式拒绝;AI 创作指引留待阶段 5"},
     {"asset.binary", 1, CapabilityCarrier::AssetType, BackendBit(None),
      {true, false, false, false, false}, "无", "", "没有消费方"},
 

@@ -19,6 +19,7 @@
 #include "whaledesk/SearchWindow.h"
 #include "whaledesk/StartupManager.h"
 #include "whaledesk/WhaleSearchBandPolicy.h"
+#include "whaledesk/WhaleSystemSyncBridge.h"
 
 #include <windows.h>
 
@@ -851,6 +852,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     }
 
     const std::wstring_view args = commandLine ? std::wstring_view(commandLine) : std::wstring_view{};
+    {
+        int argc = 0;
+        if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc); argv && argc > 1) {
+            std::vector<std::wstring> argList;
+            argList.reserve(static_cast<std::size_t>(argc));
+            for (int i = 0; i < argc; ++i) argList.emplace_back(argv[i]);
+            LocalFree(argv);
+            const auto scr = whaledesk::wallpaper::ParseScreensaverArguments(argList);
+            if (scr.mode != whaledesk::wallpaper::ScreensaverLaunchMode::None) {
+                const int scrResult = whaledesk::wallpaper::RunScreensaverMode(instance, scr);
+                if (SUCCEEDED(com)) CoUninitialize();
+                return scrResult;
+            }
+        }
+    }
     if (args.find(L"--creator-window-self-test") != std::wstring_view::npos) {
         const int result = whaledesk::creator::ContentCreatorWindowSelfTest(instance) ? 0 : 8;
         if (SUCCEEDED(com)) CoUninitialize();

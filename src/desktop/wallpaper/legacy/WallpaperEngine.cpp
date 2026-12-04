@@ -27,6 +27,7 @@
 #include "whaledesk/WallpaperWebRuntimeCoordinator.h"
 #include "whaledesk/WhaleAudioDuckingPolicy.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
+#include "whaledesk/WhaleSystemSyncBridge.h"
 #include "whaledesk/RuntimeLogger.h"
 
 #include <algorithm>
@@ -119,6 +120,9 @@ struct Config {
     DWORD idleThresholdSeconds{120};
     bool perMonitorPolicy{true};
     whaledesk::wallpaper::OtherAppAudioAction otherAppAudioAction{whaledesk::wallpaper::OtherAppAudioAction::Mute};
+    // WE-D5: Strictly opt-in ecosystem hooks (default off -> zero resident overhead).
+    bool syncWindowsAccent{false};
+    whaledesk::wallpaper::PeripheralRgbBackend peripheralRgbBackend{whaledesk::wallpaper::PeripheralRgbBackend::None};
     bool videoLoop{true};
     bool videoMuted{true};
     float videoVolume{0.0f};
@@ -192,6 +196,10 @@ void SaveConfig(const Config& config) {
     WritePrivateProfileStringW(L"Wallpaper", L"PerMonitorPolicy", config.perMonitorPolicy ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"OtherAppAudioAction",
                                whaledesk::wallpaper::OtherAppAudioActionKey(config.otherAppAudioAction), path.c_str());
+    WritePrivateProfileStringW(L"Ecosystem", L"SyncWindowsAccent",
+                               config.syncWindowsAccent ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(L"Ecosystem", L"PeripheralRgbBackend",
+                               whaledesk::wallpaper::PeripheralRgbBackendKey(config.peripheralRgbBackend), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"VideoLoop", config.videoLoop ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"VideoMuted", config.videoMuted ? L"1" : L"0", path.c_str());
     const auto videoVolume = FloatText(std::clamp(config.videoVolume, 0.0f, 1.0f));
@@ -226,6 +234,12 @@ Config LoadConfig() {
     config.perMonitorPolicy = GetPrivateProfileIntW(L"Wallpaper", L"PerMonitorPolicy", 1, path.c_str()) != 0;
     config.otherAppAudioAction = whaledesk::wallpaper::ParseOtherAppAudioAction(
         ReadProfileText(path, L"OtherAppAudioAction", L"mute"));
+    config.syncWindowsAccent = GetPrivateProfileIntW(L"Ecosystem", L"SyncWindowsAccent", 0, path.c_str()) != 0;
+    {
+        wchar_t rgbBuf[64]{};
+        GetPrivateProfileStringW(L"Ecosystem", L"PeripheralRgbBackend", L"none", rgbBuf, 64, path.c_str());
+        config.peripheralRgbBackend = whaledesk::wallpaper::ParsePeripheralRgbBackend(rgbBuf);
+    }
 
     if (version >= 7) {
         config.fullscreenAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"FullscreenAction", L"pause"));

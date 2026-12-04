@@ -235,6 +235,31 @@ void TestVideoRendererIsGapOnD2DOnly() {
           "禁用节点的 VideoRenderer:D2D 不报假阳性");
 }
 
+void TestPuppetMeshIsGapOnD2DOnly() {
+    SceneRuntimeDefinition def;
+    def.scene.id = L"puppet";
+    def.scene.spatial = SceneSpatialMode::TwoD;
+    def.scene.rootNodeId = L"node://root";
+    SceneNodeDefinition root;
+    root.id = L"node://root";
+    root.enabled = true;
+    SceneNodeDefinition sprite;
+    sprite.id = L"node://puppet";
+    sprite.parentId = L"node://root";
+    sprite.enabled = true;
+    sprite.components.push_back(SceneComponentDefinition{
+        L"component://puppet/sprite",
+        ComponentKind::SpriteRenderer,
+        {PropertyDefinition{L"puppetMode", PropertyType::String, std::wstring(L"breathe")}},
+    });
+    def.scene.nodes = {root, sprite};
+
+    Check(!JudgeSceneAgainstBackend(def, ContentBackend::D2D).Empty(),
+          "Puppet 网格形变:D2D 必须报 gap");
+    Check(JudgeSceneAgainstBackend(def, ContentBackend::D3D11).Empty(),
+          "Puppet 网格形变:D3D11 不报(已实现)");
+}
+
 } // namespace
 
 int wmain() {
@@ -249,6 +274,7 @@ int wmain() {
     TestMaskTextureIsGapOnD2DOnly();
     TestSpriteEffectIsGapOnD2DOnly();
     TestVideoRendererIsGapOnD2DOnly();
+    TestPuppetMeshIsGapOnD2DOnly();
 
     std::printf("SceneBackendGapTest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
