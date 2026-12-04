@@ -26,6 +26,8 @@
 #include "whaledesk/WhalePerMonitorPerformancePolicy.h"
 #include "whaledesk/WhaleAudioDuckingPolicy.h"
 #include "whaledesk/WhaleVideoAssetPolicy.h"
+#include "whaledesk/WhaleWebParameterStore.h"
+#include "whaledesk/WallpaperWebAudioEnvelope.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1069,6 +1071,86 @@ void TestVideoAssetAndSeamlessLoopPolicy() {
     Check(!SceneUsesVideoRenderer(scene), "禁用 VideoRenderer 节点 -> false");
 }
 
+// ---------------------------------------------------------------------------
+// 十三、WE-C5 / WE-C6 Web 壁纸参数 Schema、覆盖持久化与消息封包
+// ---------------------------------------------------------------------------
+
+void TestWebParameterStoreAndEnvelopes() {
+    using namespace whaledesk::wallpaper;
+
+    // 1. 解析 WhaleDesK parameters.json（含 param:// 前缀裁剪、区间夹紧与颜色数组转 WE 空格 RGB）。
+    const std::string whaleJson = R"JSON({
+      "schema": 1,
+      "parameters": [
+        { "id": "param://speed", "label": "Speed", "type": "float", "default": 1.5, "min": 0.2, "max": 3.0, "step": 0.1 },
+        { "id": "param://count", "label": "Count", "type": "int", "default": 12, "min": 1, "max": 50 },
+        { "id": "param://glow", "label": "Glow", "type": "bool", "default": true },
+        { "id": "param://tint", "label": "Tint", "type": "color", "default": [0.25, 0.5, 1.0] },
+        { "id": "param://title", "label": "Title", "type": "string", "default": "Hello" }
+      ]
+    })JSON";
+
+    WebParameterDocument doc;
+    Check(ParseWebParameterSchema(whaleJson, &doc), "解析 WhaleDesK parameters.json 成功");
+    Check(doc.entries.size() == 5u, "解析出全部 5 个参数");
+    Check(doc.Find("speed") && std::fabs(doc.Find("speed")->numberValue - 1.5) < 1e-6, "speed 默认值 = 1.5");
+    Check(doc.Find("count") && std::fabs(doc.Find("count")->numberValue - 12.0) < 1e-6, "count 默认值 = 12");
+    Check(doc.Find("glow") && doc.Find("glow")->boolValue == true, "glow 默认值 = true");
+    Check(doc.Find("tint") && doc.Find("tint")->textValue == "0.25 0.5 1", "颜色数组归一化为空格 RGB");
+    Check(doc.Find("title") && doc.Find("title")->textValue == "Hello", "title 默认值 = Hello");
+
+    // 2. 覆盖合并（越界值夹紧）+ 序列化往返 + 一键恢复默认。
+    const std::string overrides = R"JSON({"schema":1,"values":{"speed":99.0,"count":25.6,"glow":false,"title":"World"}})JSON";
+    Check(ApplyWebParameterOverrides(overrides, &doc), "应用用户参数覆盖成功");
+    Check(doc.Find("speed") && std::fabs(doc.Find("speed")->numberValue - 3.0) < 1e-6, "speed 超界被夹紧至 3.0");
+    Check(doc.Find("count") && std::fabs(doc.Find("count")->numberValue - 26.0) < 1e-6, "count 四舍五入为整数 26");
+    Check(doc.Find("glow") && doc.Find("glow")->boolValue == false, "glow 覆盖为 false");
+    Check(doc.Find("title") && doc.Find("title")->textValue == "World", "title 覆盖为 World");
+
+    const std::string serialized = SerializeWebParameterOverrides(doc);
+    WebParameterDocument reloaded;
+    Check(ParseWebParameterSchema(whaleJson, &reloaded) && ApplyWebParameterOverrides(serialized, &reloaded),
+          "序列化覆盖 JSON 可无损回读");
+    Check(reloaded.Find("count") && std::fabs(reloaded.Find("count")->numberValue - 26.0) < 1e-6, "回读 count == 26");
+    Check(reloaded.Find("title") && reloaded.Find("title")->textValue == "World", "回读 title == World");
+
+    const std::string envelope = BuildWebPropertiesEnvelopeJson(reloaded);
+    Check(envelope.find("\"type\":\"properties\"") != std::string::npos &&
+          envelope.find("\"speed\":{\"value\":3}") != std::string::npos &&
+          envelope.find("\"glow\":{\"value\":false}") != std::string::npos &&
+          envelope.find("\"title\":{\"value\":\"World\"}") != std::string::npos,
+          "BuildWebPropertiesEnvelopeJson 输出标准 WE applyUserProperties 格式");
+
+    ResetWebParametersToDefaults(&reloaded);
+    Check(reloaded.Find("speed") && std::fabs(reloaded.Find("speed")->numberValue - 1.5) < 1e-6, "恢复默认后 speed = 1.5");
+    Check(reloaded.Find("glow") && reloaded.Find("glow")->boolValue == true, "恢复默认后 glow = true");
+
+    // 3. 解析 Wallpaper Engine project.json。
+    const std::string weProjectJson = R"JSON({
+      "title": "Demo",
+      "general": {
+        "properties": {
+          "bloom": { "type": "slider", "text": "Bloom", "value": 0.4, "min": 0.0, "max": 1.0 },
+          "schemecolor": { "type": "color", "text": "Scheme", "value": "0.1 0.2 0.3" },
+          "showclock": { "type": "bool", "text": "Clock", "value": false }
+        }
+      }
+    })JSON";
+    WebParameterDocument weDoc;
+    Check(ParseWebParameterSchema(weProjectJson, &weDoc) && weDoc.entries.size() == 3u,
+          "解析 WE project.json general.properties 成功");
+    Check(weDoc.Find("bloom") && std::fabs(weDoc.Find("bloom")->numberValue - 0.4) < 1e-6, "WE slider 默认值正确");
+    Check(weDoc.Find("schemecolor") && weDoc.Find("schemecolor")->textValue == "0.1 0.2 0.3", "WE color 默认值正确");
+
+    // 4. 文件名消毒 + 暂停/媒体封包。
+    Check(SanitizeWebParamFileKey(L"web:foo/bar?1") == L"web_foo_bar_1", "SanitizeWebParamFileKey 过滤非法文件名字符");
+    Check(SanitizeWebParamFileKey(L"") == L"web", "空 itemId 回退为 web");
+    Check(BuildWebPausedEnvelope(true) == "{\"type\":\"paused\",\"paused\":true}", "BuildWebPausedEnvelope(true)");
+    Check(BuildWebPausedEnvelope(false) == "{\"type\":\"paused\",\"paused\":false}", "BuildWebPausedEnvelope(false)");
+    Check(BuildWebMediaPlaybackEnvelope(1) == "{\"type\":\"mediaPlayback\",\"state\":1}", "BuildWebMediaPlaybackEnvelope(1)");
+    Check(BuildWebMediaPlaybackEnvelope(99) == "{\"type\":\"mediaPlayback\",\"state\":2}", "BuildWebMediaPlaybackEnvelope 夹紧上限");
+}
+
 } // namespace
 } // namespace whaledesk
 
@@ -1095,6 +1177,7 @@ int wmain() {
     TestPerMonitorPerformancePolicy();
     TestAudioDuckingPolicy();
     TestVideoAssetAndSeamlessLoopPolicy();
+    TestWebParameterStoreAndEnvelopes();
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

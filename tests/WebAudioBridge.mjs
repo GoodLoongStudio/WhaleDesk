@@ -222,6 +222,78 @@ Check('13. 帧在退订回调内部退订自己不会跳过其他监听者', () 
   assert.deepEqual(order.slice(3), ['first','third'], 'second is gone on the next frame');
 });
 
+Check('14. WE 兼容 wallpaperRegisterAudioListener 投递 128 维左右对称频谱', () => {
+  const { sandbox, handlers } = makeSandbox();
+  const received = [];
+  sandbox.window.wallpaperRegisterAudioListener(arr => received.push(arr));
+  assert.equal(handlers.length, 1, 'attaches lazily on WE audio registration');
+  const spec = new Array(16).fill(0).map((_, i) => i / 15);
+  handlers[0][1]({ data: frame({ spectrum: spec }) });
+  assert.equal(received.length, 1);
+  assert.equal(received[0].length, 128, '128 bins (64L + 64R)');
+  assert.equal(received[0][0], 0);
+  assert.equal(received[0][63], 1);
+  assert.equal(received[0][64], 0, 'right channel mirrors left');
+  assert.equal(received[0][127], 1);
+  for (const v of received[0]) assert.ok(v >= 0 && v <= 1 && Number.isFinite(v));
+});
+
+Check('15. WE 兼容 wallpaperPropertyListener.applyUserProperties 与 applyGeneralProperties', () => {
+  const { sandbox, handlers } = makeSandbox();
+  const userProps = [];
+  const generalProps = [];
+  sandbox.window.wallpaperPropertyListener = {
+    applyUserProperties(props) { userProps.push(props); },
+    applyGeneralProperties(props) { generalProps.push(props); }
+  };
+  assert.equal(handlers.length, 1, 'attaches lazily when propertyListener is assigned');
+  handlers[0][1]({ data: { type: 'properties', properties: { speed: { value: 2.5 }, glow: { value: true } } } });
+  handlers[0][1]({ data: { type: 'generalProperties', properties: { fps: 60 } } });
+  assert.equal(userProps.length, 1);
+  assert.equal(userProps[0].speed.value, 2.5);
+  assert.equal(userProps[0].glow.value, true);
+  assert.equal(generalProps.length, 1);
+  assert.equal(generalProps[0].fps, 60);
+});
+
+Check('16. WE 兼容 wallpaperPropertyListener.setPaused', () => {
+  const { sandbox, handlers } = makeSandbox();
+  const pausedLog = [];
+  sandbox.window.wallpaperPropertyListener = {
+    setPaused(isPaused) { pausedLog.push(isPaused); }
+  };
+  handlers[0][1]({ data: { type: 'paused', paused: true } });
+  handlers[0][1]({ data: { type: 'paused', paused: false } });
+  handlers[0][1]({ data: { type: 'paused', paused: 'yes' } });
+  assert.deepEqual(pausedLog, [true, false, false]);
+});
+
+Check('17. WE 兼容媒体信息与播放状态监听', () => {
+  const { sandbox, handlers } = makeSandbox();
+  const mediaProps = [];
+  const mediaStates = [];
+  assert.equal(sandbox.window.wallpaperMediaIntegration.PLAYBACK_STOPPED, 0);
+  assert.equal(sandbox.window.wallpaperMediaIntegration.PLAYBACK_PLAYING, 1);
+  assert.equal(sandbox.window.wallpaperMediaIntegration.PLAYBACK_PAUSED, 2);
+  sandbox.window.wallpaperRegisterMediaPropertiesListener(e => mediaProps.push(e));
+  sandbox.window.wallpaperRegisterMediaPlaybackListener(e => mediaStates.push(e));
+  handlers[0][1]({ data: { type: 'mediaProperties', properties: { title: 'Song', artist: 'Band' } } });
+  handlers[0][1]({ data: { type: 'mediaPlayback', state: 1 } });
+  assert.equal(mediaProps.length, 1);
+  assert.equal(mediaProps[0].title, 'Song');
+  assert.equal(mediaStates.length, 1);
+  assert.equal(mediaStates[0].state, 1);
+});
+
+Check('18. WE 兼容监听注册拒绝非函数参数且不污染 window.wallpaper 闭集', () => {
+  const { sandbox } = makeSandbox();
+  assert.throws(() => sandbox.window.wallpaperRegisterAudioListener('nope'), TypeError);
+  assert.throws(() => sandbox.window.wallpaperRegisterMediaPropertiesListener(123), TypeError);
+  assert.throws(() => sandbox.window.wallpaperRegisterMediaPlaybackListener(null), TypeError);
+  const keys = Object.keys(sandbox.window.wallpaper).sort();
+  assert.deepEqual(keys, ['__whaledeskBridge','bandCount','registerAudioListener','spectrumCount','version'].sort());
+});
+
 console.log(`\n${failures ? 'SOME CHECKS FAILED' : 'ALL CHECKS PASSED'} (${failures} failure(s)) ` +
             `node=${process.version} platform=${process.platform}/${process.arch}`);
 process.exit(failures ? 1 : 0);

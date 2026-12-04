@@ -30,7 +30,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | `transform` | 是 | 是 | 是 | 是 | 是（本轮补） | 两后端一致；`cornerRadius` 只有 D2D 一份实现（`WhaleSceneD2DRenderer.cpp` 的 `maxCornerRadius` 计算，:657-661） |
 | `spriteRenderer` | 是 | 是（多实例，仅 `normal` 混合，支持 `clipRect`） | 是（多实例，支持 `normal`/`additive`/`multiply`/`screen` 混合、`t1` `maskTexture` 遮罩、`clipRect` Scissor 裁切与 2.5D 精灵特效 `depthParallax`/`waterFlow`/`ripple`/`foliageSway`；`WhaleSceneSpriteOrder.h` + `WhaleSpriteBlendMode.h` + `WhaleSpriteMaskPolicy.h` + `WhaleSpriteEffectPolicy.h` + `WhaleSceneD3D11Renderer.cpp`） | 是 | 是 | D3D11 `cornerRadius` 缺失 |
 | `textRenderer` | 是 | 是（`{{data.path}}` 模板 + `asset.font`） | 是（支持节点 Transform、对齐/字重/`clipRect` 与 `asset.font`；`WhaleDWritePackageFonts.h` + `WhaleSceneD3D11Renderer.cpp`） | 是 | 是（本轮补） | 模板数据绑定暂在 D2D 主链，D3D11 文字侧待后续接入宿主数据快照 |
-| `videoRenderer` | 是 | **否** | **否** | 否 | 是（现在教成"不要用"） | 声明即通过校验但零像素；视频壁纸走壁纸库的媒体文件路径。此前 Skill 把它教成"单轨循环"，照那样生成的产物预览与桌面都是空白 |
+| `videoRenderer` | 是 | **否**（显式报缺口） | 是（D3D11 Media Foundation `IMFSourceReader` 逐帧解码动态纹理，完整支持 Transform/混合/遮罩/裁切/特效/后处理；`WhaleD3D11VideoTexture.h` + `WhaleVideoAssetPolicy.h`） | 是 | 阶段 5 补充 | D2D 显式拒绝并由宿主自动路由至 D3D11 |
 | `material` | 是 | 否 | 否 | 否 | 否 | 材质是顶层资源，本 kind 无数据 |
 | `particleSystem` | 是 | 否（分析型粒子除外） | 是（模拟型） | 是 | 是（本轮补） | 该 kind 只用于把包路由到 D3D11（`IndependentWallpaperHost.cpp` 的 `CanonicalSceneUsesGpu`，:55-77） |
 | `animator` | 是 | 否 | 否 | 否 | 否 | 动画数据在顶层 `animations[]`，该 kind 无数据 |
@@ -101,7 +101,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | DESK-01 | 三官方壁纸均以 `scene.json` 为入口且能通过 load→deserialize→validate→initialize；正式运行、视觉、多屏与性能仍待真机 | `BuiltinWallpaperPackages.cpp` 测试、`assets/wallpapers/*/manifest.json` |
 | DESK-03 | 指针归属/归一化/事件边沿接线存在，且声明即关闭 click-through | `IndependentWallpaperHost.cpp:363-423`、`PointerAttribution.cpp` 测试 |
 | DESK-04 | WASAPI 采集→FFT→频段→InputBus 接线存在；设备切换/恢复待真机 | `WhaleWallpaperAudioTap.cpp`、`AudioIngress.cpp`/`InputBusPublisher.cpp` 测试 |
-| DESK-05 | Web 音频推帧接线存在（页面侧 shim 与 C++ 信封有对等测试） | `WallpaperWebAudioBridge.js:62-133`、`WebAudioEnvelopeParity.mjs` |
+| DESK-05 | Web 音频推帧与 WE 兼容只读桥接线存在（支持 128 维立体声频谱、用户参数热推、`setPaused` 与媒体回调，页面侧 shim 与 C++ 信封有对等测试） | `WallpaperWebAudioBridge.js:75-172`、`WhaleWebParameterStore.h`、`WebAudioEnvelopeParity.mjs` |
 | CCA 旧状态 | 13/15 项为"部分实现"，`CCA-00/CCA-12` 未完成；文档自述与代码一致 | `docs/CONTENT_CREATOR_AGENT_PLAN.md` 逐条与本轮代码核对 |
 
 ## 6. 本轮登记缺陷

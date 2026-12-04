@@ -107,4 +107,15 @@ inline std::string BuildAudioBridgeEnvelope(const content::inputbus::AudioSpectr
     return json.str();
 }
 
+// WE-C5: Pause/resume state notification for window.wallpaperPropertyListener.setPaused.
+inline std::string BuildWebPausedEnvelope(bool paused) {
+    return paused ? "{\"type\":\"paused\",\"paused\":true}" : "{\"type\":\"paused\",\"paused\":false}";
+}
+
+// WE-C5: System media playback state notification (0=stopped, 1=playing, 2=paused).
+inline std::string BuildWebMediaPlaybackEnvelope(int state) {
+    const int clamped = state < 0 ? 0 : (state > 2 ? 2 : state);
+    return "{\"type\":\"mediaPlayback\",\"state\":" + std::to_string(clamped) + "}";
+}
+
 } // namespace whaledesk::wallpaper

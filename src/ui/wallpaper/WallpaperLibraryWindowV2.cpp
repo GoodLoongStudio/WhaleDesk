@@ -5,6 +5,7 @@
 #include "whaledesk/LibraryFilterChipLayout.h"
 #include "whaledesk/ContentWidgetSettingsDialog.h"
 #include "whaledesk/NativeWidgetSettingsDialog.h"
+#include "whaledesk/WhaleWebParameterDialog.h"
 #include "whaledesk/WidgetSettings.h"
 #include "whaledesk/DesktopAiSettingsPage.h"
 #include "whaledesk/DesktopControlService.h"
@@ -101,6 +102,7 @@ constexpr UINT kMenuImportWeb = 6202;
 constexpr UINT kMenuApply = 6210;
 constexpr UINT kMenuFavorite = 6211;
 constexpr UINT kMenuRemove = 6212;
+constexpr UINT kMenuWebParameters = 6213;
 constexpr UINT kMenuWidgetGlassClock = 6220;
 constexpr UINT kMenuWidgetTodayTasks = 6221;
 // D-2:预览缩略图与桌面卡片用同一个行数上限,否则两处会显示不同的待办条数。
@@ -1656,10 +1658,21 @@ struct WallpaperLibraryWindow::Impl {
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, SourceMissing(*selected) ? MF_STRING | MF_GRAYED : MF_STRING, kMenuApply, L"应用到桌面");
         AppendMenuW(menu, MF_STRING, kMenuFavorite, selected->favorite ? L"取消收藏" : L"收藏");
+        if (selected->kind == LibraryWallpaperKind::Web)
+            AppendMenuW(menu, MF_STRING, kMenuWebParameters, L"参数设置...");
         if (selected->kind != LibraryWallpaperKind::Scene)
             AppendMenuW(menu, MF_STRING, kMenuRemove, L"移出库");
         TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN, screenPoint.x, screenPoint.y, 0, window, nullptr);
         DestroyMenu(menu);
+    }
+
+    void ConfigureWebWallpaper() {
+        const auto selected = SelectedWallpaper();
+        if (!selected || selected->kind != LibraryWallpaperKind::Web) return;
+        std::wstring message;
+        ShowWebWallpaperParameterDialog(
+            instance, window, selected->title, selected->source, selected->id, &message);
+        if (!message.empty()) SetStatus(message);
     }
 
     void Layout() {
@@ -2138,6 +2151,7 @@ struct WallpaperLibraryWindow::Impl {
             else if (id == kMenuImportWeb) self->ShowWebBar();
             else if (id == kMenuApply) self->ApplySelected();
             else if (id == kMenuFavorite) self->ToggleFavorite();
+            else if (id == kMenuWebParameters) self->ConfigureWebWallpaper();
             else if (id == kMenuRemove) self->RemoveSelected();
             else if (id == kMenuWidgetGlassClock) self->CreateWidgetPreset(desktop::WidgetFixedPreset::GlassClock);
             else if (id == kMenuWidgetTodayTasks) self->CreateWidgetPreset(desktop::WidgetFixedPreset::TodayTasks);

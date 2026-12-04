@@ -5,6 +5,7 @@
 #include "whaledesk/NativeWidgetSettingsDialog.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/WallpaperWebAudioEnvelope.h"
+#include "whaledesk/WhaleWebParameterStore.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -20,6 +21,7 @@
 #include <cwctype>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -204,6 +206,36 @@ bool SupportedSource(const std::wstring& source) {
     std::error_code ec;
     const fs::path path(source);
     return IsHtmlFile(path) && fs::exists(path, ec) && fs::is_regular_file(path, ec);
+}
+
+bool ReadUtf8TextFile(const fs::path& path, std::string* out) {
+    if (!out || path.empty()) return false;
+    std::ifstream input(path, std::ios::binary);
+    if (!input) return false;
+    std::string data((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    if (!input && !input.eof()) return false;
+    *out = std::move(data);
+    return true;
+}
+
+fs::path FindWebParameterSchemaPath(const std::wstring& source) {
+    if (source.empty() || !HttpsOrigin(source).empty()) return {};
+    std::error_code ec;
+    const fs::path htmlPath(source);
+    if (!fs::exists(htmlPath, ec) || !fs::is_regular_file(htmlPath, ec)) return {};
+    const fs::path dir = htmlPath.parent_path();
+    const fs::path whaleSchema = dir / L"parameters.json";
+    if (fs::exists(whaleSchema, ec) && fs::is_regular_file(whaleSchema, ec)) return whaleSchema;
+    const fs::path weSchema = dir / L"project.json";
+    if (fs::exists(weSchema, ec) && fs::is_regular_file(weSchema, ec)) return weSchema;
+    return {};
+}
+
+fs::path ResolveWebParameterOverridesPath(std::wstring_view itemId, std::wstring_view fallbackToken) {
+    const fs::path stateRoot = paths::StateRoot();
+    if (stateRoot.empty()) return {};
+    const std::wstring key = SanitizeWebParamFileKey(itemId.empty() ? fallbackToken : itemId);
+    return stateRoot / L"web-params" / (key + L".json");
 }
 
 class WebDesktopSurfaceChild {
@@ -427,14 +459,15 @@ private:
     // static is required, not decoration: a non-static constexpr data member is
     // ill-formed C++, and this bridge script is the same for every instance.
     static constexpr std::string_view kWebAudioBridgeScript = R"MDWBRIDGE(
-// WhaleDesK web wallpaper audio bridge.
+// WhaleDesK web wallpaper audio & Wallpaper Engine compatibility bridge.
 //
 // Injected into every web wallpaper by WebDesktopSurfaceChild. Hand-authored web
 // content is the only consumer: the AI/skill authoring path never produces web
-// content, so this API exists for users writing their own HTML.
+// content, so this API exists for users writing their own HTML or running
+// Wallpaper Engine compatible web wallpapers.
 //
 // The contract is deliberately one-directional and closed:
-//   * host -> page: audio frames, and nothing else
+//   * host -> page: audio frames, user properties, pause state, and media metadata
 //   * page -> host: nothing. The page cannot ask the host to do anything.
 //
 // That is not a limitation of WebView2, it is the security posture: the web surface
@@ -457,18 +490,16 @@ private:
   var BRIDGE_VERSION = 1;
   var BAND_COUNT = 5;
   var SPECTRUM_COUNT = 16;
+  var WE_STEREO_COUNT = 128;
 
   var listeners = [];
+  var weAudioListeners = [];
+  var mediaPropListeners = [];
+  var mediaPlaybackListeners = [];
+  var propertyListener = null;
   var attached = false;
 
   // Clamp into [0, 1] and treat anything that is not a finite number as silence.
-  //
-  // This deliberately coerces rather than rejects. The division of responsibility is:
-  // the host guarantees every value is finite (covered by the analyzer's own tests),
-  // and this shim guarantees the documented *shape* so author code can rely on it
-  // without defensive checks. An earlier version tried to reject a non-finite value
-  // here, but because unit() already returned 0 the rejection was unreachable dead
-  // code — it read as validation while doing coercion.
   function unit(value) {
     if (typeof value !== "number" || !isFinite(value)) return 0;
     if (value < 0) return 0;
@@ -485,9 +516,25 @@ private:
     return out;
   }
 
+  // Upsample 16-bin spectrum to Wallpaper Engine's standard 128-bin [L0..63, R0..63] layout.
+  function expandStereo128(spectrum16) {
+    var out = new Array(WE_STEREO_COUNT);
+    var half = 64;
+    var maxSrc = spectrum16.length - 1;
+    for (var i = 0; i < half; ++i) {
+      var pos = (i / (half - 1)) * maxSrc;
+      var lo = pos | 0;
+      var hi = lo < maxSrc ? lo + 1 : maxSrc;
+      var frac = pos - lo;
+      var val = unit(spectrum16[lo] * (1 - frac) + spectrum16[hi] * frac);
+      out[i] = val;
+      out[half + i] = val;
+    }
+    return out;
+  }
+
   // Normalise a raw host frame into the documented shape. Returns null when the
-  // frame is not an audio frame at all, which the caller treats as "drop silently":
-  // the host may legitimately send other message types on the same transport later.
+  // frame is not an audio frame at all, which the caller treats as "drop silently".
   function normalizeFrame(data) {
     if (!data || typeof data !== "object") return null;
     if (data.type !== "audio") return null;
@@ -503,26 +550,86 @@ private:
       level: unit(raw.level),
       bands: bands,
       spectrum: spectrum,
-      // `beat` is a single-frame edge, not a level. Coercing with !! keeps a stray
-      // truthy value from being read as a level.
       beat: raw.beat === true
     };
   }
 
-  function onMessage(event) {
-    var frame = normalizeFrame(event && event.data);
-    if (!frame) return;
-    // Copy before iterating: a listener may unregister itself or another, and
-    // mutating the array mid-loop would skip a subscription.
+  function dispatchAudio(frame) {
     var snapshot = listeners.slice();
     for (var i = 0; i < snapshot.length; ++i) {
       try {
         snapshot[i](frame);
       } catch (error) {
-        // One broken listener must not stop the others, and must not surface as an
-        // unhandled error that WebView2 would report as a page failure.
+        // Isolate broken author listeners.
       }
     }
+    if (weAudioListeners.length > 0) {
+      var stereo = expandStereo128(frame.spectrum);
+      var weSnap = weAudioListeners.slice();
+      for (var j = 0; j < weSnap.length; ++j) {
+        try {
+          weSnap[j](stereo.slice());
+        } catch (error) {
+          // Isolate broken author listeners.
+        }
+      }
+    }
+  }
+
+  function dispatchNonAudio(data) {
+    if (!data || typeof data !== "object") return;
+    if (data.type === "properties" && data.properties && typeof data.properties === "object") {
+      if (propertyListener && typeof propertyListener.applyUserProperties === "function") {
+        try {
+          propertyListener.applyUserProperties(data.properties);
+        } catch (error) {}
+      }
+      return;
+    }
+    if (data.type === "generalProperties" && data.properties && typeof data.properties === "object") {
+      if (propertyListener && typeof propertyListener.applyGeneralProperties === "function") {
+        try {
+          propertyListener.applyGeneralProperties(data.properties);
+        } catch (error) {}
+      }
+      return;
+    }
+    if (data.type === "paused") {
+      if (propertyListener && typeof propertyListener.setPaused === "function") {
+        try {
+          propertyListener.setPaused(data.paused === true);
+        } catch (error) {}
+      }
+      return;
+    }
+    if (data.type === "mediaProperties" && data.properties && typeof data.properties === "object") {
+      var propSnap = mediaPropListeners.slice();
+      for (var i = 0; i < propSnap.length; ++i) {
+        try {
+          propSnap[i](data.properties);
+        } catch (error) {}
+      }
+      return;
+    }
+    if (data.type === "mediaPlayback") {
+      var state = typeof data.state === "number" && isFinite(data.state) ? data.state : 0;
+      var playSnap = mediaPlaybackListeners.slice();
+      for (var k = 0; k < playSnap.length; ++k) {
+        try {
+          playSnap[k]({ state: state });
+        } catch (error) {}
+      }
+    }
+  }
+
+  function onMessage(event) {
+    var data = event && event.data;
+    var frame = normalizeFrame(data);
+    if (frame) {
+      dispatchAudio(frame);
+      return;
+    }
+    dispatchNonAudio(data);
   }
 
   function attach() {
@@ -538,7 +645,6 @@ private:
       throw new TypeError("wallpaper.registerAudioListener expects a function");
     }
     if (listeners.indexOf(listener) !== -1) {
-      // Registering the same function twice would deliver each frame twice.
       return function () {};
     }
     listeners.push(listener);
@@ -553,6 +659,36 @@ private:
     };
   }
 
+  function registerWeAudioListener(listener) {
+    if (typeof listener !== "function") {
+      throw new TypeError("wallpaperRegisterAudioListener expects a function");
+    }
+    if (weAudioListeners.indexOf(listener) === -1) {
+      weAudioListeners.push(listener);
+    }
+    attach();
+  }
+
+  function registerMediaPropertiesListener(listener) {
+    if (typeof listener !== "function") {
+      throw new TypeError("wallpaperRegisterMediaPropertiesListener expects a function");
+    }
+    if (mediaPropListeners.indexOf(listener) === -1) {
+      mediaPropListeners.push(listener);
+    }
+    attach();
+  }
+
+  function registerMediaPlaybackListener(listener) {
+    if (typeof listener !== "function") {
+      throw new TypeError("wallpaperRegisterMediaPlaybackListener expects a function");
+    }
+    if (mediaPlaybackListeners.indexOf(listener) === -1) {
+      mediaPlaybackListeners.push(listener);
+    }
+    attach();
+  }
+
   window.wallpaper = {
     __whaledeskBridge: true,
     version: BRIDGE_VERSION,
@@ -560,12 +696,33 @@ private:
     spectrumCount: SPECTRUM_COUNT,
     registerAudioListener: registerAudioListener
   };
+
+  // Wallpaper Engine compatible read-only globals (WE-C5).
+  window.wallpaperRegisterAudioListener = registerWeAudioListener;
+  window.wallpaperRegisterMediaPropertiesListener = registerMediaPropertiesListener;
+  window.wallpaperRegisterMediaPlaybackListener = registerMediaPlaybackListener;
+  window.wallpaperMediaIntegration = {
+    PLAYBACK_STOPPED: 0,
+    PLAYBACK_PLAYING: 1,
+    PLAYBACK_PAUSED: 2
+  };
+
+  if (typeof Object !== "undefined" && typeof Object.defineProperty === "function") {
+    if (window.wallpaperPropertyListener && typeof window.wallpaperPropertyListener === "object") {
+      propertyListener = window.wallpaperPropertyListener;
+    }
+    Object.defineProperty(window, "wallpaperPropertyListener", {
+      configurable: true,
+      enumerable: true,
+      get: function () { return propertyListener; },
+      set: function (value) {
+        propertyListener = value && typeof value === "object" ? value : null;
+        if (propertyListener) attach();
+      }
+    });
+  }
 })();
-
-
-
-
-    )MDWBRIDGE";
+)MDWBRIDGE";
 
     // Runs before any script the page defines, so window.wallpaper exists by the
     // time authored code looks for it. Failure is non-fatal: a page that never
@@ -631,6 +788,7 @@ private:
                     navigationReady_ = true;
                     SetReadyProperty(kWebSurfaceNavigationReadyProperty, true);
                     if (controller_) controller_->put_IsVisible(TRUE);
+                    PushWebUserProperties();
                     return S_OK;
                 }).Get(), &navigationCompleted);
 
@@ -712,6 +870,8 @@ private:
                                 }
                                 ConfigureSecurity();
                                 InstallAudioBridge();
+                                paramSchemaPath_ = FindWebParameterSchemaPath(options_.source);
+                                paramOverridesPath_ = ResolveWebParameterOverridesPath(options_.itemId, options_.token);
                                 ResizeController();
                                 controller_->put_IsVisible(FALSE);
                                 if (FAILED(webview_->Navigate(target.c_str()))) {
@@ -756,6 +916,58 @@ private:
         audioTap_.Stop();
     }
 
+    void PostEnvelopeUtf8(std::string_view envelope) {
+        if (!webview_ || envelope.empty()) return;
+        const std::wstring wide = Utf8ToWide(envelope);
+        if (!wide.empty()) webview_->PostWebMessageAsJson(wide.c_str());
+    }
+
+    // WE-C5/WE-C6: Loads schema + persisted overrides and pushes them to the page via
+    // window.wallpaperPropertyListener.applyUserProperties.
+    void PushWebUserProperties() {
+        if (!webview_ || paramSchemaPath_.empty()) return;
+        std::string schemaJson;
+        if (!ReadUtf8TextFile(paramSchemaPath_, &schemaJson)) return;
+        WebParameterDocument doc;
+        if (!ParseWebParameterSchema(schemaJson, &doc)) return;
+
+        std::error_code ec;
+        if (!paramOverridesPath_.empty() && fs::exists(paramOverridesPath_, ec)) {
+            std::string overridesJson;
+            if (ReadUtf8TextFile(paramOverridesPath_, &overridesJson)) {
+                ApplyWebParameterOverrides(overridesJson, &doc);
+            }
+            const auto wt = fs::last_write_time(paramOverridesPath_, ec);
+            if (!ec) {
+                lastOverridesWriteTime_ = wt;
+                hasOverridesWriteTime_ = true;
+            }
+        } else {
+            hasOverridesWriteTime_ = false;
+        }
+        PostEnvelopeUtf8(BuildWebPropertiesEnvelopeJson(doc));
+    }
+
+    void PollWebParametersIfChanged() {
+        if (paramSchemaPath_.empty() || paramOverridesPath_.empty()) return;
+        const ULONGLONG now = GetTickCount64();
+        if (now - lastParamPollMs_ < 500) return;
+        lastParamPollMs_ = now;
+
+        std::error_code ec;
+        const bool exists = fs::exists(paramOverridesPath_, ec);
+        if (ec) return;
+        if (exists) {
+            const auto wt = fs::last_write_time(paramOverridesPath_, ec);
+            if (ec) return;
+            if (!hasOverridesWriteTime_ || wt != lastOverridesWriteTime_) {
+                PushWebUserProperties();
+            }
+        } else if (hasOverridesWriteTime_) {
+            PushWebUserProperties();
+        }
+    }
+
     void PumpAudioFrame() {
         // While paused the host has asked this surface to stop doing work, so the frame
         // read and the post are both skipped. What is *not* done here is stopping the
@@ -765,6 +977,7 @@ private:
         // stays open on a paused surface — worth closing, but not by guessing.
         // Tracked in docs/TODO.md under B-6 rather than left implicit in a comment.
         if (paused_ || !webview_ || !hwnd_ || !IsWindow(hwnd_)) return;
+        PollWebParametersIfChanged();
         content::inputbus::AudioSpectrumFrame frame;
         if (!audioTap_.LatestFrame(&frame)) return;
         const std::string envelope = BuildAudioBridgeEnvelope(frame);
@@ -772,13 +985,12 @@ private:
         // rather than emitting something the page would silently drop); skipping it
         // leaves the previous frame's values standing, which is better than a lie.
         if (envelope.empty()) return;
-        const std::wstring wide = Utf8ToWide(envelope);
-        if (wide.empty()) return;
-        webview_->PostWebMessageAsJson(wide.c_str());
+        PostEnvelopeUtf8(envelope);
     }
 
     void Pause() {
         paused_ = true;
+        PostEnvelopeUtf8(BuildWebPausedEnvelope(true));
         if (webview_) {
             ComPtr<ICoreWebView2_3> webview3;
             if (SUCCEEDED(webview_.As(&webview3)) && webview3) {
@@ -797,6 +1009,8 @@ private:
             if (SUCCEEDED(webview_.As(&webview3)) && webview3) webview3->Resume();
         }
         if (controller_ && navigationReady_) controller_->put_IsVisible(TRUE);
+        PostEnvelopeUtf8(BuildWebPausedEnvelope(false));
+        PushWebUserProperties();
     }
 
     HINSTANCE instance_{};
@@ -813,6 +1027,11 @@ private:
     // expecting a frame to arrive from the independent wallpaper host.
     WhaleWallpaperAudioTap audioTap_;
     UINT_PTR audioTimer_{};
+    fs::path paramSchemaPath_;
+    fs::path paramOverridesPath_;
+    fs::file_time_type lastOverridesWriteTime_{};
+    bool hasOverridesWriteTime_{false};
+    ULONGLONG lastParamPollMs_{0};
 };
 
 } // namespace
