@@ -1573,7 +1573,7 @@ struct WallpaperLibraryWindow::Impl {
 
         NativeWidgetPreset preset{};
         if (!ParseNativePreset(current->source.wstring(), &preset) ||
-            WidgetSettingsForPreset(preset).empty()) {
+            desktop::WidgetSettingsForPreset(preset).empty()) {
             SetStatus(L"该原生小组件暂无可编辑的设置。");
             return;
         }
@@ -1596,7 +1596,7 @@ struct WallpaperLibraryWindow::Impl {
         } else if (current && current->kind == DesktopWidgetKind::Native) {
             NativeWidgetPreset preset{};
             hasSettings = ParseNativePreset(current->source.wstring(), &preset) &&
-                          !WidgetSettingsForPreset(preset).empty();
+                          !desktop::WidgetSettingsForPreset(preset).empty();
         }
         if (hasSettings) {
             AppendMenuW(menu, MF_STRING, kMenuWidgetSettings, L"设置…");
