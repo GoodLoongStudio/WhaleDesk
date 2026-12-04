@@ -297,6 +297,7 @@ struct NativeWidgetHostApp {
     HWND messageWindow{};
     bool paused{};
     bool weatherStarted{};
+    FILETIME settingsStamp{};
     NativeWeatherService weatherService;
     // D-2:待办卡片的行模型。放在这里而不是栈上,是因为 PaintSlot 里多处引用它,
     // 而它只在 TodayTasks preset 下被填。
@@ -1434,6 +1435,20 @@ struct NativeWidgetHostApp {
         if (shell.EnsureCurrent(&shellError)) shell.RepairKnownWhaleDesKSurfaces();
         else if (!shellError.empty()) {
             ReportFailure(nullptr, L"NativeWidgetHost z-order repair failed: " + shellError);
+        }
+
+        // 设置可能是在组件库里改的(另一个窗口/进程)。文件没变就不打扰卡片;
+        // 变了就立刻重画,而不是等下一次分钟级刷新。
+        WIN32_FILE_ATTRIBUTE_DATA settingsAttributes{};
+        const auto settingsPath = ::whaledesk::desktop::WidgetSettingsStore().Path();
+        if (!settingsPath.empty() &&
+            GetFileAttributesExW(settingsPath.c_str(), GetFileExInfoStandard, &settingsAttributes) &&
+            CompareFileTime(&settingsAttributes.ftLastWriteTime, &settingsStamp) != 0) {
+            settingsStamp = settingsAttributes.ftLastWriteTime;
+            for (const auto& slot : slots) {
+                if (!slot || !slot->hwnd || !IsWindow(slot->hwnd)) continue;
+                PaintSlot(*slot);
+            }
         }
     }
 
