@@ -135,6 +135,115 @@ float4 WhalePostProcessMain(WhaleVertexOutput input) : SV_Target
 )HLSL";
 }
 
+std::string GodRaysBody() {
+    return R"HLSL(
+float4 WhalePostProcessMain(WhaleVertexOutput input) : SV_Target
+{
+    float4 base = WhaleInputTexture.Sample(WhaleLinearSampler, input.uv);
+    float2 lightPos = float2(0.5, 0.25);
+    float2 delta = (input.uv - lightPos) * (clamp(WhalePostRadius, 0.1, 1.5) / 12.0);
+    float2 sampleUv = input.uv;
+    float illumDecay = 1.0;
+    float decay = 0.92;
+    float threshold = clamp(WhalePostSoftness, 0.0, 0.95);
+    float3 accum = float3(0.0, 0.0, 0.0);
+    [unroll]
+    for (int i = 0; i < 12; ++i)
+    {
+        sampleUv -= delta;
+        float3 s = WhaleInputTexture.Sample(WhaleLinearSampler, saturate(sampleUv)).rgb;
+        float luma = dot(s, float3(0.2126, 0.7152, 0.0722));
+        float weight = smoothstep(threshold, 1.0, luma);
+        accum += s * weight * illumDecay;
+        illumDecay *= decay;
+    }
+    base.rgb += (accum / 12.0) * max(0.0, WhalePostAmount);
+    return base;
+}
+)HLSL";
+}
+
+std::string ChromaticAberrationBody() {
+    return R"HLSL(
+float4 WhalePostProcessMain(WhaleVertexOutput input) : SV_Target
+{
+    float2 fromCenter = input.uv - float2(0.5, 0.5);
+    float radialScale = max(0.0, WhalePostAmount) * 0.03 * (0.2 + max(0.0, WhalePostRadius));
+    float2 offset = fromCenter * radialScale;
+    float r = WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv + offset)).r;
+    float4 center = WhaleInputTexture.Sample(WhaleLinearSampler, input.uv);
+    float b = WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv - offset)).b;
+    return float4(r, center.g, b, center.a);
+}
+)HLSL";
+}
+
+std::string GlitchBody() {
+    return R"HLSL(
+float WhaleGlitchHash(float n)
+{
+    return frac(sin(n * 127.1 + 311.7) * 43758.5453123);
+}
+
+float4 WhalePostProcessMain(WhaleVertexOutput input) : SV_Target
+{
+    float bands = max(4.0, floor(WhalePostRadius * 48.0));
+    float cadence = max(1.0, floor(WhalePostSoftness * 24.0 + 4.0));
+    float tBucket = floor(WhalePostTime * cadence);
+    float row = floor(input.uv.y * bands);
+    float h = WhaleGlitchHash(row + tBucket * 17.0);
+    float trigger = step(0.65, h);
+    float shift = (WhaleGlitchHash(row * 3.7 + tBucket) - 0.5) * 0.12 * max(0.0, WhalePostAmount) * trigger;
+    float2 shiftedUv = saturate(float2(input.uv.x + shift, input.uv.y));
+    float rgbSplit = abs(shift) * 0.5;
+    float r = WhaleInputTexture.Sample(WhaleLinearSampler, saturate(shiftedUv + float2(rgbSplit, 0.0))).r;
+    float4 g = WhaleInputTexture.Sample(WhaleLinearSampler, shiftedUv);
+    float b = WhaleInputTexture.Sample(WhaleLinearSampler, saturate(shiftedUv - float2(rgbSplit, 0.0))).b;
+    return float4(r, g.g, b, g.a);
+}
+)HLSL";
+}
+
+std::string DepthOfFieldBody() {
+    return R"HLSL(
+float4 WhalePostProcessMain(WhaleVertexOutput input) : SV_Target
+{
+    float2 p = input.uv * 2.0 - 1.0;
+    float dist = length(p);
+    float coc = smoothstep(WhalePostRadius, WhalePostRadius + max(WhalePostSoftness, 0.05), dist);
+    float blurPx = coc * max(0.0, WhalePostAmount) * 6.0;
+    float2 stepUv = WhalePostTexelSize * blurPx;
+    float4 sum = WhaleInputTexture.Sample(WhaleLinearSampler, input.uv);
+    sum += WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv + float2( stepUv.x,  0.0)));
+    sum += WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv + float2(-stepUv.x,  0.0)));
+    sum += WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv + float2( 0.0,  stepUv.y)));
+    sum += WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv + float2( 0.0, -stepUv.y)));
+    sum += WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv + float2( stepUv.x,  stepUv.y) * 0.7071));
+    sum += WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv + float2(-stepUv.x,  stepUv.y) * 0.7071));
+    sum += WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv + float2( stepUv.x, -stepUv.y) * 0.7071));
+    sum += WhaleInputTexture.Sample(WhaleLinearSampler, saturate(input.uv + float2(-stepUv.x, -stepUv.y) * 0.7071));
+    return sum / 9.0;
+}
+)HLSL";
+}
+
+std::string ColorGradingBody() {
+    return R"HLSL(
+float4 WhalePostProcessMain(WhaleVertexOutput input) : SV_Target
+{
+    float4 color = WhaleInputTexture.Sample(WhaleLinearSampler, input.uv);
+    float contrast = max(0.0, WhalePostAmount);
+    float warmth = (WhalePostRadius - 0.5) * 0.5;
+    float tint = (WhalePostSoftness - 0.5) * 0.4;
+    float3 graded = (color.rgb - 0.5) * contrast + 0.5;
+    graded.r *= (1.0 + warmth);
+    graded.g *= (1.0 + tint);
+    graded.b *= (1.0 - warmth);
+    return float4(saturate(graded), color.a);
+}
+)HLSL";
+}
+
 } // namespace
 
 std::string WhalePostProcessShaderLibrary::PixelShaderSource(PostProcessEffectKind effect) {
@@ -164,6 +273,21 @@ std::string WhalePostProcessShaderLibrary::PixelShaderSource(PostProcessEffectKi
     case PostProcessEffectKind::BloomCombine:
         source += BloomCombineBody();
         break;
+    case PostProcessEffectKind::GodRays:
+        source += GodRaysBody();
+        break;
+    case PostProcessEffectKind::ChromaticAberration:
+        source += ChromaticAberrationBody();
+        break;
+    case PostProcessEffectKind::Glitch:
+        source += GlitchBody();
+        break;
+    case PostProcessEffectKind::DepthOfField:
+        source += DepthOfFieldBody();
+        break;
+    case PostProcessEffectKind::ColorGrading:
+        source += ColorGradingBody();
+        break;
     }
     return source;
 }
@@ -178,6 +302,11 @@ std::string_view WhalePostProcessShaderLibrary::EffectKey(PostProcessEffectKind 
     case PostProcessEffectKind::BlurVertical: return "blurVertical";
     case PostProcessEffectKind::BloomThreshold: return "bloomThreshold";
     case PostProcessEffectKind::BloomCombine: return "bloomCombine";
+    case PostProcessEffectKind::GodRays: return "godRays";
+    case PostProcessEffectKind::ChromaticAberration: return "chromaticAberration";
+    case PostProcessEffectKind::Glitch: return "glitch";
+    case PostProcessEffectKind::DepthOfField: return "depthOfField";
+    case PostProcessEffectKind::ColorGrading: return "colorGrading";
     }
     return "copy";
 }
@@ -194,6 +323,11 @@ bool WhalePostProcessShaderLibrary::ParseEffectKey(
     else if (key == "blurVertical") *effect = PostProcessEffectKind::BlurVertical;
     else if (key == "bloomThreshold") *effect = PostProcessEffectKind::BloomThreshold;
     else if (key == "bloomCombine") *effect = PostProcessEffectKind::BloomCombine;
+    else if (key == "godRays") *effect = PostProcessEffectKind::GodRays;
+    else if (key == "chromaticAberration") *effect = PostProcessEffectKind::ChromaticAberration;
+    else if (key == "glitch") *effect = PostProcessEffectKind::Glitch;
+    else if (key == "depthOfField") *effect = PostProcessEffectKind::DepthOfField;
+    else if (key == "colorGrading") *effect = PostProcessEffectKind::ColorGrading;
     else return false;
     return true;
 }
@@ -223,6 +357,11 @@ bool WhalePostProcessShaderLibrary::SelfTest() {
         PostProcessEffectKind::BlurVertical,
         PostProcessEffectKind::BloomThreshold,
         PostProcessEffectKind::BloomCombine,
+        PostProcessEffectKind::GodRays,
+        PostProcessEffectKind::ChromaticAberration,
+        PostProcessEffectKind::Glitch,
+        PostProcessEffectKind::DepthOfField,
+        PostProcessEffectKind::ColorGrading,
     };
 
     for (const auto effect : effects) {

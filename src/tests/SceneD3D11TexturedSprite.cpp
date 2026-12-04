@@ -1381,6 +1381,74 @@ int wmain() {
         Step(okDraw, "动态精灵特效在 D3D11 编译并成功渲染");
     }
 
+    // Phase 10 (WE-B5): Extended built-in post-process effects (colorGrading readback +
+    // compile/render verification for godRays, chromaticAberration, glitch, depthOfField).
+    Phase("验证 D3D11 扩展后处理效果(WE-B5: colorGrading / godRays / chromaticAberration / glitch / depthOfField)");
+    renderer.Reset();
+    constexpr std::string_view postFxSceneJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-postfx-web5","kind":"wallpaper","profile":"wallpaper","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[]},
+        {"id":"node://bg","name":"BgGray","parentId":"node://root","enabled":true,"components":[
+          {"id":"component://bg/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0}]},
+          {"id":"component://bg/sprite","kind":"spriteRenderer","properties":[
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"tint","type":"color","default":[0.5,0.5,0.5,1.0]},
+            {"name":"materialId","type":"string","default":"material://white"}]}
+        ]}
+      ],
+      "assets":[],"shaders":[],
+      "materials":[{"id":"material://white","model":"builtin","builtinName":"solidColor","properties":[
+        {"name":"color","type":"color","default":[1.0,1.0,1.0,1.0]}],"textures":[]}],
+      "inputs":[{"id":"input://frame/time","type":"float","default":0.0}],
+      "bindings":[],"animations":[],
+      "postProcesses":[
+        {"id":"postfx://grade","effect":"colorGrading","enabled":true,"amount":1.0,"radius":1.0,"softness":0.5}
+      ]
+    })json";
+
+    const bool wrotePostScene = WriteTextFile(root / L"scene.json", postFxSceneJson);
+    error.clear();
+    const bool postLoaded = wrotePostScene && renderer.Load(root, window, &error);
+    if (!postLoaded && !error.empty()) std::printf("      colorGrading Load 失败: %ls\n", error.c_str());
+    const bool postDrew = postLoaded && renderer.Draw(0.5f, &error);
+    pump();
+    Step(postDrew, "colorGrading 后处理编译并绘制成功");
+
+    pixels.clear();
+    width = 0;
+    height = 0;
+    error.clear();
+    const bool postRead = postDrew && renderer.ReadBackPixels(&pixels, &width, &height, &error);
+    const bool postFramed = postRead && width == kSurfaceSize && height == kSurfaceSize &&
+        pixels.size() == static_cast<std::size_t>(width) * height * 4u;
+    if (postFramed) {
+        const auto [pB, pG, pR, pA] = pixelAt(32, 32);
+        std::printf("      colorGrading gray(128,128,128) -> (%u,%u,%u)\n", pR, pG, pB);
+        Step(pA == 0xFF && pR > 145 && pG > 115 && pG < 140 && pB < 110,
+             "colorGrading(radius=1.0 暖色温) 令中性灰红升蓝降 (R>G>B)");
+    }
+
+    for (const char* fxName : {"godRays", "chromaticAberration", "glitch", "depthOfField"}) {
+        renderer.Reset();
+        std::string fxJson(postFxSceneJson);
+        const auto pos = fxJson.find("\"colorGrading\"");
+        if (pos != std::string::npos) {
+            fxJson.replace(pos, std::strlen("\"colorGrading\""), std::string("\"") + fxName + "\"");
+        }
+        const bool okWrite = WriteTextFile(root / L"scene.json", fxJson);
+        error.clear();
+        const bool okLoad = okWrite && renderer.Load(root, window, &error);
+        const bool okDraw = okLoad && renderer.Draw(0.5f, &error);
+        pump();
+        if (!okDraw && !error.empty()) std::printf("      postfx %s 失败: %ls\n", fxName, error.c_str());
+        Step(okDraw, "扩展后处理在 D3D11 编译并成功渲染");
+    }
+
     Phase("销毁渲染器(离开作用域)");
     Phase("释放 COM 对象(必须在 CoUninitialize 之前)");
     if (window) DestroyWindow(window);

@@ -58,7 +58,7 @@ namespace {
 
 constexpr std::wstring_view kSceneColorResource = L"renderres://scene-color";
 constexpr std::wstring_view kBackbufferResource = L"renderres://backbuffer";
-constexpr std::size_t kPostProcessEffectCount = 8;
+constexpr std::size_t kPostProcessEffectCount = 13;
 constexpr double kPi = 3.14159265358979323846;
 
 bool Fail(std::wstring* error, std::wstring message) {

@@ -158,6 +158,49 @@ int wmain() {
         Check(known == total, "every channel the publisher can write is in the contract");
     }
 
+    std::printf("\n6. 16 段音频频谱发布(WE-B5)\n");
+    {
+        WhaleSceneRuntime rt;
+        std::wstring err;
+        SceneRuntimeDefinition d = MakeScene({});
+        d.inputs.push_back(InputChannelDefinition{std::wstring(ib::kAudioSpectrum), PropertyType::Vec4, Vec4{0.0, 0.0, 0.0, 0.0}});
+        d.inputs.push_back(InputChannelDefinition{ib::AudioSpectrumBinChannel(0), PropertyType::Float, 0.0});
+        d.inputs.push_back(InputChannelDefinition{ib::AudioSpectrumBinChannel(15), PropertyType::Float, 0.0});
+        Check(rt.Initialize(std::move(d), &err), "spectrum scene initializes");
+        InputBusPublisher pub(rt);
+        ib::AudioSpectrumFrame f;
+        for (std::size_t i = 0; i < ib::kSpectrumBins; ++i) f.spectrum[i] = static_cast<double>(i + 1) / 16.0;
+        const auto w = pub.PublishAudio(f);
+        Check(w.any && w.ids.size() == 3, "published spectrum Vec4 + declared bins 0 and 15 only");
+        const auto* specVal = rt.GetInput(ib::kAudioSpectrum);
+        const auto* vec = specVal ? std::get_if<Vec4>(specVal) : nullptr;
+        Check(vec && std::abs(vec->x - 2.5 / 16.0) < 1e-6 && std::abs(vec->w - 14.5 / 16.0) < 1e-6,
+              "Vec4 spectrum carries 4-quadrant averages of 16 bins");
+        const auto* b0 = rt.GetInput(ib::AudioSpectrumBinChannel(0));
+        const auto* b15 = rt.GetInput(ib::AudioSpectrumBinChannel(15));
+        Check(b0 && std::get_if<double>(b0) && std::abs(*std::get_if<double>(b0) - 1.0 / 16.0) < 1e-6,
+              "bin 0 published");
+        Check(b15 && std::get_if<double>(b15) && std::abs(*std::get_if<double>(b15) - 1.0) < 1e-6,
+              "bin 15 published");
+        Check(rt.GetInput(ib::AudioSpectrumBinChannel(7)) == nullptr, "undeclared bin 7 NOT written");
+    }
+    {
+        WhaleSceneRuntime rt;
+        std::wstring err;
+        SceneRuntimeDefinition d = MakeScene({});
+        d.inputs.push_back(InputChannelDefinition{std::wstring(ib::kAudioSpectrum), PropertyType::String, std::wstring{}});
+        Check(rt.Initialize(std::move(d), &err), "string spectrum scene initializes");
+        InputBusPublisher pub(rt);
+        ib::AudioSpectrumFrame f;
+        f.spectrum[0] = 0.25;
+        f.spectrum[15] = 0.75;
+        pub.PublishAudio(f);
+        const auto* specVal = rt.GetInput(ib::kAudioSpectrum);
+        const auto* str = specVal ? std::get_if<std::wstring>(specVal) : nullptr;
+        Check(str && str->find(L"0.2500") == 0 && str->find(L"0.7500") != std::wstring::npos,
+              "String spectrum publishes 16 comma-separated values");
+    }
+
     std::printf("\n%s (%d failure(s))\n", failures ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED", failures);
     return failures ? 1 : 0;
 }

@@ -113,6 +113,7 @@ int wmain() {
         {kAudioHighMid, "input://audio/highmid"},
         {kAudioTreble, "input://audio/treble"},
         {kAudioBeat, "input://audio/beat"},
+        {kAudioSpectrum, "input://audio/spectrum"},
         {kPointerX, "input://pointer/x"},
         {kPointerY, "input://pointer/y"},
         {kPointerInside, "input://pointer/inside"},
@@ -158,6 +159,14 @@ int wmain() {
     Check(solid.klass == CapabilityQueryClass::Real, "solidColor 会执行。");
     Check(QueryCapability("material.builtin.gradient").klass == CapabilityQueryClass::Unknown,
           "目录里没有 gradient:写它不会生效,而这一点必须能查出来。");
+    Check(QueryCapability("input://audio/spectrum").klass == CapabilityQueryClass::Real,
+          "input://audio/spectrum 已由 InputBusPublisher 发布。");
+    Check(QueryCapability("postprocess.godRays", BackendBit(ContentBackend::D3D11)).klass == CapabilityQueryClass::Real,
+          "postprocess.godRays 在 D3D11 上真实执行。");
+    Check(QueryCapability("postprocess.godRays", BackendBit(ContentBackend::D2D)).klass == CapabilityQueryClass::BackendUnsupported,
+          "postprocess.godRays 在 D2D 上为后端不支持。");
+    Check(QueryCapability("postprocess.colorGrading", BackendBit(ContentBackend::D3D11)).klass == CapabilityQueryClass::Real,
+          "postprocess.colorGrading 在 D3D11 上真实执行。");
 
     // ---- 6. 创作者工具:不可用那个必须自己说出来 ----
     const auto image = QueryCapability("creator.tool.image_generate");

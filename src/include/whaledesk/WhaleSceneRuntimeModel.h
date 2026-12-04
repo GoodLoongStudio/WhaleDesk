@@ -64,6 +64,11 @@ enum class PostProcessEffectKind {
     BlurVertical,
     BloomThreshold,
     BloomCombine,
+    GodRays,
+    ChromaticAberration,
+    Glitch,
+    DepthOfField,
+    ColorGrading,
 };
 
 enum class AnimationLoopMode {

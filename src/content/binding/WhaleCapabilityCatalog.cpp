@@ -25,7 +25,7 @@ constexpr std::uint32_t kBoth = BackendBit(D2D) | BackendBit(D3D11);
 //
 // `deviceVerified` 一律为 false。目录只描述代码事实,真机签收走 PRO-05 的证据链,
 // 不在这里预先勾上。
-constexpr std::array<CapabilityEntry, 72> kCatalog{{
+constexpr std::array<CapabilityEntry, 77> kCatalog{{
     // ---- 清单能力:manifest.json 的 capabilities[] ----
     {"clock.read", 1, CapabilityCarrier::ManifestCapability, BackendBit(D2D),
      {true, true, true, true, false}, "配 {{time.*}} 数据;时钟按分钟边界刷新",
@@ -48,8 +48,8 @@ constexpr std::array<CapabilityEntry, 72> kCatalog{{
      {true, true, true, true, false}, "position ±1e6,scale ±64,opacity [0,1]", "",
      "父链相乘;两个后端一致"},
     {"scene.spriteRenderer", 1, CapabilityCarrier::SceneComponent, kBoth,
-     {true, true, true, true, false}, "25 MiB/图;cornerRadius 仅 D2D;blendMode 与 maskTexture 仅 D3D11", "asset.image",
-     "双后端支持多精灵与 clipRect 裁切(父节点禁用隐藏子树);D3D11 支持 normal/additive/multiply/screen 混合与 t1 遮罩贴图"},
+     {true, true, true, true, false}, "25 MiB/图;cornerRadius 仅 D2D;blendMode/maskTexture/effect 仅 D3D11", "asset.image",
+     "双后端支持多精灵与 clipRect 裁切(父节点禁用隐藏子树);D3D11 支持 normal/additive/multiply/screen 混合、t1 遮罩贴图与 2.5D 精灵特效(depthParallax/waterFlow/ripple/foliageSway)"},
     {"scene.textRenderer", 1, CapabilityCarrier::SceneComponent, kBoth,
      {true, true, true, true, false}, "fontSize 1..512;支持 {{data.path}} 模板与 fontAsset", "",
      "D2D 与 D3D11 均经 DirectWrite 按节点 Transform、align/verticalAlign、fontWeight、clipRect 与包内 asset.font 渲染"},
@@ -119,9 +119,9 @@ constexpr std::array<CapabilityEntry, 72> kCatalog{{
     {"input://audio/beat", 1, CapabilityCarrier::InputChannel, kBoth,
      {true, true, true, true, false}, "BoolEdge;检测到 onset 的那一帧为真", "",
      "发布器会在 false 帧清除,所以下一次 onset 才是真边沿"},
-    {"input://audio/spectrum", 1, CapabilityCarrier::InputChannel, BackendBit(None),
-     {true, false, false, false, false}, "16 bin", "",
-     "频谱算得出来但从未发布:发布器只写频段/电平/节拍。要么补发布,要么从契约里去掉"},
+    {"input://audio/spectrum", 1, CapabilityCarrier::InputChannel, kBoth,
+     {true, true, true, false, false}, "16 bin(Vec4四段/String16值/Float均值及/0..15单槽)", "",
+     "InputBusPublisher 按场景声明类型发布 16-bin FFT 频谱;AI 创作指引留待阶段 5"},
     {"input://pointer/x", 1, CapabilityCarrier::InputChannel, kBoth,
      {true, true, true, true, false}, "Float01;相对所属显示器", "",
      "位置通道不影响 click-through;D3D11 走私有直读,未经归一化与平滑"},
@@ -169,6 +169,21 @@ constexpr std::array<CapabilityEntry, 72> kCatalog{{
     {"postprocess.bloomCombine", 1, CapabilityCarrier::PostProcessEffect, BackendBit(D3D11),
      {true, true, true, true, false}, "amount", "postprocess.bloomThreshold",
      "真分支:回读阈值那一遍的快照做 aux 输入"},
+    {"postprocess.godRays", 1, CapabilityCarrier::PostProcessEffect, BackendBit(D3D11),
+     {true, true, true, false, false}, "amount, radius, softness", "",
+     "12 抽头径向光柱后处理;AI 创作指引留待阶段 5"},
+    {"postprocess.chromaticAberration", 1, CapabilityCarrier::PostProcessEffect, BackendBit(D3D11),
+     {true, true, true, false, false}, "amount, radius", "",
+     "径向 RGB 色散分离后处理;AI 创作指引留待阶段 5"},
+    {"postprocess.glitch", 1, CapabilityCarrier::PostProcessEffect, BackendBit(D3D11),
+     {true, true, true, false, false}, "amount, radius, softness", "",
+     "时间量化水平扫描线错位与 RGB 分裂;AI 创作指引留待阶段 5"},
+    {"postprocess.depthOfField", 1, CapabilityCarrier::PostProcessEffect, BackendBit(D3D11),
+     {true, true, true, false, false}, "amount, radius, softness", "",
+     "径向景深圆盘模糊;AI 创作指引留待阶段 5"},
+    {"postprocess.colorGrading", 1, CapabilityCarrier::PostProcessEffect, BackendBit(D3D11),
+     {true, true, true, false, false}, "amount(对比度), radius(色温), softness(色调)", "",
+     "对比度/色温/色调调色后处理;AI 创作指引留待阶段 5"},
 
     // ---- 绑定响应曲线 ----
     {"binding.response.linear", 1, CapabilityCarrier::BindingResponse, kBoth,
@@ -231,7 +246,7 @@ constexpr std::array<CapabilityEntry, 72> kCatalog{{
 }};
 
 // 新增一条能力要同时改这个数:它是刻意的摩擦,防止有人只往表里加东西、不改文档导出。
-static_assert(kCatalog.size() == 72, "新增能力必须同步更新文档导出与 Skill,并递增这一处计数");
+static_assert(kCatalog.size() == 77, "新增能力必须同步更新文档导出与 Skill,并递增这一处计数");
 
 } // namespace
 

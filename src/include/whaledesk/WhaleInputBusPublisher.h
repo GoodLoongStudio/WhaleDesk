@@ -3,6 +3,9 @@
 #include "whaledesk/WhaleInputBus.h"
 #include "whaledesk/WhaleSceneRuntime.h"
 
+#include <iomanip>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,6 +40,7 @@ public:
         WriteFloat(written, inputbus::kAudioMid, frame.bands[2]);
         WriteFloat(written, inputbus::kAudioHighMid, frame.bands[3]);
         WriteFloat(written, inputbus::kAudioTreble, frame.bands[4]);
+        PublishSpectrum(written, frame);
         // The beat channel is an edge: writing it true only on the onset frame is
         // what lets AnimationTriggerMode::InputRisingEdge work. Writing a level here
         // instead would make every frame a rising edge after silence.
@@ -92,6 +96,47 @@ private:
         if (runtime_.SetInput(id, value, &error_)) {
             written.ids.emplace_back(std::wstring(id));
             written.any = true;
+        }
+    }
+
+    void PublishSpectrum(Written& written, const inputbus::AudioSpectrumFrame& frame) {
+        if (const auto* declared = runtime_.GetInput(inputbus::kAudioSpectrum)) {
+            bool wrote = false;
+            if (std::holds_alternative<Vec4>(*declared)) {
+                auto avg4 = [&](std::size_t start) {
+                    return 0.25 * (frame.spectrum[start] + frame.spectrum[start + 1] +
+                                   frame.spectrum[start + 2] + frame.spectrum[start + 3]);
+                };
+                wrote = runtime_.SetInput(
+                    inputbus::kAudioSpectrum,
+                    Vec4{avg4(0), avg4(4), avg4(8), avg4(12)},
+                    &error_);
+            } else if (std::holds_alternative<std::wstring>(*declared)) {
+                std::wostringstream ss;
+                ss.imbue(std::locale::classic());
+                ss << std::fixed << std::setprecision(4);
+                for (std::size_t i = 0; i < inputbus::kSpectrumBins; ++i) {
+                    if (i != 0) ss << L',';
+                    ss << frame.spectrum[i];
+                }
+                wrote = runtime_.SetInput(inputbus::kAudioSpectrum, ss.str(), &error_);
+            } else if (std::holds_alternative<double>(*declared)) {
+                double sum = 0.0;
+                for (double v : frame.spectrum) sum += v;
+                wrote = runtime_.SetInput(
+                    inputbus::kAudioSpectrum,
+                    sum / static_cast<double>(inputbus::kSpectrumBins),
+                    &error_);
+            }
+            if (wrote) {
+                written.ids.emplace_back(std::wstring(inputbus::kAudioSpectrum));
+                written.any = true;
+            }
+        }
+
+        for (std::size_t i = 0; i < inputbus::kSpectrumBins; ++i) {
+            const std::wstring binId = inputbus::AudioSpectrumBinChannel(i);
+            WriteFloat(written, binId, frame.spectrum[i]);
         }
     }
 

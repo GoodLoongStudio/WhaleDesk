@@ -50,6 +50,9 @@ inline constexpr std::wstring_view kAudioHighMid = L"input://audio/highmid";
 inline constexpr std::wstring_view kAudioTreble = L"input://audio/treble";
 // Beat detector: true for the single frame on which an onset is detected.
 inline constexpr std::wstring_view kAudioBeat = L"input://audio/beat";
+// 16-bin log-spaced FFT spectrum (published as Vec4 4-quadrant averages, 16-value
+// CSV String, or Float mean; individual bins are also exposed via kAudioSpectrum + "/0..15").
+inline constexpr std::wstring_view kAudioSpectrum = L"input://audio/spectrum";
 
 // Pointer. Positions are monitor-relative in [0, 1] with (0, 0) at the top-left of
 // the monitor the wallpaper occupies, NOT screen coordinates — a wallpaper must not
@@ -81,7 +84,7 @@ inline constexpr std::wstring_view kBoolEdgePointerChannels[] = {kPointerClick, 
 // and are therefore opt-in per wallpaper.
 inline constexpr std::wstring_view kPositionOnlyChannels[] = {
     kAudioLevel, kAudioBass,  kAudioLowMid, kAudioMid,  kAudioHighMid, kAudioTreble,
-    kAudioBeat,  kPointerX,   kPointerY,    kPointerInside,
+    kAudioBeat,  kAudioSpectrum, kPointerX,   kPointerY,    kPointerInside,
     kPointerEnter, kPointerLeave,
     kFrameTimeInput, kEventPulse,
 };
@@ -92,12 +95,41 @@ enum class InputChannelShape {
     Float01,
     BoolState,
     BoolEdge,
+    Spectrum16,
 };
+
+inline std::wstring AudioSpectrumBinChannel(std::size_t binIndex) {
+    return std::wstring(kAudioSpectrum) + L"/" + std::to_wstring(binIndex);
+}
 
 // Returns the declared shape for a channel id, or false when the id is not part of
 // the contract. Anything outside this table is not a channel: a producer must not
 // write it to the InputBus, and a scene that declares it is invalid.
 inline bool ChannelShape(std::wstring_view id, InputChannelShape* shape) {
+    if (id == kAudioSpectrum) {
+        if (shape) *shape = InputChannelShape::Spectrum16;
+        return true;
+    }
+    if (id.size() > kAudioSpectrum.size() + 1 &&
+        id.compare(0, kAudioSpectrum.size(), kAudioSpectrum) == 0 &&
+        id[kAudioSpectrum.size()] == L'/') {
+        const auto suffix = id.substr(kAudioSpectrum.size() + 1);
+        if (!suffix.empty() && suffix.size() <= 2) {
+            std::size_t bin = 0;
+            bool ok = true;
+            for (wchar_t ch : suffix) {
+                if (ch < L'0' || ch > L'9') {
+                    ok = false;
+                    break;
+                }
+                bin = bin * 10u + static_cast<std::size_t>(ch - L'0');
+            }
+            if (ok && (suffix.size() == 1 || suffix[0] != L'0') && bin < 16u) {
+                if (shape) *shape = InputChannelShape::Float01;
+                return true;
+            }
+        }
+    }
     for (const auto channel : kFloat01AudioChannels) {
         if (channel == id) {
             *shape = InputChannelShape::Float01;

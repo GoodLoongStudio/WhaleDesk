@@ -38,6 +38,11 @@ int wmain() {
         Check(ChannelShape(kPointerClick, &shape) && shape == InputChannelShape::BoolEdge, "pointer click is BoolEdge");
         Check(ChannelShape(kPointerDown, &shape) && shape == InputChannelShape::BoolState, "pointer down is BoolState (held), not an edge");
         Check(ChannelShape(kAudioBeat, &shape) && shape == InputChannelShape::BoolEdge, "audio beat is BoolEdge (not Float01)");
+        Check(ChannelShape(kAudioSpectrum, &shape) && shape == InputChannelShape::Spectrum16, "audio spectrum is Spectrum16");
+        Check(ChannelShape(AudioSpectrumBinChannel(0), &shape) && shape == InputChannelShape::Float01, "audio spectrum bin 0 is Float01");
+        Check(ChannelShape(AudioSpectrumBinChannel(15), &shape) && shape == InputChannelShape::Float01, "audio spectrum bin 15 is Float01");
+        Check(!ChannelShape(L"input://audio/spectrum/16", &shape), "audio spectrum bin 16 rejected");
+        Check(!ChannelShape(L"input://audio/spectrum/01", &shape), "leading-zero spectrum bin rejected");
         Check(ChannelShape(kFrameTimeInput, &shape) && shape == InputChannelShape::Float01, "frame time is Float01");
         Check(ChannelShape(kEventPulse, &shape) && shape == InputChannelShape::BoolEdge, "event pulse is BoolEdge");
         Check(!ChannelShape(L"input://audio/nope", &shape), "unknown channel rejected");

@@ -671,6 +671,11 @@ bool ParsePostEffect(std::string_view value, PostProcessEffectKind* effect) noex
     else if (value == "blurVertical") *effect = PostProcessEffectKind::BlurVertical;
     else if (value == "bloomThreshold") *effect = PostProcessEffectKind::BloomThreshold;
     else if (value == "bloomCombine") *effect = PostProcessEffectKind::BloomCombine;
+    else if (value == "godRays") *effect = PostProcessEffectKind::GodRays;
+    else if (value == "chromaticAberration") *effect = PostProcessEffectKind::ChromaticAberration;
+    else if (value == "glitch") *effect = PostProcessEffectKind::Glitch;
+    else if (value == "depthOfField") *effect = PostProcessEffectKind::DepthOfField;
+    else if (value == "colorGrading") *effect = PostProcessEffectKind::ColorGrading;
     else return false;
     return true;
 }
@@ -770,6 +775,11 @@ const char* PostEffectKey(PostProcessEffectKind effect) noexcept {
     case PostProcessEffectKind::BlurVertical: return "blurVertical";
     case PostProcessEffectKind::BloomThreshold: return "bloomThreshold";
     case PostProcessEffectKind::BloomCombine: return "bloomCombine";
+    case PostProcessEffectKind::GodRays: return "godRays";
+    case PostProcessEffectKind::ChromaticAberration: return "chromaticAberration";
+    case PostProcessEffectKind::Glitch: return "glitch";
+    case PostProcessEffectKind::DepthOfField: return "depthOfField";
+    case PostProcessEffectKind::ColorGrading: return "colorGrading";
     }
     return "copy";
 }
