@@ -16,6 +16,38 @@
 | 脚本组件 | `scene.script` | 仍然没有执行器 | 不能。目录里仍是 DeclaredOnly |
 | 场景内视频层 | `scene.videoRenderer` | 仍然没有执行器 | 不能。视频是"组件表面播放"，不是场景图层 |
 
+## 参数：模板 + 自定义
+
+每张原生卡片共用同一套常用参数，它们各自在绘制、命中测试或调度里有一个真实读点：
+
+| 键 | 标签 | 类型 | 默认 | 真的做什么 |
+| --- | --- | --- | --- | --- |
+| `cornerRadius` | 圆角 | 0–64 | 32 | 同时改 D2D 路径与窗口裁剪区域 |
+| `glassTint` | 玻璃浓淡 | 0–100 | 100 | 底色渐变 alpha；分层表面上同时是真的透明 |
+| `showBorder` | 显示描边 | 开关 | 开 | 是否画外圈细亮边 |
+| `showGlow` | 显示高光 | 开关 | 开 | 是否画顶部柔光 |
+| `clickThrough` | 点击穿透 | 开关 | 关 | `WM_NCHITTEST` 返回 `HTTRANSPARENT` |
+| `locked` | 锁定位置 | 开关 | 关 | 锁住后拖动不生效 |
+| `refreshSeconds` | 刷新间隔 | 0–3600 | 0 | 覆盖预设节奏；0 表示按卡片自己的 |
+
+预设专属参数放在“数据”组：时钟 `format`/`showSeconds`、待办 `maxRows`、天气 `unit`、
+日历 `weekStart`、系统监控 `primaryMetric`、行情 `symbol`、网页 `url`、视频 `video`/`loop`/`muted`。
+
+**自定义参数**和模板共用同一个键空间：
+
+- 写模板里已有的键（如 `cornerRadius=6`）等价于在表单里改那一项，立刻生效；
+- 写模板以外的键会被保存、可读，但设置界面会明确标成“本卡片不消费”，
+  并在底部统计“N 条这张卡片不消费”——不假装它改变了画面。
+
+存储格式（`DesktopWidgets\widget-settings.ini`，UTF-16）：
+
+```ini
+[Widget.widget-show-tasks]
+cornerRadius=6
+[Widget.widget-show-tasks.Custom]
+myOwnKey=whatever
+```
+
 ## 配置
 
 每个组件自己的设置写在 `%LOCALAPPDATA%\WhaleDesk\DesktopWidgets\widget-settings.ini` 的 `[Widget.<组件 id>]` 下，也可以直接在卡片上右键选“设置…”：
