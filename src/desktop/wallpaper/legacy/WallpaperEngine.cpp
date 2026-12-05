@@ -27,6 +27,10 @@
 #include "whaledesk/WallpaperWebRuntimeCoordinator.h"
 #include "whaledesk/WhaleAudioDuckingPolicy.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
+#include "whaledesk/WhaleContentDefinitionLoader.h"
+#include "whaledesk/WhaleContentPackage.h"
+#include "whaledesk/WhaleContentPackageManager.h"
+#include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/WhaleSystemSyncBridge.h"
 #include "whaledesk/RuntimeLogger.h"
 
@@ -760,16 +764,76 @@ private:
                                        (item.kind == Kind::Image ? L"Image" : L"Unknown"))));
             whaledesk::log::Info(L"Wallpaper", L"[全局应用壁纸] 覆盖所有屏幕 (Span 模式) -> 壁纸: \"" + item.title + L"\" (id=" + item.id + L", kind=" + std::wstring(kindText) + L")");
             if (!ApplyWallpaperItemToConfig(next, item)) {
-                const std::wstring why = item.kind == Kind::Scene
-                    ? L"“" + item.title + L"”尚没有可用的运行时，未修改当前桌面。"
-                    : L"“" + item.title + L"”这个类型当前不可运行，未修改当前桌面。";
-                libraryError_ = why;
-                whaledesk::log::Error(L"Wallpaper", L"ApplyWallpaperItemToConfig 失败: " + why);
-                RefreshSettings();
-                return why;
+                if (item.kind == Kind::Scene) {
+                    whaledesk::content::ManagedContentPackageInfo managed;
+                    std::wstring resolveError;
+                    whaledesk::content::LoadedWhaleContentPackage loadedPackage;
+                    whaledesk::content::ContentDefinition contentDef;
+                    whaledesk::content::SceneRuntimeDefinition sceneDef;
+                    const bool validContentScene =
+                        whaledesk::content::WhaleContentPackageManager::Resolve(
+                            whaledesk::content::ContentKind::Wallpaper, item.id, &managed, &resolveError) &&
+                        managed.runtime == whaledesk::content::ContentRuntimeKind::Scene &&
+                        whaledesk::content::WhaleContentPackage::Load(
+                            managed.packageRoot, &loadedPackage, &resolveError) &&
+                        whaledesk::content::WhaleContentDefinitionLoader::FromPackage(
+                            loadedPackage, &contentDef, &resolveError) &&
+                        contentDef.kind == whaledesk::content::ContentKind::Wallpaper &&
+                        contentDef.runtime == whaledesk::content::ContentRuntimeKind::Scene &&
+                        whaledesk::content::WhaleSceneSerializer::DeserializePackage(
+                            loadedPackage, &sceneDef, &resolveError);
+                    if (validContentScene) {
+                        topology_ = whaledesk::wallpaper::QueryMonitorTopology();
+                        if (!topology_.Valid() || topology_.monitors.empty()) {
+                            libraryError_ = L"没有可用于分配的显示器。";
+                            whaledesk::log::Error(L"Wallpaper", libraryError_);
+                            RefreshSettings();
+                            return libraryError_;
+                        }
+                        std::size_t assignedCount = 0;
+                        std::wstring assignError;
+                        for (const auto& monitor : topology_.monitors) {
+                            const std::wstring monId = whaledesk::wallpaper::StableMonitorKey(monitor);
+                            const std::wstring friendly = !monitor.friendlyName.empty()
+                                ? monitor.friendlyName
+                                : monitor.deviceName;
+                            if (assignments_.AssignById(monId, item.id, friendly, &assignError)) {
+                                ++assignedCount;
+                            }
+                        }
+                        if (assignedCount == 0) {
+                            libraryError_ = assignError.empty() ? L"显示器分配失败。" : assignError;
+                            whaledesk::log::Error(L"Wallpaper", libraryError_);
+                            RefreshSettings();
+                            return libraryError_;
+                        }
+                        config_.layout = L"independent";
+                        config_.enabled = true;
+                        SaveConfig(config_);
+                        ApplyConfig(config_, false);
+                        whaledesk::log::Info(
+                            L"Wallpaper",
+                            L"Content Scene 已自动分配到所有显示器并切为独立布局: id=" + item.id);
+                    } else {
+                        const std::wstring why = !resolveError.empty()
+                            ? resolveError
+                            : L"“" + item.title + L"”尚没有可用的运行时，未修改当前桌面。";
+                        libraryError_ = why;
+                        whaledesk::log::Error(L"Wallpaper", L"ApplyWallpaperItemToConfig 失败: " + why);
+                        RefreshSettings();
+                        return why;
+                    }
+                } else {
+                    const std::wstring why = L"“" + item.title + L"”这个类型当前不可运行，未修改当前桌面。";
+                    libraryError_ = why;
+                    whaledesk::log::Error(L"Wallpaper", L"ApplyWallpaperItemToConfig 失败: " + why);
+                    RefreshSettings();
+                    return why;
+                }
+            } else {
+                ApplyConfig(next);
+                whaledesk::log::Info(L"Wallpaper", L"已成功全局应用壁纸 \"" + item.title + L"\" (scene=" + next.scene + L")");
             }
-            ApplyConfig(next);
-            whaledesk::log::Info(L"Wallpaper", L"已成功全局应用壁纸 \"" + item.title + L"\" (scene=" + next.scene + L")");
         }
 
         error.clear();

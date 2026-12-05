@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "com.deepseek.whaledesk-intro",
+  "name": "桌面简介",
+  "author": "WhaleDesK Creator",
+  "version": "1.0.0",
+  "kind": "widget",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "parameters": "parameters.json",
+  "capabilities": [],
+  "geometry": {
+    "defaultWidth": 0.25,
+    "defaultHeight": 0.155,
+    "resize": false,
+    "aspectRatio": 2.867
+  }
+}

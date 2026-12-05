@@ -72,69 +72,6 @@ wallpaper::WallpaperLibraryItem ResolveScene(std::wstring_view sceneId) {
     return SceneItem(std::wstring(definition->id), std::wstring(definition->title));
 }
 
-bool NearlyEqual(float a, float b) noexcept {
-    return std::fabs(a - b) <= 0.0005f;
-}
-
-bool MatchesLegacyShowcaseGeometry(
-    const wallpaper::DesktopWidget& widget,
-    wallpaper::NativeWidgetPreset preset) noexcept {
-    switch (preset) {
-    case wallpaper::NativeWidgetPreset::GlassClock:
-        return NearlyEqual(widget.width, 0.30f) && NearlyEqual(widget.height, 0.20f);
-    case wallpaper::NativeWidgetPreset::TodayTasks:
-        return NearlyEqual(widget.width, 0.26f) && NearlyEqual(widget.height, 0.24f);
-    case wallpaper::NativeWidgetPreset::WeatherGlass:
-        return NearlyEqual(widget.width, 0.24f) && NearlyEqual(widget.height, 0.20f);
-    case wallpaper::NativeWidgetPreset::CalendarMonth:
-    case wallpaper::NativeWidgetPreset::BatteryStatus:
-    case wallpaper::NativeWidgetPreset::SystemMeter:
-    case wallpaper::NativeWidgetPreset::DeskPet:
-    case wallpaper::NativeWidgetPreset::NowPlaying:
-    case wallpaper::NativeWidgetPreset::StockQuote:
-    case wallpaper::NativeWidgetPreset::WebPanel:
-    case wallpaper::NativeWidgetPreset::VideoPanel:
-        return false;
-    }
-    return false;
-}
-
-std::vector<wallpaper::DesktopWidget>::iterator FindWidgetTitle(
-    std::vector<wallpaper::DesktopWidget>& widgets,
-    const wchar_t* title) {
-    return std::find_if(widgets.begin(), widgets.end(), [&](const auto& widget) {
-        return _wcsicmp(widget.title.c_str(), title) == 0;
-    });
-}
-
-bool MigrateLegacyShowcaseGeometry(
-    wallpaper::DesktopWidget* widget,
-    wallpaper::NativeWidgetPreset preset,
-    std::wstring* error) {
-    if (!widget || !MatchesLegacyShowcaseGeometry(*widget, preset)) return true;
-    const auto* definition = wallpaper::NativePresetDefinition(preset);
-    if (!definition) return true;
-
-    desktop::WidgetUpdateRequest request;
-    request.id = widget->id;
-    request.width = definition->defaultWidth;
-    request.height = definition->defaultHeight;
-    request.x = std::clamp(widget->x, 0.0f, std::max(0.0f, 1.0f - definition->defaultWidth));
-    request.y = std::clamp(widget->y, 0.0f, std::max(0.0f, 1.0f - definition->defaultHeight));
-
-    const desktop::WidgetService service;
-    const auto updated = service.Update(request);
-    if (!updated.success) {
-        if (error) *error = updated.message;
-        return false;
-    }
-    widget->x = *request.x;
-    widget->y = *request.y;
-    widget->width = definition->defaultWidth;
-    widget->height = definition->defaultHeight;
-    return true;
-}
-
 } // namespace
 
 bool IsStoreDemoScopeEnabled() noexcept {
@@ -171,42 +108,32 @@ desktop::DesktopControlResult EnsureShowcaseWidgets() {
     const auto listed = controller.Refresh(&existing);
     if (!listed.success) return listed;
 
-    struct Needed {
-        desktop::WidgetFixedPreset preset;
-        wallpaper::NativeWidgetPreset nativePreset;
-    };
-    constexpr std::array<Needed, 3> needed{{
-        {desktop::WidgetFixedPreset::GlassClock, wallpaper::NativeWidgetPreset::GlassClock},
-        {desktop::WidgetFixedPreset::TodayTasks, wallpaper::NativeWidgetPreset::TodayTasks},
-        {desktop::WidgetFixedPreset::WeatherGlass, wallpaper::NativeWidgetPreset::WeatherGlass},
-    }};
+    const auto hasIntro = std::any_of(existing.begin(), existing.end(), [](const wallpaper::DesktopWidget& widget) {
+        return _wcsicmp(widget.source.c_str(), L"content:com.deepseek.whaledesk-intro") == 0 ||
+               _wcsicmp(widget.title.c_str(), L"桌面简介") == 0;
+    });
 
-    std::wstring createdTitles;
-    for (const auto& item : needed) {
-        const wchar_t* title = wallpaper::NativePresetTitle(item.nativePreset);
-        auto found = FindWidgetTitle(existing, title);
-        if (found != existing.end()) {
-            std::wstring migrationError;
-            if (!MigrateLegacyShowcaseGeometry(&*found, item.nativePreset, &migrationError)) {
-                return {false, L"更新小组件布局失败：" + migrationError};
-            }
-            continue;
+    if (!hasIntro) {
+        desktop::DesktopControlService service;
+        desktop::ContentWidgetCreateRequest introReq;
+        introReq.definitionId = L"com.deepseek.whaledesk-intro";
+        introReq.title = L"桌面简介";
+        introReq.x = 0.725f;
+        introReq.y = 0.045f;
+        const auto created = service.CreateContentWidget(introReq);
+        if (!created.success) {
+            // 如果尚未随包释放简介小组件，则只开一个基础时钟作为兜底，避免一口气打开全部组件。
+            const auto fallback = controller.CreatePreset(desktop::WidgetFixedPreset::GlassClock, {});
+            if (!fallback.success) return fallback;
         }
-        wallpaper::DesktopWidget created;
-        const auto result = controller.CreatePreset(item.preset, {}, &created);
-        if (!result.success) return result;
-        existing.push_back(created);
-        if (!createdTitles.empty()) createdTitles += L"、";
-        createdTitles += title;
     }
 
     desktop::DesktopControlService service;
     const auto runtime = service.EnsureRuntime();
     if (!runtime.success) {
-        return {false, L"小组件已创建，但桌面运行时未就绪：" + runtime.message};
+        return {false, L"桌面简介组件已创建，但桌面运行时未就绪：" + runtime.message};
     }
-    if (createdTitles.empty()) return {true, L"三款桌面小组件已就绪。"};
-    return {true, L"已创建桌面小组件：" + createdTitles};
+    return {true, L"已开启桌面简介小组件（其余组件可在设置中按需开启）。"};
 }
 
 desktop::DesktopControlResult RunGoldenPath() {
@@ -214,7 +141,7 @@ desktop::DesktopControlResult RunGoldenPath() {
     if (!wallpaper.success) return wallpaper;
     auto widgets = EnsureShowcaseWidgets();
     if (!widgets.success) return widgets;
-    return {true, L"演示桌面已就绪：鲸鱼云境动态壁纸 + 玻璃时钟、今日待办、玻璃天气。按 Alt+Space 可继续和鲸鱼聊天。"};
+    return {true, L"演示桌面已就绪：鲸鱼云境动态壁纸 + 桌面简介组件。按 Alt+Space 可继续和鲸鱼聊天，其余组件可在设置中按需开启。"};
 }
 
 bool TryHandleDemoPrompt(std::wstring_view prompt, std::wstring* reply) {
@@ -304,7 +231,7 @@ void OfferGoldenPath(HWND owner, bool quietStatus) {
         owner,
         L"立即布置演示桌面？\r\n\r\n"
         L"• 应用 鲸鱼云境动态壁纸\r\n"
-        L"• 添加三款小组件（玻璃时钟 / 今日待办 / 玻璃天气）\r\n\r\n"
+        L"• 默认仅开启「桌面简介」卡片（其他组件可在设置中按需开启）\r\n\r\n"
         L"无需 API Key。之后可用 Alt+Space 继续体验。",
         L"鲸鱼 · 一键体验",
         MB_OKCANCEL | MB_ICONINFORMATION | MB_DEFBUTTON1);

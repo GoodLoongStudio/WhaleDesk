@@ -66,6 +66,7 @@ static std::vector<Registered> RegisteredWidgets() {
         {"GlassClock.mdwidget", true},
         {"TodayTasks.mdwidget", true},
         {"WeatherGlass.mdwidget", true},
+        {"WhaleDeskIntro.mdwidget", true},
     };
 }
 

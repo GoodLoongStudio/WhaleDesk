@@ -1,0 +1,255 @@
+{
+  "schema": 1,
+  "id": "scene://whaledesk-intro",
+  "kind": "widget",
+  "profile": "widget",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "WhaleDesK Intro Root",
+      "parentId": "",
+      "enabled": true,
+      "components": []
+    },
+    {
+      "id": "node://card",
+      "name": "Card",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://card/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [0.98, 0.96]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://card/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.94},
+            {"name": "tint", "type": "color", "default": [0.045, 0.145, 0.35, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 22.0},
+            {"name": "materialId", "type": "string", "default": "material://card"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://top-glass",
+      "name": "Top Highlight",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://top-glass/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, -76.0]},
+            {"name": "scale", "type": "vec2", "default": [0.95, 0.28]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://top-glass/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.08},
+            {"name": "tint", "type": "color", "default": [0.76, 0.94, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 18.0},
+            {"name": "materialId", "type": "string", "default": "material://card"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://accent-bar",
+      "name": "Accent Bar",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://accent-bar/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, -36.0]},
+            {"name": "scale", "type": "vec2", "default": [0.90, 0.012]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://accent-bar/sprite",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.65},
+            {"name": "tint", "type": "color", "default": [0.35, 0.88, 1.0, 1.0]},
+            {"name": "cornerRadius", "type": "float", "default": 2.0},
+            {"name": "materialId", "type": "string", "default": "material://card"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://badge",
+      "name": "Badge",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://badge/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [26.0, 18.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 0.92}
+          ]
+        },
+        {
+          "id": "component://badge/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "WHALEDESK · DEEPSEEK 3D"},
+            {"name": "fontSize", "type": "float", "default": 12.0},
+            {"name": "color", "type": "color", "default": [0.46, 0.90, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "left"},
+            {"name": "verticalAlign", "type": "string", "default": "top"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI Variable Text"},
+            {"name": "fontWeight", "type": "int", "default": 700}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://title",
+      "name": "Title",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://title/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [26.0, 38.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://title/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "DeepSeek 大肥鱼智能桌面"},
+            {"name": "fontSize", "type": "float", "default": 22.0},
+            {"name": "color", "type": "color", "default": [0.98, 0.995, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "left"},
+            {"name": "verticalAlign", "type": "string", "default": "top"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI Variable Display"},
+            {"name": "fontWeight", "type": "int", "default": 700}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://body",
+      "name": "Intro Body",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://body/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [26.0, 88.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 0.94}
+          ]
+        },
+        {
+          "id": "component://body/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "• 3D 动态壁纸：实时 D3D11 光影、双星环与粒子雾效\n• 快捷唤醒：Alt + Space 打开鲸鱼 AI 对话与创作工坊\n• 自由定制：壁纸库与组件设置可随时开关与拖拽布局"},
+            {"name": "fontSize", "type": "float", "default": 14.0},
+            {"name": "color", "type": "color", "default": [0.89, 0.95, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "left"},
+            {"name": "verticalAlign", "type": "string", "default": "top"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI Variable Text"},
+            {"name": "fontWeight", "type": "int", "default": 400}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://footer",
+      "name": "Footer",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://footer/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [26.0, 174.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 0.72}
+          ]
+        },
+        {
+          "id": "component://footer/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "默认仅显示此简介卡片 · 其他组件可在设置中按需开启"},
+            {"name": "fontSize", "type": "float", "default": 12.0},
+            {"name": "color", "type": "color", "default": [0.64, 0.86, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0},
+            {"name": "align", "type": "string", "default": "left"},
+            {"name": "verticalAlign", "type": "string", "default": "top"},
+            {"name": "fontFamily", "type": "string", "default": "Segoe UI Variable Text"},
+            {"name": "fontWeight", "type": "int", "default": 500}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://card",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "vertexShaderId": "",
+      "pixelShaderId": "",
+      "properties": [
+        {"name": "color", "type": "color", "default": [1.0, 1.0, 1.0, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [],
+  "bindings": [
+    {
+      "id": "binding://card-opacity",
+      "sourceKind": "parameter",
+      "sourceId": "param://card-opacity",
+      "target": {"componentId": "component://card/sprite", "propertyName": "opacity"},
+      "scale": 1.0,
+      "offset": 0.0
+    }
+  ],
+  "animations": []
+}

@@ -17,6 +17,17 @@ function Test-RuntimeBaseline([string]$dir) {
   return ((Test-Path (Join-Path $dir 'Runtime\Node\node.exe') -PathType Leaf) -and
           (Test-Path (Join-Path $dir 'Goz\goz.exe') -PathType Leaf))
 }
+function Test-DirectoryWritable([string]$dir) {
+  if ([string]::IsNullOrWhiteSpace($dir) -or -not (Test-Path $dir -PathType Container)) { return $false }
+  $probe = Join-Path $dir ('.fastdev-write-' + [Guid]::NewGuid().ToString('N'))
+  try {
+    [System.IO.File]::WriteAllText($probe, '')
+    Remove-Item $probe -Force -ErrorAction SilentlyContinue
+    return $true
+  } catch {
+    return $false
+  }
+}
 function Clean-Dir([string]$d) {
   if ([string]::IsNullOrWhiteSpace($d)) { return '' }
   return $d.Trim().Trim([char]'"').TrimEnd([char]'\', [char]'/')
@@ -25,24 +36,59 @@ $RunRoot = Clean-Dir $RunRoot
 $scriptDir = Clean-Dir $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($scriptDir)) { $scriptDir = Clean-Dir (Get-Location).Path }
 
-$candidates = @()
-foreach ($c in @($RunRoot, $scriptDir)) { if ($c) { $candidates += $c } }
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$explicitBaseline = ($RunRoot -and (Test-RuntimeBaseline $RunRoot))
+
+$userCandidates = @()
+if ($RunRoot) { $userCandidates += $RunRoot }
+if ($scriptDir) { $userCandidates += $scriptDir }
+if ($env:LOCALAPPDATA) {
+  $userCandidates += (Clean-Dir (Join-Path $env:LOCALAPPDATA 'WhaleDeskDev'))
+  $userCandidates += (Clean-Dir (Join-Path $env:LOCALAPPDATA 'Programs\WhaleDesK'))
+}
+
+$regUserCandidates = @()
+$regMachineCandidates = @()
 # NSIS 安装会写卸载注册表项,InstallLocation 是最准的安装目录来源。
-foreach ($hive in @(
-  'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
-  'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
-  'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')) {
+foreach ($hive in @('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')) {
   try {
     Get-ChildItem $hive -ErrorAction SilentlyContinue | ForEach-Object {
       $props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
       if ($props -and (($_.PSChildName -like '*WhaleDesK*') -or ($props.DisplayName -like '*WhaleDesK*'))) {
-        if ($props.InstallLocation) { $candidates += (Clean-Dir $props.InstallLocation) }
+        if ($props.InstallLocation) { $regUserCandidates += (Clean-Dir $props.InstallLocation) }
       }
     }
   } catch {}
 }
-foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:SystemDrive\Program Files", "$env:LOCALAPPDATA\Programs")) {
-  if ($pf) { $candidates += (Clean-Dir (Join-Path $pf 'WhaleDesK')) }
+foreach ($hive in @(
+  'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+  'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+  try {
+    Get-ChildItem $hive -ErrorAction SilentlyContinue | ForEach-Object {
+      $props = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+      if ($props -and (($_.PSChildName -like '*WhaleDesK*') -or ($props.DisplayName -like '*WhaleDesK*'))) {
+        if ($props.InstallLocation) { $regMachineCandidates += (Clean-Dir $props.InstallLocation) }
+      }
+    }
+  } catch {}
+}
+$programFilesCandidates = @()
+foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:SystemDrive\Program Files")) {
+  if ($pf) { $programFilesCandidates += (Clean-Dir (Join-Path $pf 'WhaleDesK')) }
+}
+
+$candidates = @()
+if ($explicitBaseline -or $isAdmin) {
+  $candidates += $userCandidates
+  $candidates += $regMachineCandidates
+  $candidates += $regUserCandidates
+  $candidates += $programFilesCandidates
+} else {
+  # 非管理员优先选择当前用户可直接写入的目录(如 WhaleDeskDev / LocalAppData)，避免无谓触发 UAC。
+  $candidates += $userCandidates
+  $candidates += $regUserCandidates
+  $candidates += $regMachineCandidates
+  $candidates += $programFilesCandidates
 }
 
 $chosen = ''
@@ -57,10 +103,6 @@ if ($chosen) {
   $RunRoot = $chosen
 } elseif (-not $RunRoot) {
   $RunRoot = $scriptDir
-}
-# Program Files 下覆盖产品文件通常需要管理员权限,提前提示。
-if ($RunRoot -like '*Program Files*') {
-  Write-Host '[INFO] 安装目录在 Program Files,若写入失败请右键 .cmd 选"以管理员身份运行"。' -ForegroundColor Yellow
 }
 
 # WhaleDesK x64 增量拉取(Windows 机器无需 VS/CMake)。
@@ -88,16 +130,22 @@ try {
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# 写入 Program Files 需要管理员权限。非管理员时先自动提权重启,被 UAC 拒绝
-# 则给出明确提示 —— 提前拦下比走到 ExtractToFile 才报 Access denied 可操作。
-$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin) {
-  Write-Host '[INFO] 需要管理员权限写入 Program Files，正在请求提权...' -ForegroundColor Yellow
+# 仅当目标目录当前不可写(例如明确指向 Program Files 下的系统安装目录)时才请求提权;
+# 用户目录(如 %LOCALAPPDATA%\WhaleDeskDev)可直接无权限更新，无需 UAC。
+if ((-not $isAdmin) -and (-not (Test-DirectoryWritable $RunRoot))) {
+  Write-Host ("[INFO] 目标目录无直接写入权限 ($RunRoot)，正在请求管理员权限...") -ForegroundColor Yellow
+  $fwdArgs = @('-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+  if ($RunRoot) { $fwdArgs += @('-RunRoot', "`"$RunRoot`"") }
+  if ($Repo -and $Repo -ne 'GoodLoongStudio/WhaleDesk') { $fwdArgs += @('-Repo', "`"$Repo`"") }
+  if ($Token) { $fwdArgs += @('-Token', "`"$Token`"") }
+  if ($Lookback -ne 10) { $fwdArgs += @('-Lookback', "$Lookback") }
+  if ($NoLaunch) { $fwdArgs += '-NoLaunch' }
+  if ($Force) { $fwdArgs += '-Force' }
   try {
-    Start-Process powershell -Verb RunAs -ArgumentList "-ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Wait
-    exit 0
+    $elevated = Start-Process powershell -Verb RunAs -ArgumentList $fwdArgs -Wait -PassThru
+    exit $elevated.ExitCode
   } catch {
-    Write-Host '[FAIL] 需要管理员权限才能写入 Program Files。请右键 .cmd 选“以管理员身份运行”。' -ForegroundColor Red
+    Write-Host ("[FAIL] 无法写入目录 $RunRoot 。如需更新 Program Files，请右键 .cmd 选 '以管理员身份运行'，或把 baseline 放到无需管理员权限的目录(如 $env:LOCALAPPDATA\WhaleDeskDev)。") -ForegroundColor Red
     exit 1
   }
 }
