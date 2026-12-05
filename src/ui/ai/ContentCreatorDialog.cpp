@@ -5,6 +5,7 @@
 #include "whaledesk/CreatorWorkspaceState.h"
 #include "whaledesk/CreationDraftStore.h"
 #include "whaledesk/ContentCreatorDialog.h"
+#include "whaledesk/ContentSkillShare.h"
 
 #include "whaledesk/ConversationPanel.h"
 #include "whaledesk/DesktopControlService.h"
@@ -67,8 +68,9 @@ constexpr int kPromptId = 7802;
 constexpr int kSendId = 7803;
 constexpr int kClearId = 7804;
 constexpr int kHistoryId = 7827;
-constexpr int kSkillListId = 7805;
 constexpr int kSkillTextId = 7806;
+constexpr int kCopySkillPromptId = 7828;
+constexpr int kCopySkillInstallId = 7829;
 constexpr int kPreviewPaneId = 7807;
 constexpr int kPreset1Id = 7810;
 constexpr int kPreset2Id = 7811;
@@ -327,31 +329,6 @@ std::wstring Lower(std::wstring value) {
     return value;
 }
 
-std::wstring SkillField(std::wstring_view markdown, std::wstring_view key) {
-    const std::wstring prefix = std::wstring(key) + L":";
-    std::size_t start = 0;
-    while (start < markdown.size()) {
-        std::size_t end = markdown.find_first_of(L"\r\n", start);
-        if (end == std::wstring_view::npos) end = markdown.size();
-        std::wstring line = Trim(std::wstring(markdown.substr(start, end - start)));
-        if (line.rfind(prefix, 0) == 0) return Trim(line.substr(prefix.size()));
-        start = markdown.find_first_not_of(L"\r\n", end);
-        if (start == std::wstring_view::npos) break;
-    }
-    return {};
-}
-
-std::wstring FormatSkillDetails(std::wstring_view markdown) {
-    const std::wstring name = SkillField(markdown, L"name");
-    const std::wstring description = SkillField(markdown, L"description");
-    std::wstring out;
-    if (!name.empty()) out += L"名称\r\n" + name + L"\r\n\r\n";
-    if (!description.empty()) out += L"能力\r\n" + description + L"\r\n\r\n";
-    out += L"完整规范\r\n";
-    out.append(markdown);
-    return out;
-}
-
 HBITMAP LoadPreviewBitmap(const fs::path& path) {
     std::error_code ec;
     if (path.empty() || !fs::is_regular_file(path, ec)) return nullptr;
@@ -527,22 +504,6 @@ const wchar_t* PackageExtension(ContentCreatorKind kind) noexcept {
     return kind == ContentCreatorKind::Widget ? L".mdwidget" : L".mdwall";
 }
 
-struct SkillItem {
-    const wchar_t* label;
-    const char* name;
-};
-
-constexpr std::array<SkillItem, 3> kWallpaperSkills{{
-    {L"1. 内容包基础 · content-package-basics", "content-package-basics"},
-    {L"2. 壁纸规则 · wallpaper-content", "wallpaper-content"},
-    {L"3. 交付检查 · content-review", "content-review"},
-}};
-constexpr std::array<SkillItem, 3> kWidgetSkills{{
-    {L"1. 内容包基础 · content-package-basics", "content-package-basics"},
-    {L"2. 组件规则 · widget-content", "widget-content"},
-    {L"3. 交付检查 · content-review", "content-review"},
-}};
-
 struct CreatorPreset {
     const wchar_t* label;
     const wchar_t* prompt;
@@ -582,7 +543,8 @@ struct DialogState {
     HWND previewHeading{};
     HWND previewPane{};
     HWND skillHeading{};
-    HWND skillList{};
+    HWND copySkillPrompt{};
+    HWND copySkillInstall{};
     HWND skillDetailHeading{};
     HWND skillText{};
     HWND resultNote{};
@@ -693,9 +655,6 @@ struct DialogState {
         return MulDiv(value, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI);
     }
 
-    const std::array<SkillItem, 3>& Skills() const noexcept {
-        return IsWidget() ? kWidgetSkills : kWallpaperSkills;
-    }
     const std::array<CreatorPreset, 5>& PresetText() const noexcept {
         return IsWidget() ? kWidgetPresets : kWallpaperPresets;
     }
@@ -713,11 +672,13 @@ struct DialogState {
     void ApplyFonts() const {
         if (heading && titleFont) SendMessageW(heading, WM_SETFONT, reinterpret_cast<WPARAM>(titleFont), TRUE);
         for (HWND child : {note, apiProfileCombo, transcript, prompt, send, clear, history, previewHeading,
-                           skillHeading, skillList, skillDetailHeading, skillText,
+                           skillHeading, copySkillPrompt, copySkillInstall, skillText,
                            resultNote, preview, previewPlayPause, previewReload,
                            previewFullscreen, library, apply}) {
             if (child && bodyFont) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(bodyFont), TRUE);
         }
+        if (skillDetailHeading && smallFont)
+            SendMessageW(skillDetailHeading, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont), TRUE);
         for (HWND child : presets)
             if (child && smallFont) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(smallFont), TRUE);
     }
@@ -795,16 +756,21 @@ struct DialogState {
               previewToolbarTop,
               std::max(1, previewW - (previewToolW + previewToolGap) * 3), previewButtonH);
 
-        // Right: Skill chain and readable Skill detail.
-        const int skillListH = compactVertical ? S(84) : S(112);
-        const int skillListTop = bodyTop + sectionHeadingH + S(6);
-        const int detailHeadingTop = skillListTop + skillListH + S(8);
-        const int detailHeadingH = compactVertical ? S(22) : S(26);
+        // Right: External Agent skill sharing (1-click copy + concise guide).
+        const int copyBtnTop = bodyTop + sectionHeadingH + S(6);
+        const int copyBtnH = compactVertical ? S(30) : S(34);
+        const int copyBtnGap = compactHorizontal ? S(6) : S(8);
+        const int copyBtnW = std::max(1, (skillW - copyBtnGap) / 2);
+        const int detailHeadingTop = copyBtnTop + copyBtnH + S(8);
+        const int detailHeadingH = compactVertical ? S(20) : S(22);
         const int detailTop = detailHeadingTop + detailHeadingH + S(4);
         place(skillHeading, skillX, bodyTop, skillW, sectionHeadingH);
-        place(skillList, skillX, skillListTop, skillW, skillListH);
+        place(copySkillPrompt, skillX, copyBtnTop, copyBtnW, copyBtnH);
+        place(copySkillInstall, skillX + copyBtnW + copyBtnGap, copyBtnTop,
+              std::max(1, skillW - copyBtnW - copyBtnGap), copyBtnH);
         place(skillDetailHeading, skillX, detailHeadingTop, skillW, detailHeadingH);
-        place(skillText, skillX, detailTop, skillW, bodyTop + bodyH - detailTop);
+        place(skillText, skillX, detailTop, skillW,
+              std::max(S(60), bodyTop + bodyH - detailTop));
 
         // Bottom composer spans conversation + preview columns.
         const int composerW = leftW + gap + previewW;
@@ -980,8 +946,8 @@ struct DialogState {
     void SetCreatorControlsVisible(bool visible) const {
         const int show = visible ? SW_SHOW : SW_HIDE;
         for (HWND child : {heading, note, apiProfileCombo, transcript, prompt, send, clear,
-                           previewHeading, preview, skillHeading, skillList, skillDetailHeading,
-                           skillText, resultNote, library, apply}) {
+                           previewHeading, preview, skillHeading, copySkillPrompt, copySkillInstall,
+                           skillDetailHeading, skillText, resultNote, library, apply}) {
             if (child) ShowWindow(child, show);
         }
         for (HWND child : presets) if (child) ShowWindow(child, show);
@@ -1292,18 +1258,30 @@ struct DialogState {
     }
 
     void LoadSkill() const {
-        if (!skillList || !skillText) return;
-        LRESULT selected = SendMessageW(skillList, LB_GETCURSEL, 0, 0);
-        if (selected == LB_ERR) selected = 0;
-        if (selected < 0 || static_cast<std::size_t>(selected) >= Skills().size()) return;
-        const auto& skill = Skills()[static_cast<std::size_t>(selected)];
-        const std::string args = std::string("{\"name\":\"") + skill.name + "\"}";
-        const auto result = ExecuteNativeToolRaw("content_skill_get", args);
-        const std::wstring text = result.success
-            ? FormatSkillDetails(result.message)
-            : L"无法读取 Skill：\r\n" + result.message;
+        if (!skillText) return;
+        const std::wstring text = skill_share::CreatorShareCardText(IsWidget());
         SetWindowTextW(skillText, text.c_str());
         SendMessageW(skillText, EM_SETSEL, 0, 0);
+    }
+
+    void CopySkillToClipboard(bool installCommand) const {
+        const std::wstring payload = installCommand
+            ? std::wstring(skill_share::kSkillInstallCommand)
+            : skill_share::ExternalAgentPrompt(IsWidget());
+        const bool copied = skill_share::CopyTextToClipboard(window, payload);
+        if (skillDetailHeading) {
+            SetWindowTextW(
+                skillDetailHeading,
+                copied
+                    ? (installCommand
+                        ? L"✓ 已复制安装命令，可粘贴到终端或 Agent"
+                        : L"✓ 已复制提示词，可直接粘贴给外部 Agent")
+                    : L"剪贴板占用，请在下方框内 Ctrl+C 手动复制");
+        }
+        if (!copied && skillText) {
+            SetFocus(skillText);
+            SendMessageW(skillText, EM_SETSEL, 0, -1);
+        }
     }
 
     void PopulateApiProfiles(bool preserveSelection = false) {
@@ -2504,12 +2482,11 @@ struct DialogState {
             0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | SS_OWNERDRAW | SS_NOTIFY,
             0, 0, 10, 10, window, ControlId(kPreviewPaneId), instance, nullptr);
         skillHeading = label(IsWidget()
-            ? L"当前 Skills · 输出 .mdwidget"
-            : L"当前 Skills · 输出 .mdwall");
-        skillList = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-            0, 0, 10, 10, window, ControlId(kSkillListId), instance, nullptr);
-        skillDetailHeading = label(L"Skill 详情");
+            ? L"外部 Agent · 复制组件 Skill"
+            : L"外部 Agent · 复制壁纸 Skill");
+        copySkillPrompt = button(L"复制 Agent 提示词", kCopySkillPromptId);
+        copySkillInstall = button(L"复制安装命令", kCopySkillInstallId);
+        skillDetailHeading = label(L"粘贴给 Claude / Codex / Cursor / Antigravity / Cindy");
         skillText = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
             0, 0, 10, 10, window, ControlId(kSkillTextId), instance, nullptr);
@@ -2529,11 +2506,9 @@ struct DialogState {
         EnableWindow(library, FALSE);
         EnableWindow(apply, FALSE);
 
-        for (const auto& item : Skills())
-            SendMessageW(skillList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item.label));
-        SendMessageW(skillList, LB_SETCURSEL, 0, 0);
         ApplyFonts();
         Layout();
+        LoadSkill();
 
         // WM_CREATE owns only cheap Win32 control construction. API profile I/O,
         // conversation restore, and Skill tool loading are deliberately deferred
@@ -2549,7 +2524,7 @@ struct DialogState {
             heading && note && apiProfileCombo && transcript && prompt &&
             send && history && clear && previewHeading && previewPane &&
             previewPlayPause && previewReload && previewFullscreen &&
-            skillList && skillText;
+            copySkillPrompt && copySkillInstall && skillText;
         if (!created) {
             std::wstring missing;
             const auto mark = [&](HWND child, const wchar_t* name) {
@@ -2570,7 +2545,8 @@ struct DialogState {
             mark(previewPlayPause, L"previewPlayPause");
             mark(previewReload, L"previewReload");
             mark(previewFullscreen, L"previewFullscreen");
-            mark(skillList, L"skillList");
+            mark(copySkillPrompt, L"copySkillPrompt");
+            mark(copySkillInstall, L"copySkillInstall");
             mark(skillText, L"skillText");
             whaledesk::log::Error(
                 L"CreatorWindow",
@@ -2745,7 +2721,14 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             return 0;
         }
         if (id == kApiProfileId && HIWORD(wParam) == CBN_SELCHANGE) { state->SelectApiProfile(); return 0; }
-        if (id == kSkillListId && HIWORD(wParam) == LBN_SELCHANGE) { state->LoadSkill(); return 0; }
+        if (id == kCopySkillPromptId && HIWORD(wParam) == BN_CLICKED) {
+            state->CopySkillToClipboard(false);
+            return 0;
+        }
+        if (id == kCopySkillInstallId && HIWORD(wParam) == BN_CLICKED) {
+            state->CopySkillToClipboard(true);
+            return 0;
+        }
         if (id >= kPreset1Id && id <= kPreset5Id && HIWORD(wParam) == BN_CLICKED) {
             SetWindowTextW(
                 state->prompt,

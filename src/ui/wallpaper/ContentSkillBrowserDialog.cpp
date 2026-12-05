@@ -1,4 +1,5 @@
 #include "whaledesk/ContentSkillBrowserDialog.h"
+#include "whaledesk/ContentSkillShare.h"
 
 #include "whaledesk/ContentCreatorBridge.h"
 #include "whaledesk/NativeTools.h"
@@ -15,26 +16,29 @@ constexpr wchar_t kSkillBrowserWindowClass[] = L"WhaleDesK.Native.ContentSkillBr
 constexpr int kListId = 7601;
 constexpr int kAiId = 7602;
 constexpr int kCloseId = 7603;
+constexpr int kCopyPromptId = 7604;
+constexpr int kCopyInstallId = 7605;
+constexpr int kCopyCurrentId = 7606;
 
 HMENU ControlId(int id) {
     return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id));
 }
 
-struct SkillItem {
-    const wchar_t* label;
-    const char* name;
+enum class SkillBrowserTab {
+    ExternalPrompt,
+    InstallGuide,
+    FullSpec,
 };
 
-constexpr std::array<SkillItem, 3> kWallpaperSkills{{
-    {L"1. 内容包基础 · content-package-basics", "content-package-basics"},
-    {L"2. 壁纸规则 · wallpaper-content", "wallpaper-content"},
-    {L"3. 交付检查 · content-review", "content-review"},
-}};
+struct SkillItem {
+    const wchar_t* label;
+    SkillBrowserTab tab;
+};
 
-constexpr std::array<SkillItem, 3> kWidgetSkills{{
-    {L"1. 内容包基础 · content-package-basics", "content-package-basics"},
-    {L"2. 组件规则 · widget-content", "widget-content"},
-    {L"3. 交付检查 · content-review", "content-review"},
+constexpr std::array<SkillItem, 3> kBrowserTabs{{
+    {L"1. 发给外部 Agent（提示词）", SkillBrowserTab::ExternalPrompt},
+    {L"2. 一条命令安装 Skill", SkillBrowserTab::InstallGuide},
+    {L"3. 完整创作规范（SKILL.md）", SkillBrowserTab::FullSpec},
 }};
 
 struct DialogState {
@@ -46,6 +50,9 @@ struct DialogState {
     HWND note{};
     HWND list{};
     HWND content{};
+    HWND copyPromptButton{};
+    HWND copyInstallButton{};
+    HWND copyCurrentButton{};
     HWND aiButton{};
     HWND closeButton{};
     HFONT font{};
@@ -58,8 +65,12 @@ struct DialogState {
         return MulDiv(value, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI);
     }
 
+    bool IsWidget() const noexcept {
+        return domain == ContentSkillBrowserDomain::Widget;
+    }
+
     const std::array<SkillItem, 3>& Skills() const noexcept {
-        return domain == ContentSkillBrowserDomain::Widget ? kWidgetSkills : kWallpaperSkills;
+        return kBrowserTabs;
     }
 
     creator::ContentCreatorKind CreatorKind() const noexcept {
@@ -83,7 +94,8 @@ struct DialogState {
     void ApplyFonts() const {
         if (heading && headingFont)
             SendMessageW(heading, WM_SETFONT, reinterpret_cast<WPARAM>(headingFont), TRUE);
-        for (HWND child : {note, list, content, aiButton, closeButton})
+        for (HWND child : {note, list, content, copyPromptButton, copyInstallButton,
+                           copyCurrentButton, aiButton, closeButton})
             if (child && font)
                 SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         if (list)
@@ -110,7 +122,7 @@ struct DialogState {
         const int titleH = S(30);
         const int noteH = S(42);
         const int footerH = S(42);
-        const int listW = std::clamp(w * 31 / 100, S(250), S(360));
+        const int listW = std::clamp(w * 28 / 100, S(230), S(320));
 
         auto place = [&](HWND child, int x, int y, int width, int height) {
             if (!child) return;
@@ -128,9 +140,20 @@ struct DialogState {
         place(content, margin + listW + gap, bodyTop,
               w - margin * 2 - listW - gap, bodyH);
 
-        const int aiW = S(170);
-        const int closeW = S(90);
-        place(aiButton, margin, footerTop, aiW, footerH);
+        const int btnGap = S(8);
+        const int copyPromptW = S(160);
+        const int copyInstallW = S(128);
+        const int copyCurrentW = S(128);
+        const int aiW = S(156);
+        const int closeW = S(86);
+        int x = margin;
+        place(copyPromptButton, x, footerTop, copyPromptW, footerH);
+        x += copyPromptW + btnGap;
+        place(copyInstallButton, x, footerTop, copyInstallW, footerH);
+        x += copyInstallW + btnGap;
+        place(copyCurrentButton, x, footerTop, copyCurrentW, footerH);
+        place(aiButton, std::max(x + copyCurrentW + btnGap, w - margin - closeW - btnGap - aiW),
+              footerTop, aiW, footerH);
         place(closeButton, w - margin - closeW, footerTop, closeW, footerH);
     }
 
@@ -140,15 +163,47 @@ struct DialogState {
         if (selected == LB_ERR || selected < 0 ||
             static_cast<std::size_t>(selected) >= Skills().size())
             return;
-        const auto& skill = Skills()[static_cast<std::size_t>(selected)];
-        const std::string args = std::string("{\"name\":\"") + skill.name + "\"}";
-        const auto result = ExecuteNativeToolRaw("content_skill_get", args);
-        const std::wstring text = result.success
-            ? result.message
-            : (L"无法读取 Skill：\r\n" + result.message);
+        const auto tab = Skills()[static_cast<std::size_t>(selected)].tab;
+        std::wstring text;
+        switch (tab) {
+        case SkillBrowserTab::ExternalPrompt:
+            text = skill_share::ExternalAgentPrompt(IsWidget());
+            break;
+        case SkillBrowserTab::InstallGuide:
+            text = skill_share::InstallGuideText(IsWidget());
+            break;
+        case SkillBrowserTab::FullSpec: {
+            const auto result = ExecuteNativeToolRaw(
+                "content_skill_get", "{\"name\":\"whaledesk-creator\"}");
+            text = result.success
+                ? result.message
+                : (L"无法读取 Skill：\r\n" + result.message);
+            break;
+        }
+        }
         SetWindowTextW(content, text.c_str());
         SendMessageW(content, EM_SETSEL, 0, 0);
         SendMessageW(content, EM_SCROLLCARET, 0, 0);
+    }
+
+    void CopyPayload(std::wstring_view payload, const wchar_t* successNote) const {
+        const bool copied = skill_share::CopyTextToClipboard(window, payload);
+        if (note) {
+            SetWindowTextW(
+                note,
+                copied ? successNote : L"剪贴板正忙，请在右侧选中文本按 Ctrl+C 复制。");
+        }
+    }
+
+    void CopyCurrentContent() const {
+        if (!content) return;
+        const int length = GetWindowTextLengthW(content);
+        if (length <= 0) return;
+        std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+        const int copied = GetWindowTextW(content, text.data(), length + 1);
+        if (copied <= 0) return;
+        text.resize(static_cast<std::size_t>(copied));
+        CopyPayload(text, L"✓ 已复制右侧内容，可直接粘贴给外部 Agent。");
     }
 
     bool CreateControls() {
@@ -156,14 +211,13 @@ struct DialogState {
         heading = CreateWindowExW(
             0, L"STATIC",
             domain == ContentSkillBrowserDomain::Widget
-                ? L"小组件创作 Skills"
-                : L"壁纸创作 Skills",
+                ? L"小组件创作 Skill · 发给外部 Agent"
+                : L"壁纸创作 Skill · 发给外部 Agent",
             WS_CHILD | WS_VISIBLE | SS_LEFT,
             0, 0, 10, 10, window, nullptr, instance, nullptr);
         note = CreateWindowExW(
             0, L"STATIC",
-            L"这里展示的就是 AI 通过 content_skill_get 读取的同一份规范。"
-            L"修改 Skill 文件后，人和 AI 会同时看到新版本。",
+            L"一键复制提示词或安装命令给 Claude Code / Codex / Cursor / Antigravity / Cindy 使用。",
             WS_CHILD | WS_VISIBLE | SS_LEFT,
             0, 0, 10, 10, window, nullptr, instance, nullptr);
         list = CreateWindowExW(
@@ -176,6 +230,18 @@ struct DialogState {
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
                 ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | ES_NOHIDESEL,
             0, 0, 10, 10, window, nullptr, instance, nullptr);
+        copyPromptButton = CreateWindowExW(
+            0, L"BUTTON", L"复制提示词（推荐）",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            0, 0, 10, 10, window, ControlId(kCopyPromptId), instance, nullptr);
+        copyInstallButton = CreateWindowExW(
+            0, L"BUTTON", L"复制安装命令",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            0, 0, 10, 10, window, ControlId(kCopyInstallId), instance, nullptr);
+        copyCurrentButton = CreateWindowExW(
+            0, L"BUTTON", L"复制当前内容",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            0, 0, 10, 10, window, ControlId(kCopyCurrentId), instance, nullptr);
         aiButton = CreateWindowExW(
             0, L"BUTTON",
             domain == ContentSkillBrowserDomain::Widget
@@ -185,10 +251,11 @@ struct DialogState {
             0, 0, 10, 10, window, ControlId(kAiId), instance, nullptr);
         closeButton = CreateWindowExW(
             0, L"BUTTON", L"关闭",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
             0, 0, 10, 10, window, ControlId(kCloseId), instance, nullptr);
 
-        if (!heading || !note || !list || !content || !aiButton || !closeButton)
+        if (!heading || !note || !list || !content || !copyPromptButton ||
+            !copyInstallButton || !copyCurrentButton || !aiButton || !closeButton)
             return false;
 
         for (const auto& item : Skills())
@@ -250,6 +317,22 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         const int notification = HIWORD(wParam);
         if (id == kListId && notification == LBN_SELCHANGE) {
             state->LoadSelected();
+            return 0;
+        }
+        if (id == kCopyPromptId && notification == BN_CLICKED) {
+            state->CopyPayload(
+                skill_share::ExternalAgentPrompt(state->IsWidget()),
+                L"✓ 已复制提示词，可直接粘贴给 Claude / Codex / Cursor / Antigravity / Cindy。");
+            return 0;
+        }
+        if (id == kCopyInstallId && notification == BN_CLICKED) {
+            state->CopyPayload(
+                skill_share::kSkillInstallCommand,
+                L"✓ 已复制安装命令：npx skills add GoodLoongStudio/WhaleDesk --skill whaledesk-creator");
+            return 0;
+        }
+        if (id == kCopyCurrentId && notification == BN_CLICKED) {
+            state->CopyCurrentContent();
             return 0;
         }
         if (id == kAiId && notification == BN_CLICKED) {
