@@ -446,10 +446,22 @@ bool SearchWindow::SelfTest() {
     // mode 0 检查 ULW 的 layered 前提。mode 1 检查 HWND swapchain,并且不能
     // 带上会在壁纸上挖洞的 NOREDIRECTIONBITMAP / 点击穿透。
     const LONG_PTR exStyle = hwnd_ ? GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) : 0;
+    bool resizeInPlaceOk = true;
+    if (renderMode_ == 1 && hwnd_ && d3dDevice_ && swapChain_ && deviceContext_) {
+        const ID3D11Device* initialDevice = d3dDevice_.Get();
+        ResizeRenderTarget(kWindowWidth, kExpandedHeight);
+        resizeInPlaceOk = resizeInPlaceOk && d3dDevice_.Get() == initialDevice && swapChain_ &&
+                          targetBitmap_ && layerWidth_ == static_cast<UINT>(kWindowWidth) &&
+                          layerHeight_ == static_cast<UINT>(kExpandedHeight);
+        ResizeRenderTarget(kWindowWidth, kCollapsedHeight);
+        resizeInPlaceOk = resizeInPlaceOk && d3dDevice_.Get() == initialDevice && swapChain_ &&
+                          targetBitmap_ && layerWidth_ == static_cast<UINT>(kWindowWidth) &&
+                          layerHeight_ == static_cast<UINT>(kCollapsedHeight);
+    }
     const bool renderSurfaceReady = renderMode_ == 0
                                         ? (hwnd_ && (exStyle & WS_EX_LAYERED) != 0)
-                                        : (d3dDevice_ && swapChain_ && deviceContext_ &&
-                                           targetBitmap_ &&
+                                        : (resizeInPlaceOk && d3dDevice_ && swapChain_ &&
+                                           deviceContext_ && targetBitmap_ &&
                                            (exStyle & WS_EX_NOREDIRECTIONBITMAP) == 0 &&
                                            (exStyle & WS_EX_TRANSPARENT) == 0);
 
@@ -978,7 +990,7 @@ void SearchWindow::SetHoverVisual(bool hovered) {
     Draw();
 }
 
-void SearchWindow::SetExpanded(bool expanded) {
+void SearchWindow::SetExpanded(bool expanded, bool redraw) {
     if (!hwnd_ || expanded_ == expanded) return;
     expanded_ = expanded;
 
@@ -988,13 +1000,13 @@ void SearchWindow::SetExpanded(bool expanded) {
     if (IsBandMode()) {
         // 展开时保持屏幕位置。直接把 GetWindowRect 当父客户区用，会再跳一次。
         PlaceBandChild(rect.left, rect.top, kWindowWidth, height);
-        Draw();
+        if (redraw) Draw();
         return;
     }
     SetWindowPos(hwnd_, nullptr, rect.left, rect.top, kWindowWidth, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     ApplySearchWindowRegion();
-    Draw();
+    if (redraw) Draw();
 }
 
 void SearchWindow::LoadPosition() {
@@ -1843,7 +1855,7 @@ void SearchWindow::OnQueryChanged() {
         return;
     }
 
-    SetExpanded(true);
+    SetExpanded(true, false);
 
     if (query.front() == L'/') {
         results_.push_back({
@@ -2076,6 +2088,9 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     descriptor.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     descriptor.BufferCount = 2;
     descriptor.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    // Prevent DWM from vertically stretching the collapsed 56px frame across
+    // the 408px expanded panel while ResizeBuffers + Draw complete.
+    descriptor.Scaling = DXGI_SCALING_NONE;
     // 这台机器的桌面带子窗口上 PREMULTIPLIED swapchain 创建直接失败
     // (DXGI_ERROR_UNSUPPORTED = -2005270527),像素完全不上屏、只剩壁纸透出。
     // 组件(ContentWidgetHost)在 raised Progman 上用的就是 IGNORE,能稳定画出
@@ -2086,6 +2101,7 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     if (FAILED(hr)) {
         descriptor.BufferCount = 1;
         descriptor.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        descriptor.Scaling = DXGI_SCALING_STRETCH;
         hr = factory->CreateSwapChainForHwnd(
             d3dDevice_.Get(), hwnd_, &descriptor, nullptr, nullptr,
             swapChain_.GetAddressOf());
@@ -2117,6 +2133,15 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
         return false;
     }
 
+    if (!BindSwapChainTargetBitmap(width, height)) {
+        ReleaseLayerSurface();
+        return false;
+    }
+    return true;
+}
+
+bool SearchWindow::BindSwapChainTargetBitmap(UINT width, UINT height) {
+    if (!swapChain_ || !deviceContext_) return false;
     Microsoft::WRL::ComPtr<IDXGISurface> backBuffer;
     // 与能画出来的桌面组件同一套：DXGI 表面必须 CANNOT_DRAW，并显式 96 DPI。
     // 只给 TARGET + 默认 DPI 时，这台机器上 CreateBitmapFromDxgiSurface 会失败。
@@ -2125,19 +2150,20 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
         96.0f, 96.0f);
     const HRESULT bufferHr = swapChain_->GetBuffer(0, IID_PPV_ARGS(backBuffer.GetAddressOf()));
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
     const HRESULT bitmapHr = SUCCEEDED(bufferHr)
         ? deviceContext_->CreateBitmapFromDxgiSurface(
-              backBuffer.Get(), &bitmapProperties, targetBitmap_.GetAddressOf())
+              backBuffer.Get(), &bitmapProperties, bitmap.GetAddressOf())
         : bufferHr;
     if (FAILED(bufferHr) || FAILED(bitmapHr)) {
         log::Error(L"SearchWindow",
                    L"swapchain 后台缓冲 -> D2D target bitmap 失败, buffer=" +
                        std::to_wstring(static_cast<long>(bufferHr)) + L" bitmap=" +
                        std::to_wstring(static_cast<long>(bitmapHr)));
-        ReleaseLayerSurface();
         return false;
     }
     // 不调 SetDpi:进程 DPI-unaware,位图与 D2D 默认 96 DPI 一致。
+    targetBitmap_ = bitmap;
     deviceContext_->SetTarget(targetBitmap_.Get());
     renderTarget_ = deviceContext_;
     layerWidth_ = width;
@@ -2481,6 +2507,11 @@ void SearchWindow::ResizeRenderTarget(UINT width, UINT height) {
     if (renderMode_ == 1) {
         if (!swapChain_ || !deviceContext_) return;
         if (layerWidth_ == width && layerHeight_ == height) return;
+        // DXGI requires all backbuffer references (including the active D2D target)
+        // to be released before ResizeBuffers, otherwise it fails with DXGI_ERROR_INVALID_CALL.
+        deviceContext_->SetTarget(nullptr);
+        targetBitmap_.Reset();
+        deviceContext_->Flush();
         const HRESULT resized = swapChain_->ResizeBuffers(
             0, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
         if (FAILED(resized)) {
@@ -2489,23 +2520,11 @@ void SearchWindow::ResizeRenderTarget(UINT width, UINT height) {
             ReleaseLayerSurface();
             return;
         }
-        Microsoft::WRL::ComPtr<IDXGISurface> backBuffer;
-        Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
-        const D2D1_BITMAP_PROPERTIES1 bitmapProperties = D2D1::BitmapProperties1(
-            D2D1_BITMAP_OPTIONS_TARGET,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-        if (FAILED(swapChain_->GetBuffer(0, IID_PPV_ARGS(backBuffer.GetAddressOf()))) ||
-            FAILED(deviceContext_->CreateBitmapFromDxgiSurface(
-                backBuffer.Get(), &bitmapProperties, bitmap.GetAddressOf()))) {
+        if (!BindSwapChainTargetBitmap(width, height)) {
             log::Warn(L"SearchWindow", L"重建 D2D target bitmap 失败");
             ReleaseLayerSurface();
             return;
         }
-        targetBitmap_ = bitmap;
-        deviceContext_->SetTarget(targetBitmap_.Get());
-        layerWidth_ = width;
-        layerHeight_ = height;
-        ApplySearchWindowRegion();
         return;
     }
     if (layerWidth_ != width || layerHeight_ != height)

@@ -60,6 +60,7 @@ private:
     void Draw();
     // mode 1:直接画到带内子窗,不要 NOREDIRECTIONBITMAP 空洞。
     bool EnsureCompositionSurface(UINT width, UINT height);
+    bool BindSwapChainTargetBitmap(UINT width, UINT height);
     void ApplySearchWindowRegion();
     void InvalidateWallpaperBackdrop();
     // mode 1 桌面带子窗口是 IGNORE 不透明 swapchain(窗口 alpha 在本机架构下
@@ -77,7 +78,7 @@ private:
     void LoadPosition();
     void SavePosition();
     void SetStatus(std::wstring title, std::wstring subtitle = {});
-    void SetExpanded(bool expanded);
+    void SetExpanded(bool expanded, bool redraw = true);
     bool AddTray();          // 返回 NIM_ADD 是否成功
     void RemoveTray();
     void RestoreTrayAfterTaskbarRebuild();  // 带退避重试的托盘恢复
