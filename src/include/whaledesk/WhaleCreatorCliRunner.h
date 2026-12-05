@@ -6,6 +6,7 @@
 // WIC PNG encoder so external multimodal Agents on Windows get exact diagnostics
 // and rendered PNG frames to inspect visually.
 
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackage.h"
 #include "whaledesk/WhaleCreatorCliPolicy.h"
 #include "whaledesk/WhaleParticleSerializer.h"
@@ -130,12 +131,39 @@ inline int RunCreatorCliCommand(HINSTANCE instance, const CreatorCliOptions& opt
     using namespace creator_cli_detail;
     if (opt.action == CreatorCliAction::None) return -1;
 
+    if (opt.action == CreatorCliAction::PackPackage) {
+        std::wstring packErr;
+        content::LoadedWhaleContentPackage srcPkg;
+        if (!content::WhaleContentPackage::Load(fs::path(opt.packagePath), &srcPkg, &packErr)) {
+            EmitCliOutput(FormatValidatePackageJson(false, "unknown", WideToUtf8Cli(packErr)), L"");
+            return 1;
+        }
+        fs::path outArchive = opt.outputPath.empty() ? fs::path{} : fs::path(opt.outputPath);
+        if (outArchive.empty()) {
+            fs::path src(opt.packagePath);
+            if (!src.has_filename() && src.has_parent_path()) src = src.parent_path();
+            const wchar_t* ext = srcPkg.manifest.kind == content::ContentKind::Widget ? L".wdwidget" : L".wdwall";
+            outArchive = src;
+            outArchive.replace_extension(ext);
+            if (outArchive == src) outArchive += ext;
+        }
+        if (!content::WhaleContentArchive::PackDirectory(fs::path(opt.packagePath), outArchive, &packErr)) {
+            EmitCliOutput(FormatValidatePackageJson(false, "unknown", WideToUtf8Cli(packErr)), L"");
+            return 1;
+        }
+        const std::string okJson = "{\"ok\":true,\"archive\":\"" +
+            EscapeCreatorCliJson(WideToUtf8Cli(outArchive.wstring())) + "\"}";
+        EmitCliOutput(okJson, L"");
+        return 0;
+    }
+
     content::LoadedWhaleContentPackage package;
     content::SceneRuntimeDefinition definition;
     std::string route = "unknown";
     std::wstring gapSummary;
     std::wstring error;
 
+    const bool isArchive = content::WhaleContentArchive::IsZipArchiveFile(fs::path(opt.packagePath));
     const bool valid = InspectScenePackage(
         fs::path(opt.packagePath), &package, &definition, &route, &gapSummary, &error);
 
@@ -153,8 +181,34 @@ inline int RunCreatorCliCommand(HINSTANCE instance, const CreatorCliOptions& opt
         return 1;
     }
 
+    struct TempDirGuard {
+        fs::path path;
+        ~TempDirGuard() {
+            if (!path.empty()) {
+                std::error_code ec;
+                fs::remove_all(path, ec);
+            }
+        }
+    } tempExtract;
+
+    fs::path renderPackagePath(opt.packagePath);
+    if (isArchive) {
+        std::error_code ec;
+        const wchar_t* ext = package.manifest.kind == content::ContentKind::Widget ? L".wdwidget" : L".wdwall";
+        tempExtract.path = fs::temp_directory_path(ec) /
+            (L"WhaleDesK-Preview-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+             std::to_wstring(GetTickCount64()) + ext);
+        if (!content::WhaleContentArchive::ExtractToDirectory(fs::path(opt.packagePath), tempExtract.path, &error)) {
+            EmitCliOutput(FormatValidatePackageJson(false, route, WideToUtf8Cli(error), WideToUtf8Cli(gapSummary)),
+                          opt.outputPath.empty() ? L"" : (fs::path(opt.outputPath) / L"preview.json").wstring());
+            return 1;
+        }
+        renderPackagePath = tempExtract.path;
+    }
+
     const fs::path outDir = opt.outputPath.empty()
-        ? (fs::path(opt.packagePath) / L"_preview")
+        ? (isArchive ? (fs::path(opt.packagePath).parent_path() / L"_preview")
+                     : (fs::path(opt.packagePath) / L"_preview"))
         : fs::path(opt.outputPath);
     std::error_code ec;
     fs::create_directories(outDir, ec);
@@ -191,7 +245,7 @@ inline int RunCreatorCliCommand(HINSTANCE instance, const CreatorCliOptions& opt
         }
 
         content::WhaleSceneD3D11Renderer renderer;
-        bool ok = renderer.Load(fs::path(opt.packagePath), hwnd, &error);
+        bool ok = renderer.Load(renderPackagePath, hwnd, &error);
         for (std::size_t i = 0; ok && i < opt.times.size(); ++i) {
             std::vector<unsigned char> bgra;
             unsigned rw = 0, rh = 0;
@@ -243,7 +297,7 @@ inline int RunCreatorCliCommand(HINSTANCE instance, const CreatorCliOptions& opt
         }
 
         content::WhaleSceneD2DRenderer renderer;
-        bool ok = renderer.Load(fs::path(opt.packagePath), rt.Get(), &error);
+        bool ok = renderer.Load(renderPackagePath, rt.Get(), &error);
         const D2D1_SIZE_F canvasSize = D2D1::SizeF(static_cast<float>(opt.width), static_cast<float>(opt.height));
         for (std::size_t i = 0; ok && i < opt.times.size(); ++i) {
             rt->BeginDraw();

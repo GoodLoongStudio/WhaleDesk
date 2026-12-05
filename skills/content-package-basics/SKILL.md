@@ -1,6 +1,6 @@
 ---
 name: content-package-basics
-description: WhaleDesK 内容包契约底座。生成任何 .mdwall 壁纸包或 .mdwidget 组件包之前必用,定义 manifest 字段、稳定 ID、Package Root 边界、capability 声明、ParameterSchema 与 binding 规则。壁纸与组件 skill 的共同基础。
+description: WhaleDesK 内容包契约底座。生成任何 .wdwall 壁纸包或 .wdwidget 组件包之前必用,定义 manifest 字段、稳定 ID、Package Root 边界、capability 声明、ParameterSchema 与 binding 规则。壁纸与组件 skill 的共同基础。
 ---
 
 # WhaleDesK 内容包契约底座
@@ -9,7 +9,7 @@ description: WhaleDesK 内容包契约底座。生成任何 .mdwall 壁纸包或
 
 ## 何时使用
 
-- 开始生成任何 `.mdwall` / `.mdwidget` 包时
+- 开始生成任何 `.wdwall` / `.wdwidget`（或兼容 `.mdwall` / `.mdwidget`）包时
 - 修改已有包的 manifest、parameters 或 bindings 时
 - 不确定某个字段是否合法时
 
@@ -22,7 +22,7 @@ description: WhaleDesK 内容包契约底座。生成任何 .mdwall 壁纸包或
 - schema 必须为 1。
 - id 是稳定内容 ID,形如 com.goodloong.<name>;身份只来自 id,不依赖文件夹名。
   文件夹改名、包在托管目录内移动或重排,都不改变身份。
-- kind 必须与扩展名一致:.mdwall → wallpaper,.mdwidget → widget。
+- kind 必须与扩展名一致:.wdwall/.mdwall → wallpaper,.wdwidget/.mdwidget → widget。
 - runtime 只能是 scene 或 web。
 - entry:scene 时为 scene.json。
 - parameters:可选,指向 parameters.json。

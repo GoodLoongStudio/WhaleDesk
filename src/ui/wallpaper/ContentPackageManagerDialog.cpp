@@ -208,8 +208,8 @@ struct DialogState {
         if (!package) {
             SetWindowTextW(details,
                 kind == content::ContentKind::Widget
-                    ? L"没有已安装的小组件内容包。\r\n\r\n可从组件页的创建菜单安装 .mdwidget。"
-                    : L"没有已安装的壁纸主题包。\r\n\r\n可从壁纸页的添加菜单安装 .mdwall 主题包。");
+                    ? L"没有已安装的小组件内容包。\r\n\r\n可从组件页的创建菜单安装 .wdwidget / .mdwidget。"
+                    : L"没有已安装的壁纸主题包。\r\n\r\n可从壁纸页的添加菜单安装 .wdwall / .mdwall 主题包。");
             EnableWindow(openButton, FALSE);
             EnableWindow(uninstallButton, FALSE);
             return;

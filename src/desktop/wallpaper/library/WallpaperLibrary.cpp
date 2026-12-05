@@ -4,6 +4,7 @@
 #include "whaledesk/WhaleLibraryRestoreMerge.h"
 #include "whaledesk/BuiltinWallpaperCatalog.h"
 #include "whaledesk/WhaleContentPackage.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackageManager.h"
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/UnicodeProfileFile.h"
@@ -587,7 +588,9 @@ bool WallpaperLibrary::DiscoverPackages(std::wstring* error) {
     if (ec) { SetError(error, L"无法创建壁纸包目录"); return false; }
     for (const auto& entry : fs::directory_iterator(packages, ec)) {
         if (ec) { SetError(error, L"扫描壁纸包目录失败"); return false; }
-        if (!entry.is_directory(ec) || Lower(entry.path().extension().wstring()) != L".mdwall") continue;
+        if (!entry.is_directory(ec) ||
+            !content::WhaleContentArchive::IsWallpaperExtension(entry.path().extension().wstring()))
+            continue;
         content::LoadedWhaleContentPackage canonical;
         std::wstring canonicalError;
         if (content::WhaleContentPackage::Load(entry.path(), &canonical, &canonicalError) &&

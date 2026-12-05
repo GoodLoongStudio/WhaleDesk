@@ -9,6 +9,7 @@
 #include "whaledesk/WidgetSettings.h"
 #include "whaledesk/DesktopAiSettingsPage.h"
 #include "whaledesk/DesktopControlService.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/DesktopWidgetController.h"
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/LiveLogWindow.h"
@@ -1416,6 +1417,33 @@ struct WallpaperLibraryWindow::Impl {
     void ImportPath(const fs::path& path) {
         if (!library) return;
         whaledesk::log::Info(L"UI.Library", L"用户导入文件: " + path.wstring());
+        std::error_code ec;
+        const bool isPackageCandidate =
+            whaledesk::content::WhaleContentArchive::IsPackageExtension(path.extension().wstring()) ||
+            (fs::is_directory(path, ec) && !ec);
+        if (isPackageCandidate) {
+            desktop::DesktopControlService control;
+            content::ContentPackageInstallResult installed;
+            content::ContentPackageInstallOptions options;
+            options.replaceExisting = true;
+            const auto res = control.InstallContentPackage(path, &installed, options);
+            if (!res.success) {
+                whaledesk::log::Error(L"UI.Library", L"内容包导入失败: " + res.message);
+                MessageBoxW(window, res.message.empty() ? L"内容包导入失败。" : res.message.c_str(),
+                            L"鲸鱼", MB_OK | MB_ICONERROR);
+                return;
+            }
+            std::wstring ignored;
+            library->Load(&ignored);
+            if (installed.package.kind == content::ContentKind::Wallpaper) {
+                selectedWallpaperId = installed.package.source;
+                RefreshWallpapers();
+            } else {
+                RefreshWidgets();
+            }
+            SetStatus(L"已安装内容包：" + installed.package.name);
+            return;
+        }
         std::wstring error;
         auto imported = library->ImportFile(path, {}, &error);
         if (!imported) {
@@ -1437,7 +1465,7 @@ struct WallpaperLibraryWindow::Impl {
         dialog.lpstrFile = path;
         dialog.nMaxFile = static_cast<DWORD>(std::size(path));
         dialog.lpstrFilter =
-            L"壁纸文件\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.mp4;*.mov;*.wmv;*.m4v;*.avi;*.mkv;*.webm;*.html;*.htm;*.mdwall\0"
+            L"壁纸文件与壁纸包\0*.wdwall;*.mdwall;*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.mp4;*.mov;*.wmv;*.m4v;*.avi;*.mkv;*.webm;*.html;*.htm\0"
             L"所有文件\0*.*\0";
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
         if (GetOpenFileNameW(&dialog)) ImportPath(path);

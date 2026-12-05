@@ -1,16 +1,16 @@
 ---
 name: widget-content
-description: 生成 WhaleDesK 小组件内容包(.mdwidget)。在 content-package-basics 之上叠加组件领域规则:widget profile、geometry policy(归一化尺寸/宽高比/是否可缩放)、桌面层级契约、按需重绘策略。生成组件或修改组件内容时使用。
+description: 生成 WhaleDesK 小组件内容包(.wdwidget)。在 content-package-basics 之上叠加组件领域规则:widget profile、geometry policy(归一化尺寸/宽高比/是否可缩放)、桌面层级契约、按需重绘策略。生成组件或修改组件内容时使用。
 ---
 
 # 小组件内容生成
 
-在 `content-package-basics` 之上叠加组件领域规则。生成 `.mdwidget` 组件包时使用。
+在 `content-package-basics` 之上叠加组件领域规则。生成 `.wdwidget`（兼容 `.mdwidget`）组件包时使用。
 
 ## 何时使用
 
 - 用户要求生成小组件、桌面组件、widget 类内容
-- 修改已有 `.mdwidget` 包的内容
+- 修改已有 `.wdwidget` / `.mdwidget` 包的内容
 
 ## 正面提示词
 
@@ -18,7 +18,7 @@ description: 生成 WhaleDesK 小组件内容包(.mdwidget)。在 content-packag
 在 content-package-basics 的契约之上,组件包还遵守:
 
 【profile 与扩展名】
-- profile 为 widget,包扩展名为 .mdwidget。
+- profile 为 widget,包扩展名为 .wdwidget（兼容 .mdwidget）。
 - kind 为 widget。
 
 【geometry policy(manifest 内)】

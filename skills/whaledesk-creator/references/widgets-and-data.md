@@ -1,4 +1,4 @@
-# Desktop Widgets & Live Data Reference (`.mdwidget`)
+# Desktop Widgets & Live Data Reference (`.wdwidget`)
 
 Desktop widgets float **above desktop icons** and **below normal windows**, remain interactive (never click-through), and stay independent of wallpaper changes.
 

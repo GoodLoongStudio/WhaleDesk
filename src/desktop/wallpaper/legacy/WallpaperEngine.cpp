@@ -770,18 +770,25 @@ private:
                     whaledesk::content::LoadedWhaleContentPackage loadedPackage;
                     whaledesk::content::ContentDefinition contentDef;
                     whaledesk::content::SceneRuntimeDefinition sceneDef;
-                    const bool validContentScene =
-                        whaledesk::content::WhaleContentPackageManager::Resolve(
-                            whaledesk::content::ContentKind::Wallpaper, item.id, &managed, &resolveError) &&
-                        managed.runtime == whaledesk::content::ContentRuntimeKind::Scene &&
-                        whaledesk::content::WhaleContentPackage::Load(
-                            managed.packageRoot, &loadedPackage, &resolveError) &&
-                        whaledesk::content::WhaleContentDefinitionLoader::FromPackage(
-                            loadedPackage, &contentDef, &resolveError) &&
-                        contentDef.kind == whaledesk::content::ContentKind::Wallpaper &&
-                        contentDef.runtime == whaledesk::content::ContentRuntimeKind::Scene &&
-                        whaledesk::content::WhaleSceneSerializer::DeserializePackage(
-                            loadedPackage, &sceneDef, &resolveError);
+                    bool validContentScene = false;
+                    if (whaledesk::content::WhaleContentPackageManager::Resolve(
+                            whaledesk::content::ContentKind::Wallpaper, item.id, &managed, &resolveError)) {
+                        if (managed.runtime != whaledesk::content::ContentRuntimeKind::Scene) {
+                            resolveError = L"内容包声明的运行时不是 Scene，无法通过 Scene 引擎启动。";
+                        } else if (whaledesk::content::WhaleContentPackage::Load(
+                                       managed.packageRoot, &loadedPackage, &resolveError) &&
+                                   whaledesk::content::WhaleContentDefinitionLoader::FromPackage(
+                                       loadedPackage, &contentDef, &resolveError)) {
+                            if (contentDef.kind != whaledesk::content::ContentKind::Wallpaper) {
+                                resolveError = L"该内容包不是壁纸包（manifest kind != wallpaper）。";
+                            } else if (contentDef.runtime != whaledesk::content::ContentRuntimeKind::Scene) {
+                                resolveError = L"内容包运行态定义不是 Scene。";
+                            } else if (whaledesk::content::WhaleSceneSerializer::DeserializePackage(
+                                           loadedPackage, &sceneDef, &resolveError)) {
+                                validContentScene = true;
+                            }
+                        }
+                    }
                     if (validContentScene) {
                         topology_ = whaledesk::wallpaper::QueryMonitorTopology();
                         if (!topology_.Valid() || topology_.monitors.empty()) {

@@ -11,6 +11,7 @@
 #include "whaledesk/WallpaperMonitorAssignments.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
 #include "whaledesk/WhaleContentDefinitionLoader.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackage.h"
 #include "whaledesk/WhaleContentPackageManager.h"
 #include "whaledesk/WhaleSceneSerializer.h"
@@ -777,6 +778,69 @@ void SearchWindow::ApplyExplorerWallpaper(const std::wstring& path) {
         log::Error(L"ExplorerWallpaper", error.empty() ? L"壁纸库无法打开" : error);
         return;
     }
+
+    const fs::path inputPath(path);
+    std::error_code ec;
+    const bool looksLikePackage =
+        content::WhaleContentArchive::IsWallpaperExtension(inputPath.extension().wstring()) ||
+        (fs::is_directory(inputPath, ec) && !ec);
+    desktop::DesktopControlService control;
+
+    if (looksLikePackage) {
+        content::ManagedContentPackageInfo inspected;
+        const auto inspectRes = control.InspectContentPackage(inputPath, &inspected);
+        if (!inspectRes.success) {
+            log::Error(L"ExplorerWallpaper", inspectRes.message);
+            MessageBoxW(hwnd_,
+                        inspectRes.message.empty() ? L"无法识别该壁纸包。" : inspectRes.message.c_str(),
+                        L"鲸鱼", MB_OK | MB_ICONERROR);
+            return;
+        }
+        if (inspected.kind != content::ContentKind::Wallpaper) {
+            MessageBoxW(hwnd_, L"该内容包不是壁纸包（例如可能是小组件 .wdwidget）。",
+                        L"鲸鱼", MB_OK | MB_ICONWARNING);
+            return;
+        }
+
+        content::ManagedContentPackageInfo targetPackage = inspected;
+        if (inspected.origin != content::ManagedContentPackageOrigin::BuiltIn) {
+            content::ContentPackageInstallResult installed;
+            content::ContentPackageInstallOptions options;
+            options.replaceExisting = true;
+            const auto installRes = control.InstallContentPackage(inputPath, &installed, options);
+            if (!installRes.success) {
+                log::Error(L"ExplorerWallpaper", installRes.message);
+                MessageBoxW(hwnd_,
+                            installRes.message.empty() ? L"壁纸包安装失败。" : installRes.message.c_str(),
+                            L"鲸鱼", MB_OK | MB_ICONERROR);
+                return;
+            }
+            targetPackage = installed.package;
+        }
+
+        std::wstring reloadErr;
+        library.Load(&reloadErr);
+        wallpaper::WallpaperLibraryItem item;
+        item.id = targetPackage.source;
+        item.kind = targetPackage.runtime == content::ContentRuntimeKind::Web
+            ? wallpaper::LibraryWallpaperKind::Web
+            : wallpaper::LibraryWallpaperKind::Scene;
+        item.title = targetPackage.name;
+        item.source = targetPackage.packageRoot;
+        item.managedCopy = true;
+        const auto applied = control.ApplyLibraryItem(item);
+        if (!applied.success) {
+            log::Error(L"ExplorerWallpaper", applied.message.empty() ? L"应用失败" : applied.message);
+            MessageBoxW(hwnd_, applied.message.empty() ? L"壁纸包已安装，但未能应用到桌面。" : applied.message.c_str(),
+                        L"鲸鱼", MB_OK | MB_ICONWARNING);
+            return;
+        }
+        log::Info(L"ExplorerWallpaper", L"已从资源管理器安装并设为壁纸: " + item.title);
+        InvalidateWallpaperBackdrop();
+        Draw();
+        return;
+    }
+
     const auto imported = library.ImportFile(path, {}, &error);
     if (!imported) {
         log::Error(L"ExplorerWallpaper", error.empty() ? L"导入失败" : error);
@@ -784,7 +848,6 @@ void SearchWindow::ApplyExplorerWallpaper(const std::wstring& path) {
                     L"鲸鱼", MB_OK | MB_ICONERROR);
         return;
     }
-    desktop::DesktopControlService control;
     const auto applied = control.ApplyLibraryItem(*imported);
     if (!applied.success) {
         log::Error(L"ExplorerWallpaper", applied.message.empty() ? L"应用失败" : applied.message);

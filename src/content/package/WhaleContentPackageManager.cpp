@@ -1,6 +1,7 @@
 #include "whaledesk/WhaleContentPackageManager.h"
 
 #include "whaledesk/AppPaths.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackage.h"
 
 #include <windows.h>
@@ -59,7 +60,13 @@ std::optional<std::wstring> Utf8ToWide(std::string_view value) {
 }
 
 const wchar_t* PackageExtension(ContentKind kind) noexcept {
-    return kind == ContentKind::Widget ? L".mdwidget" : L".mdwall";
+    return kind == ContentKind::Widget ? L".wdwidget" : L".wdwall";
+}
+
+bool ExtensionMatchesCatalogKind(std::wstring_view extension, ContentKind kind) noexcept {
+    return kind == ContentKind::Widget
+        ? WhaleContentArchive::IsWidgetExtension(extension)
+        : WhaleContentArchive::IsWallpaperExtension(extension);
 }
 
 fs::path RootFor(const PackageRoots& roots, ContentKind kind, ManagedContentPackageOrigin origin) {
@@ -104,6 +111,8 @@ bool RejectReparseTree(const fs::path& packageRoot, std::wstring* error) {
         return Fail(error, L"Content package root cannot be a symlink, junction, or reparse point.");
 
     std::error_code ec;
+    if (fs::is_regular_file(packageRoot, ec) && !ec) return true;
+
     for (fs::recursive_directory_iterator it(
              packageRoot, fs::directory_options::skip_permission_denied, ec), end;
          it != end; it.increment(ec)) {
@@ -155,7 +164,7 @@ bool InspectWithOrigin(
 bool IsCandidateDirectory(const fs::directory_entry& entry, ContentKind kind) {
     std::error_code ec;
     if (!entry.is_directory(ec) || ec) return false;
-    return _wcsicmp(entry.path().extension().c_str(), PackageExtension(kind)) == 0;
+    return ExtensionMatchesCatalogKind(entry.path().extension().wstring(), kind);
 }
 
 bool FindByIdInRoot(
@@ -344,11 +353,19 @@ bool InstallWithRoots(
         fs::remove_all(backupContainer, cleanupError);
     };
 
-    fs::copy(sourceRoot, stagingRoot, fs::copy_options::recursive, ec);
-    if (ec) {
-        cleanupStaging();
-        return Fail(error, L"Unable to copy content package into managed staging: error=" +
-                           std::to_wstring(ec.value()));
+    const bool sourceIsArchive = fs::is_regular_file(sourceRoot, ec) && !ec;
+    if (sourceIsArchive) {
+        if (!WhaleContentArchive::ExtractToDirectory(sourceRoot, stagingRoot, error)) {
+            cleanupStaging();
+            return false;
+        }
+    } else {
+        fs::copy(sourceRoot, stagingRoot, fs::copy_options::recursive, ec);
+        if (ec) {
+            cleanupStaging();
+            return Fail(error, L"Unable to copy content package into managed staging: error=" +
+                               std::to_wstring(ec.value()));
+        }
     }
 
     if (!RejectReparseTree(stagingRoot, error)) {
@@ -562,9 +579,9 @@ bool WhaleContentPackageManager::SelfTest() {
     ContentPackageInstallResult installed;
     ok = ok && InstallWithRoots(roots, widgetV1, &installed, {}, &error) &&
          installed.package.id == widgetId && !installed.replacedExisting &&
-         installed.package.packageRoot == roots.userWidgets / L"com.goodloong.manager-clock.mdwidget";
+         installed.package.packageRoot == roots.userWidgets / L"com.goodloong.manager-clock.wdwidget";
 
-    const fs::path renamed = roots.userWidgets / L"RenamedClock.mdwidget";
+    const fs::path renamed = roots.userWidgets / L"RenamedClock.wdwidget";
     if (ok) {
         fs::rename(installed.package.packageRoot, renamed, ec);
         ok = !ec;
@@ -576,12 +593,14 @@ bool WhaleContentPackageManager::SelfTest() {
     ContentPackageInstallResult upgraded;
     ok = ok && InstallWithRoots(roots, widgetV2, &upgraded, {}, &error) && upgraded.replacedExisting &&
          upgraded.package.version == L"2.0.0" &&
-         upgraded.package.packageRoot == roots.userWidgets / L"com.goodloong.manager-clock.mdwidget";
+         upgraded.package.packageRoot == roots.userWidgets / L"com.goodloong.manager-clock.wdwidget";
 
+    const fs::path wallpaperArchive = sourceRoot / L"WallpaperArchive.wdwall";
+    ok = ok && WhaleContentArchive::PackDirectory(wallpaper, wallpaperArchive, &error);
     ContentPackageInstallResult wallpaperInstalled;
-    ok = ok && InstallWithRoots(roots, wallpaper, &wallpaperInstalled, {}, &error) &&
+    ok = ok && InstallWithRoots(roots, wallpaperArchive, &wallpaperInstalled, {}, &error) &&
          wallpaperInstalled.package.kind == ContentKind::Wallpaper &&
-         wallpaperInstalled.package.packageRoot == roots.userWallpapers / L"com.goodloong.manager-wallpaper.mdwall";
+         wallpaperInstalled.package.packageRoot == roots.userWallpapers / L"com.goodloong.manager-wallpaper.wdwall";
 
     const fs::path builtInClock = roots.builtInWidgets / L"OfficialClock.mdwidget";
     ok = ok && WriteSelfTestPackage(builtInClock, widgetId, ContentKind::Widget, "9.0.0");

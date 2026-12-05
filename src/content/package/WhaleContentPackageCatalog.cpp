@@ -1,4 +1,5 @@
 #include "whaledesk/WhaleContentPackageManager.h"
+#include "whaledesk/WhaleContentArchive.h"
 
 #include <algorithm>
 #include <chrono>
@@ -17,8 +18,10 @@ bool Fail(std::wstring* error, std::wstring message) {
     return false;
 }
 
-const wchar_t* ExtensionFor(ContentKind kind) noexcept {
-    return kind == ContentKind::Widget ? L".mdwidget" : L".mdwall";
+bool MatchesKindExtension(std::wstring_view extension, ContentKind kind) noexcept {
+    return kind == ContentKind::Widget
+        ? WhaleContentArchive::IsWidgetExtension(extension)
+        : WhaleContentArchive::IsWallpaperExtension(extension);
 }
 
 void CleanupStaleMaintenanceDirectory(
@@ -78,7 +81,7 @@ bool AppendRoot(ContentKind kind,
         if (ec) break;
         std::error_code entryError;
         if (!entry.is_directory(entryError) || entryError) continue;
-        if (_wcsicmp(entry.path().extension().c_str(), ExtensionFor(kind)) != 0) continue;
+        if (!MatchesKindExtension(entry.path().extension().wstring(), kind)) continue;
 
         ManagedContentPackageInfo package;
         std::wstring inspectError;

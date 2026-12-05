@@ -1,5 +1,6 @@
 #include "whaledesk/ContentPackageManagerDialog.h"
 #include "whaledesk/DesktopControlService.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackageManager.h"
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/WallpaperLibrary.h"
@@ -8,6 +9,7 @@
 #include "whaledesk/WhaleApplyRestorePlan.h"
 
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <windows.h>
@@ -77,61 +79,47 @@ bool HasCanonicalContentIdentity(const content::ManagedContentPackageInfo& packa
            package.source == content::WhaleContentPackageManager::MakeSource(package.id);
 }
 
-bool IsPackageDirectory(const fs::path& path, content::ContentKind* kind = nullptr) {
+bool IsPackagePath(const fs::path& path, content::ContentKind* kind = nullptr) {
     std::error_code ec;
-    if (!fs::is_directory(path, ec) || ec) return false;
+    const bool validShape =
+        fs::is_directory(path, ec) ||
+        (!ec && content::WhaleContentArchive::IsZipArchiveFile(path));
+    if (!validShape || ec) return false;
     const std::wstring extension = path.extension().wstring();
-    if (_wcsicmp(extension.c_str(), L".mdwall") == 0) {
+    if (content::WhaleContentArchive::IsWallpaperExtension(extension)) {
         if (kind) *kind = content::ContentKind::Wallpaper;
         return true;
     }
-    if (_wcsicmp(extension.c_str(), L".mdwidget") == 0) {
+    if (content::WhaleContentArchive::IsWidgetExtension(extension)) {
         if (kind) *kind = content::ContentKind::Widget;
         return true;
     }
     return false;
 }
 
-std::optional<fs::path> PickPackageDirectory(HWND owner, content::ContentKind kind) {
-    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const bool uninitialize = SUCCEEDED(initialized);
+std::optional<fs::path> PickPackageFile(HWND owner, content::ContentKind kind) {
+    wchar_t path[32768]{};
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFile = path;
+    dialog.nMaxFile = static_cast<DWORD>(std::size(path));
+    dialog.lpstrFilter = kind == content::ContentKind::Widget
+        ? L"WhaleDesK 小组件包 (*.wdwidget;*.mdwidget)\0*.wdwidget;*.mdwidget\0所有文件 (*.*)\0*.*\0"
+        : L"WhaleDesK 壁纸包 (*.wdwall;*.mdwall)\0*.wdwall;*.mdwall\0所有文件 (*.*)\0*.*\0";
+    dialog.lpstrTitle = kind == content::ContentKind::Widget
+        ? L"选择 .wdwidget 小组件内容包"
+        : L"选择 .wdwall 壁纸主题包";
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (!GetOpenFileNameW(&dialog)) return std::nullopt;
 
-    ComPtr<IFileOpenDialog> dialog;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(dialog.GetAddressOf())))) {
-        if (uninitialize) CoUninitialize();
-        return std::nullopt;
-    }
-
-    FILEOPENDIALOGOPTIONS options{};
-    dialog->GetOptions(&options);
-    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    dialog->SetTitle(kind == content::ContentKind::Widget
-                         ? L"选择 .mdwidget 内容包目录"
-                         : L"选择 .mdwall 壁纸主题包目录");
-
-    if (dialog->Show(owner) != S_OK) {
-        if (uninitialize) CoUninitialize();
-        return std::nullopt;
-    }
-
-    ComPtr<IShellItem> item;
-    PWSTR rawPath = nullptr;
-    fs::path selected;
-    if (SUCCEEDED(dialog->GetResult(item.GetAddressOf())) && item &&
-        SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath)) && rawPath) {
-        selected = rawPath;
-    }
-    if (rawPath) CoTaskMemFree(rawPath);
-    if (uninitialize) CoUninitialize();
-
-    if (selected.empty()) return std::nullopt;
+    const fs::path selected(path);
     content::ContentKind detected{};
-    if (!IsPackageDirectory(selected, &detected) || detected != kind) {
+    if (!IsPackagePath(selected, &detected) || detected != kind) {
         MessageBoxW(owner,
                     kind == content::ContentKind::Widget
-                        ? L"请选择扩展名为 .mdwidget 的内容包目录。"
-                        : L"请选择扩展名为 .mdwall 的壁纸主题包目录。",
+                        ? L"请选择有效的 .wdwidget / .mdwidget 内容包文件（或直接拖放内容包目录）。"
+                        : L"请选择有效的 .wdwall / .mdwall 壁纸包文件（或直接拖放内容包目录）。",
                     L"WhaleDesK 内容包", MB_OK | MB_ICONWARNING);
         return std::nullopt;
     }
@@ -415,7 +403,7 @@ void InstallPackage(HWND owner, const fs::path& path, content::ContentKind expec
 }
 
 void InstallFromPicker(HWND owner, content::ContentKind kind) {
-    const auto selected = PickPackageDirectory(owner, kind);
+    const auto selected = PickPackageFile(owner, kind);
     if (selected) InstallPackage(owner, *selected, kind);
 }
 
@@ -430,7 +418,7 @@ UINT TrackMenuAtControl(HWND owner, int controlId, HMENU menu) {
 
 void ShowWallpaperAddMenu(HWND owner) {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, kMenuInstallWallpaperPackage, L"安装 .mdwall 主题包…");
+    AppendMenuW(menu, MF_STRING, kMenuInstallWallpaperPackage, L"安装 .wdwall 主题包…");
     AppendMenuW(menu, MF_STRING, kMenuManageWallpaperPackages, L"管理壁纸主题包…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuImportFile, L"从普通文件导入…");
@@ -452,7 +440,7 @@ void ShowWidgetCreateMenu(HWND owner) {
     AppendMenuW(menu, MF_STRING, kMenuWidgetTodayTasks, L"今日待办");
     AppendMenuW(menu, MF_STRING, kMenuWidgetWeatherGlass, L"玻璃天气");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuInstallWidgetPackage, L"安装 .mdwidget 内容包…");
+    AppendMenuW(menu, MF_STRING, kMenuInstallWidgetPackage, L"安装 .wdwidget 内容包…");
     AppendMenuW(menu, MF_STRING, kMenuManageWidgetPackages, L"管理小组件内容包…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuWidgetAuto, L"自动轮换下一个");
@@ -487,7 +475,7 @@ LRESULT CALLBACK LibrarySubclassProc(
             wchar_t path[32768]{};
             if (DragQueryFileW(drop, 0, path, static_cast<UINT>(std::size(path))) > 0) {
                 content::ContentKind kind{};
-                if (IsPackageDirectory(path, &kind)) {
+                if (IsPackagePath(path, &kind)) {
                     DragFinish(drop);
                     InstallPackage(hwnd, path, kind);
                     return 0;

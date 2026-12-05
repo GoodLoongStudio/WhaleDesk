@@ -20,6 +20,7 @@
 #include "whaledesk/StartupManager.h"
 #include "whaledesk/WhaleSearchBandPolicy.h"
 #include "whaledesk/WhaleSystemSyncBridge.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleCreatorCliRunner.h"
 
 #include <windows.h>
@@ -736,6 +737,7 @@ int RunNativeToolWorkerIfRequested(bool& handled) {
 bool RunNativeSelfTest() {
     if (!HasLoopbackProxyBypass()) return false;
     if (!HasBundledRuntimePathIfInstalled()) return false;
+    if (!whaledesk::content::WhaleContentArchive::SelfTest()) return false;
     if (!whaledesk::wallpaper::BuiltinWallpaperCatalogSelfTest()) return false;
     if (!whaledesk::wallpaper::DesktopWidgetStore::SelfTest()) return false;
 

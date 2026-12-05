@@ -1,6 +1,7 @@
 #include "whaledesk/WhaleWidgetContentCatalog.h"
 
 #include "whaledesk/AppPaths.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentDefinitionLoader.h"
 
 #include <windows.h>
@@ -29,10 +30,10 @@ bool ValidDefinitionId(std::wstring_view value) noexcept {
     });
 }
 
-bool IsMdWidgetDirectory(const fs::directory_entry& entry) {
+bool IsWidgetDirectory(const fs::directory_entry& entry) {
     std::error_code ec;
     if (!entry.is_directory(ec) || ec) return false;
-    return _wcsicmp(entry.path().extension().c_str(), L".mdwidget") == 0;
+    return WhaleContentArchive::IsWidgetExtension(entry.path().extension().wstring());
 }
 
 bool ResolveOneRoot(
@@ -52,7 +53,7 @@ bool ResolveOneRoot(
     std::optional<ResolvedWidgetContent> match;
     for (const auto& entry : fs::directory_iterator(root, fs::directory_options::skip_permission_denied, ec)) {
         if (ec) break;
-        if (!IsMdWidgetDirectory(entry)) continue;
+        if (!IsWidgetDirectory(entry)) continue;
 
         ContentDefinition definition;
         std::wstring loadError;
@@ -60,7 +61,7 @@ bool ResolveOneRoot(
         if (definition.kind != ContentKind::Widget || definition.id != definitionId) continue;
 
         if (match)
-            return Fail(error, L"Duplicate .mdwidget definition id in content root: " + std::wstring(definitionId));
+            return Fail(error, L"Duplicate widget definition id in content root: " + std::wstring(definitionId));
         match = ResolvedWidgetContent{entry.path(), std::move(definition)};
     }
     if (ec) return Fail(error, L"Unable to enumerate Widget content root: " + root.wstring());

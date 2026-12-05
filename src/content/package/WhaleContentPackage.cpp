@@ -1,4 +1,5 @@
 #include "whaledesk/WhaleContentPackage.h"
+#include "whaledesk/WhaleContentArchive.h"
 
 #include "whaledesk/JsonStringField.h"
 
@@ -197,8 +198,20 @@ std::optional<int> ExtractJsonInt(std::string_view json, std::string_view key) {
 
 bool ExtensionMatchesKind(const fs::path& root, ContentKind kind) {
     const auto extension = LowerPathText(root.extension().wstring());
-    if (kind == ContentKind::Wallpaper) return extension == L".mdwall";
-    return extension == L".mdwidget";
+    if (kind == ContentKind::Wallpaper) return WhaleContentArchive::IsWallpaperExtension(extension);
+    return WhaleContentArchive::IsWidgetExtension(extension);
+}
+
+bool ValidateEntryExtension(ContentRuntimeKind runtime, const fs::path& entry, std::wstring* error) {
+    const auto ext = LowerPathText(entry.extension().wstring());
+    if (runtime == ContentRuntimeKind::Scene) {
+        if (ext != L".json")
+            return Fail(error, L"Scene runtime entry must be a JSON file.");
+    } else {
+        if (ext != L".html" && ext != L".htm")
+            return Fail(error, L"Web runtime entry must be an HTML file.");
+    }
+    return true;
 }
 
 bool ValidateOptionalFile(
@@ -310,18 +323,29 @@ bool WhaleContentPackage::Validate(
     std::wstring* error) {
     if (error) error->clear();
     std::error_code ec;
-    if (!fs::exists(packageRoot, ec) || !fs::is_directory(packageRoot, ec))
-        return Fail(error, L"Whale content package directory does not exist: " + packageRoot.wstring());
-
-    const fs::path manifestPath = packageRoot / L"manifest.json";
-    if (!fs::exists(manifestPath, ec) || !fs::is_regular_file(manifestPath, ec))
-        return Fail(error, L"Whale content package requires manifest.json.");
-    if (!FileWithinBudget(manifestPath, kManifestMaxBytes))
-        return Fail(error, L"Whale content manifest exceeds size budget.");
+    const bool isArchive = fs::exists(packageRoot, ec) && fs::is_regular_file(packageRoot, ec);
+    const bool isDirectory = !isArchive && fs::exists(packageRoot, ec) && fs::is_directory(packageRoot, ec);
+    if (!isArchive && !isDirectory)
+        return Fail(error, L"Whale content package does not exist: " + packageRoot.wstring());
 
     std::string json;
-    if (!ReadTextFile(manifestPath, kManifestMaxBytes, &json) || json.empty())
-        return Fail(error, L"Cannot read Whale content manifest.json.");
+    if (isArchive) {
+        if (!WhaleContentArchive::IsZipArchiveFile(packageRoot))
+            return Fail(error, L"Whale content package file must be a ZIP archive: " + packageRoot.wstring());
+        if (!WhaleContentArchive::ReadPackageFile(
+                packageRoot, L"manifest.json", kManifestMaxBytes, &json, error)) {
+            return false;
+        }
+        if (json.empty()) return Fail(error, L"Cannot read Whale content manifest.json.");
+    } else {
+        const fs::path manifestPath = packageRoot / L"manifest.json";
+        if (!fs::exists(manifestPath, ec) || !fs::is_regular_file(manifestPath, ec))
+            return Fail(error, L"Whale content package requires manifest.json.");
+        if (!FileWithinBudget(manifestPath, kManifestMaxBytes))
+            return Fail(error, L"Whale content manifest exceeds size budget.");
+        if (!ReadTextFile(manifestPath, kManifestMaxBytes, &json) || json.empty())
+            return Fail(error, L"Cannot read Whale content manifest.json.");
+    }
 
     const auto schema = ExtractJsonInt(json, "schema");
     const auto id = ExtractJsonString(json, "id");
@@ -363,7 +387,7 @@ bool WhaleContentPackage::Validate(
     if (!ParseRuntime(*runtimeText, &parsed.runtime))
         return Fail(error, L"Whale content package runtime must be scene or web.");
     if (!ExtensionMatchesKind(packageRoot, parsed.kind))
-        return Fail(error, L"Package extension must match manifest kind (.mdwall/.mdwidget).");
+        return Fail(error, L"Package extension must match manifest kind (.wdwall/.mdwall or .wdwidget/.mdwidget).");
 
     parsed.entry = fs::u8path(*entryText);
     if (parametersText && !parametersText->empty()) parsed.parameters = fs::u8path(*parametersText);
@@ -397,31 +421,47 @@ bool WhaleContentPackage::Validate(
         }
     }
 
-    fs::path entryPath;
-    if (!ResolvePackagePath(packageRoot, parsed.entry, &entryPath, error)) return false;
-    if (!fs::exists(entryPath, ec) || !fs::is_regular_file(entryPath, ec))
-        return Fail(error, L"Package entry does not exist: " + parsed.entry.wstring());
+    if (!ValidateEntryExtension(parsed.runtime, parsed.entry, error)) return false;
+    const auto entryLimit =
+        parsed.runtime == ContentRuntimeKind::Scene ? kSceneEntryMaxBytes : kWebEntryMaxBytes;
 
-    if (parsed.runtime == ContentRuntimeKind::Scene) {
-        if (LowerPathText(entryPath.extension().wstring()) != L".json")
-            return Fail(error, L"Scene runtime entry must be a JSON file.");
-        if (!FileWithinBudget(entryPath, kSceneEntryMaxBytes))
-            return Fail(error, L"Scene runtime entry exceeds size budget.");
+    if (isArchive) {
+        if (!WhaleContentArchive::HasPackageFile(packageRoot, parsed.entry, entryLimit, error))
+            return false;
+        if (!parsed.parameters.empty()) {
+            if (LowerPathText(parsed.parameters.extension().wstring()) != L".json")
+                return Fail(error, L"Parameter schema must be a JSON file.");
+            if (!WhaleContentArchive::HasPackageFile(
+                    packageRoot, parsed.parameters, kParameterMaxBytes, error)) {
+                return false;
+            }
+        }
+        if (!parsed.preview.empty() &&
+            !WhaleContentArchive::HasPackageFile(packageRoot, parsed.preview, kPreviewMaxBytes, error)) {
+            return false;
+        }
     } else {
-        const auto ext = LowerPathText(entryPath.extension().wstring());
-        if (ext != L".html" && ext != L".htm")
-            return Fail(error, L"Web runtime entry must be an HTML file.");
-        if (!FileWithinBudget(entryPath, kWebEntryMaxBytes))
-            return Fail(error, L"Web runtime entry exceeds size budget.");
-    }
+        fs::path entryPath;
+        if (!ResolvePackagePath(packageRoot, parsed.entry, &entryPath, error)) return false;
+        if (!fs::exists(entryPath, ec) || !fs::is_regular_file(entryPath, ec))
+            return Fail(error, L"Package entry does not exist: " + parsed.entry.wstring());
+        if (!FileWithinBudget(entryPath, entryLimit)) {
+            return Fail(error,
+                        parsed.runtime == ContentRuntimeKind::Scene
+                            ? L"Scene runtime entry exceeds size budget."
+                            : L"Web runtime entry exceeds size budget.");
+        }
 
-    if (!parsed.parameters.empty()) {
-        if (LowerPathText(parsed.parameters.extension().wstring()) != L".json")
-            return Fail(error, L"Parameter schema must be a JSON file.");
-        if (!ValidateOptionalFile(packageRoot, parsed.parameters, kParameterMaxBytes, L"Parameter", error)) return false;
+        if (!parsed.parameters.empty()) {
+            if (LowerPathText(parsed.parameters.extension().wstring()) != L".json")
+                return Fail(error, L"Parameter schema must be a JSON file.");
+            if (!ValidateOptionalFile(packageRoot, parsed.parameters, kParameterMaxBytes, L"Parameter", error))
+                return false;
+        }
+        if (!parsed.preview.empty() &&
+            !ValidateOptionalFile(packageRoot, parsed.preview, kPreviewMaxBytes, L"Preview", error))
+            return false;
     }
-    if (!parsed.preview.empty() &&
-        !ValidateOptionalFile(packageRoot, parsed.preview, kPreviewMaxBytes, L"Preview", error)) return false;
 
     if (manifest) *manifest = std::move(parsed);
     if (error) error->clear();
@@ -437,8 +477,6 @@ bool WhaleContentPackage::Load(
     WhaleContentPackageManifest manifest;
     if (!Validate(packageRoot, &manifest, error)) return false;
 
-    fs::path entryPath;
-    if (!ResolvePackagePath(packageRoot, manifest.entry, &entryPath, error)) return false;
     const auto entryLimit = manifest.runtime == ContentRuntimeKind::Scene ? kSceneEntryMaxBytes : kWebEntryMaxBytes;
 
     LoadedWhaleContentPackage loaded;
@@ -446,14 +484,31 @@ bool WhaleContentPackage::Load(
     loaded.root = fs::weakly_canonical(packageRoot, ec);
     if (ec) loaded.root = packageRoot.lexically_normal();
     loaded.manifest = manifest;
-    if (!ReadTextFile(entryPath, entryLimit, &loaded.entrySourceUtf8) || loaded.entrySourceUtf8.empty())
-        return Fail(error, L"Package entry cannot be read or is empty.");
 
-    if (!manifest.parameters.empty()) {
-        fs::path parameterPath;
-        if (!ResolvePackagePath(packageRoot, manifest.parameters, &parameterPath, error)) return false;
-        if (!ReadTextFile(parameterPath, kParameterMaxBytes, &loaded.parameterSourceUtf8))
-            return Fail(error, L"Package parameter schema cannot be read.");
+    if (fs::is_regular_file(packageRoot, ec) && !ec) {
+        if (!WhaleContentArchive::ReadPackageFile(
+                packageRoot, manifest.entry, entryLimit, &loaded.entrySourceUtf8, error) ||
+            loaded.entrySourceUtf8.empty()) {
+            return Fail(error, L"Package entry cannot be read from archive or is empty.");
+        }
+        if (!manifest.parameters.empty() &&
+            !WhaleContentArchive::ReadPackageFile(
+                packageRoot, manifest.parameters, kParameterMaxBytes,
+                &loaded.parameterSourceUtf8, error)) {
+            return Fail(error, L"Package parameter schema cannot be read from archive.");
+        }
+    } else {
+        fs::path entryPath;
+        if (!ResolvePackagePath(packageRoot, manifest.entry, &entryPath, error)) return false;
+        if (!ReadTextFile(entryPath, entryLimit, &loaded.entrySourceUtf8) || loaded.entrySourceUtf8.empty())
+            return Fail(error, L"Package entry cannot be read or is empty.");
+
+        if (!manifest.parameters.empty()) {
+            fs::path parameterPath;
+            if (!ResolvePackagePath(packageRoot, manifest.parameters, &parameterPath, error)) return false;
+            if (!ReadTextFile(parameterPath, kParameterMaxBytes, &loaded.parameterSourceUtf8))
+                return Fail(error, L"Package parameter schema cannot be read.");
+        }
     }
 
     *package = std::move(loaded);
@@ -509,8 +564,18 @@ bool WhaleContentPackage::SelfTest() {
     fs::path resolved;
     const bool traversalRejected = !ResolvePackagePath(root, fs::path(L"..") / L"outside.json", &resolved, &error);
 
+    const fs::path zipPath = fs::temp_directory_path() / L"WhaleDesK-ContentPackage-SelfTest.wdwall";
+    fs::remove(zipPath, ec);
+    LoadedWhaleContentPackage loadedZip;
+    const bool zipValid = valid &&
+        WhaleContentArchive::PackDirectory(root, zipPath, &error) &&
+        Load(zipPath, &loadedZip, &error) &&
+        loadedZip.manifest.id == "com.goodloong.self-test" &&
+        !loadedZip.entrySourceUtf8.empty();
+    fs::remove(zipPath, ec);
+
     fs::remove_all(root, ec);
-    return valid && traversalRejected;
+    return valid && traversalRejected && zipValid;
 }
 
 } // namespace whaledesk::content

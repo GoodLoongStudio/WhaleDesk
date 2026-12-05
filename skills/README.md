@@ -6,10 +6,10 @@
 
 | Skill | 职责 | 何时用 |
 | --- | --- | --- |
-| `whaledesk-creator` | **一站式外部强 Agent 创作总入口**：涵盖 `.mdwall` 壁纸（2D/2.5D/Puppet/粒子/13后处理/视频图层/3D）、`.mdwidget` 数据组件、Web 壁纸（WE 兼容桥 + 参数）、5 套黄金模板与零依赖 Python 离线自检脚本 | 推荐外部强 Agent（Claude Code / Codex / Cursor / Antigravity / Cindy）直接安装或复制链接使用 |
+| `whaledesk-creator` | **一站式外部强 Agent 创作总入口**：涵盖 `.wdwall` 壁纸（2D/2.5D/Puppet/粒子/13后处理/视频图层/3D）、`.wdwidget` 数据组件、Web 壁纸（WE 兼容桥 + 参数）、5 套黄金模板与零依赖 Python 离线自检/打包脚本（`validate_package.py` / `pack_package.py`） | 推荐外部强 Agent（Claude Code / Codex / Cursor / Antigravity / Cindy）直接安装或复制链接使用 |
 | `content-package-basics` | 包契约:manifest / 稳定 ID / Package Root / capability / 参数 / 绑定 | 组合式细粒度调用底座 |
-| `wallpaper-content` | 壁纸领域规则:`.mdwall`、wallpaper profile、载体×运行时选型、click-through 语义、阶段 A–D 渲染能力 | 生成壁纸时 |
-| `widget-content` | 组件领域规则:`.mdwidget`、widget profile、geometry policy、5 项数据能力与桌面层级 | 生成组件时 |
+| `wallpaper-content` | 壁纸领域规则:`.wdwall`、wallpaper profile、载体×运行时选型、click-through 语义、阶段 A–D 渲染能力 | 生成壁纸时 |
+| `widget-content` | 组件领域规则:`.wdwidget`、widget profile、geometry policy、5 项数据能力与桌面层级 | 生成组件时 |
 | `content-review` | 安全与性能门禁 | **产出后必跑**,通过才允许交付 |
 
 ## 分类约定
@@ -39,10 +39,10 @@ Web 运行时是给**用户手工或第三方内容**用的,不属于 skill 的�
 每个 skill 产出的是内容包源文件,不是可执行代码:
 
 ```text
-<name>.mdwall/            <name>.mdwidget/
-├─ manifest.json          ├─ manifest.json
-├─ parameters.json        ├─ parameters.json
-└─ scene.json             └─ scene.json
+<name>.wdwall (ZIP，或源码目录)   <name>.wdwidget (ZIP，或源码目录)
+├─ manifest.json                ├─ manifest.json
+├─ parameters.json              ├─ parameters.json
+└─ scene.json                   └─ scene.json
 ```
 
 格式契约以仓库内既有文档为准:

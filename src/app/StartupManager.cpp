@@ -244,6 +244,7 @@ void RegisterExplorerWallpaperVerb() {
         L"Software\\Classes\\SystemFileAssociations\\.webp\\shell\\WhaleDesKSetWallpaper",
         L"Software\\Classes\\SystemFileAssociations\\.html\\shell\\WhaleDesKSetWallpaper",
         L"Software\\Classes\\SystemFileAssociations\\.htm\\shell\\WhaleDesKSetWallpaper",
+        L"Software\\Classes\\SystemFileAssociations\\.wdwall\\shell\\WhaleDesKSetWallpaper",
         L"Software\\Classes\\SystemFileAssociations\\.mdwall\\shell\\WhaleDesKSetWallpaper",
     };
     const wchar_t* verb = L"设为鲸鱼壁纸";

@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """
-Cross-platform zero-dependency static precheck for WhaleDesK content packages
-(.mdwall / .mdwidget Scene packages AND Web wallpaper folders).
+Cross-platform zero-dependency static precheck AND ZIP packager helper for
+WhaleDesK content packages (.wdwall / .wdwidget ZIP archives or directories,
+plus legacy .mdwall / .mdwidget and Web wallpaper folders).
 
 Usage:
-  python3 validate_package.py <package-dir> [--json]
+  python3 validate_package.py <package-dir-or-archive> [--json]
 """
 
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
+import zipfile
+
+VALID_ARCHIVE_EXTS = {".wdwall", ".wdwidget", ".mdwall", ".mdwidget"}
+WALLPAPER_EXTS = {".wdwall", ".mdwall"}
+WIDGET_EXTS = {".wdwidget", ".mdwidget"}
 
 VALID_CAPABILITIES = {
     "clock.read",
@@ -122,7 +130,7 @@ def validate_web_folder(root, errors, warnings):
     return "web"
 
 
-def validate_scene_package(root, errors, warnings):
+def validate_scene_package(root, errors, warnings, original_ext=None):
     manifest = load_json(os.path.join(root, "manifest.json"), errors, "manifest.json")
     if not isinstance(manifest, dict):
         return "unknown"
@@ -138,8 +146,26 @@ def validate_scene_package(root, errors, warnings):
     kind = manifest.get("kind")
     if kind not in ("wallpaper", "widget"):
         errors.append(f"manifest.json: kind must be 'wallpaper' or 'widget' (got {kind!r})")
-    if manifest.get("runtime") != "scene":
-        errors.append(f"manifest.json: runtime must be 'scene' for Scene packages (got {manifest.get('runtime')!r})")
+    if original_ext:
+        ext_low = original_ext.lower()
+        if ext_low in VALID_ARCHIVE_EXTS:
+            if kind == "wallpaper" and ext_low not in WALLPAPER_EXTS:
+                errors.append(f"Extension {original_ext} expects wallpaper manifest kind, got {kind!r}")
+            elif kind == "widget" and ext_low not in WIDGET_EXTS:
+                errors.append(f"Extension {original_ext} expects widget manifest kind, got {kind!r}")
+
+    runtime = manifest.get("runtime")
+    if runtime not in ("scene", "web"):
+        errors.append(f"manifest.json: runtime must be 'scene' or 'web' (got {runtime!r})")
+    if runtime == "web":
+        entry_rel = manifest.get("entry", "index.html")
+        ok, full = is_safe_relpath(root, entry_rel)
+        if not ok:
+            errors.append(f"manifest.json entry invalid: {full}")
+            return "web"
+        if not os.path.isfile(full):
+            errors.append(f"Web manifest entry missing: {entry_rel}")
+        return validate_web_folder(root, errors, warnings)
 
     caps = manifest.get("capabilities", [])
     if not isinstance(caps, list):
@@ -159,158 +185,171 @@ def validate_scene_package(root, errors, warnings):
                 if not isinstance(val, (int, float)) or not (0.05 <= val <= 0.95):
                     errors.append(f"manifest.json: geometry.{dim} must be normalized in [0.05, 0.95]")
 
-    param_ids = set()
     param_rel = manifest.get("parameters")
+    param_ids = set()
     if param_rel:
-        ok, ppath = is_safe_relpath(root, param_rel)
+        ok, full = is_safe_relpath(root, param_rel)
         if not ok:
-            errors.append(f"manifest.json parameters: {ppath}")
+            errors.append(f"manifest.json parameters invalid: {full}")
         else:
-            pdoc = load_json(ppath, errors, param_rel)
-            if isinstance(pdoc, dict):
-                if pdoc.get("schema") != 1:
-                    errors.append(f"{param_rel}: schema must be 1")
-                for item in pdoc.get("parameters", []):
-                    pid = item.get("id", "")
-                    if not isinstance(pid, str) or not pid.startswith("param://"):
-                        errors.append(f"{param_rel}: parameter id must start with 'param://': {pid!r}")
-                    else:
+            pdata = load_json(full, errors, param_rel)
+            if isinstance(pdata, dict):
+                for p in pdata.get("parameters", []):
+                    pid = p.get("id")
+                    if pid:
                         param_ids.add(pid)
-                    if item.get("type") == "float":
-                        lo, hi, dv = item.get("min"), item.get("max"), item.get("default")
-                        if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) and isinstance(dv, (int, float)):
-                            if dv < lo or dv > hi:
-                                errors.append(f"{param_rel}: float '{pid}' default {dv} outside [{lo}, {hi}]")
+                    ptype = p.get("type")
+                    default = p.get("default")
+                    if ptype in ("float", "int") and isinstance(default, (int, float)):
+                        mn, mx = p.get("min"), p.get("max")
+                        if mn is not None and default < mn:
+                            errors.append(f"{param_rel}: '{pid}' default {default} < min {mn}")
+                        if mx is not None and default > mx:
+                            errors.append(f"{param_rel}: '{pid}' default {default} > max {mx}")
 
     entry_rel = manifest.get("entry", "scene.json")
     ok, scene_path = is_safe_relpath(root, entry_rel)
     if not ok:
-        errors.append(f"manifest.json entry: {scene_path}")
+        errors.append(f"manifest.json entry invalid: {scene_path}")
         return "unknown"
-
     scene = load_json(scene_path, errors, entry_rel)
     if not isinstance(scene, dict):
         return "unknown"
 
     if scene.get("schema") != 1:
         errors.append("scene.json: schema must be 1")
-    spatial = scene.get("spatial", "2d")
-    if spatial not in ("2d", "3d"):
-        errors.append(f"scene.json: spatial must be '2d' or '3d' (got {spatial!r})")
+    if kind and scene.get("kind") != kind:
+        errors.append(f"scene.json: kind {scene.get('kind')!r} != manifest kind {kind!r}")
 
+    spatial = scene.get("spatial", "2d")
     uses_gpu = spatial == "3d"
+    nodes = scene.get("nodes", [])
+    node_ids = {n.get("id") for n in nodes if isinstance(n, dict) and n.get("id")}
+    if scene.get("rootNodeId") not in node_ids:
+        errors.append(f"scene.json: rootNodeId {scene.get('rootNodeId')!r} missing from nodes[]")
 
     # Assets
-    assets = {}
-    for a in scene.get("assets", []):
-        aid = a.get("id", "")
-        atype = a.get("type", "")
-        src = a.get("source", "")
+    asset_map = {}
+    for asset in scene.get("assets", []):
+        aid = asset.get("id", "")
+        atype = asset.get("type", "")
+        src = asset.get("source", "")
         if not aid.startswith("asset://"):
             errors.append(f"scene.json asset id must start with 'asset://': {aid!r}")
-        assets[aid] = atype
         ok, full = is_safe_relpath(root, src)
         if not ok:
             errors.append(f"scene.json asset '{aid}': {full}")
             continue
         if not os.path.isfile(full):
-            errors.append(f"scene.json asset '{aid}' file not found: {src}")
+            errors.append(f"scene.json asset '{aid}' missing file: {src}")
             continue
-        size = os.path.getsize(full)
         ext = os.path.splitext(full)[1].lower()
         if atype in ASSET_EXTS and ext not in ASSET_EXTS[atype]:
-            errors.append(f"scene.json asset '{aid}' ({atype}) has unsupported extension '{ext}'")
-        if atype == "image" and size > 25 * 1024 * 1024:
-            errors.append(f"scene.json image '{aid}' exceeds 25 MiB limit")
-        if atype == "video" and size > 250 * 1024 * 1024:
-            errors.append(f"scene.json video '{aid}' exceeds 250 MiB limit")
-        if atype == "shader" and size > 256 * 1024:
-            errors.append(f"scene.json shader '{aid}' exceeds 256 KiB safety limit")
-
-    # Materials
-    materials = {}
-    for m in scene.get("materials", []):
-        mid = m.get("id", "")
-        model = m.get("model", "")
-        materials[mid] = model
-        if model == "builtin" and m.get("builtinName") != "solidColor":
-            errors.append(f"scene.json material '{mid}': only builtinName='solidColor' is supported")
-        if model == "programmable":
+            warnings.append(f"scene.json asset '{aid}' has unexpected extension '{ext}' for type '{atype}'")
+        size = os.path.getsize(full)
+        limit = 250 * 1024 * 1024 if atype == "video" else (256 * 1024 if atype == "shader" else 25 * 1024 * 1024)
+        if size > limit:
+            errors.append(f"scene.json asset '{aid}' exceeds size limit ({size} > {limit} bytes)")
+        if atype in ("mesh", "video", "shader"):
             uses_gpu = True
+        asset_map[aid] = asset
 
-    # Nodes & components
-    nodes = scene.get("nodes", [])
-    node_ids = {n.get("id") for n in nodes if isinstance(n, dict)}
-    if scene.get("rootNodeId") not in node_ids:
-        errors.append(f"scene.json: rootNodeId '{scene.get('rootNodeId')}' does not exist in nodes[]")
+    # Shaders & Materials
+    shader_ids = set()
+    for sh in scene.get("shaders", []):
+        sid = sh.get("id", "")
+        if not sid.startswith("shader://"):
+            errors.append(f"scene.json shader id must start with 'shader://': {sid!r}")
+        shader_ids.add(sid)
+        src = sh.get("source", "")
+        if src:
+            ok, full = is_safe_relpath(root, src)
+            if not ok or not os.path.isfile(full):
+                errors.append(f"scene.json shader '{sid}' missing HLSL file: {src}")
 
+    mat_map = {}
+    for mat in scene.get("materials", []):
+        mid = mat.get("id", "")
+        if not mid.startswith("material://"):
+            errors.append(f"scene.json material id must start with 'material://': {mid!r}")
+        model = mat.get("model", "")
+        if model == "builtin":
+            bname = mat.get("builtinName")
+            if bname != "solidColor":
+                errors.append(f"scene.json material '{mid}': builtinName must be 'solidColor' (got {bname!r})")
+        elif model == "programmable":
+            uses_gpu = True
+            if mat.get("shaderId") not in shader_ids:
+                errors.append(f"scene.json material '{mid}': unknown shaderId {mat.get('shaderId')!r}")
+        else:
+            errors.append(f"scene.json material '{mid}': model must be 'builtin' or 'programmable'")
+        mat_map[mid] = mat
+
+    # Nodes & Components
     comp_ids = set()
-    used_data_prefixes = set()
-    for n in nodes:
-        pid = n.get("parentId", "")
+    used_cap_prefixes = set()
+    for node in nodes:
+        pid = node.get("parentId", "")
         if pid and pid not in node_ids:
-            errors.append(f"scene.json node '{n.get('id')}': dangling parentId '{pid}'")
-        for c in n.get("components", []):
-            cid = c.get("id", "")
-            ckind = c.get("kind", "")
-            comp_ids.add(cid)
-            props = {p.get("name"): p.get("default") for p in c.get("properties", []) if isinstance(p, dict)}
-            if ckind == "script":
-                errors.append(f"scene.json component '{cid}': script components are not allowed in Scene packages")
-            if ckind == "particleSystem":
-                uses_gpu = True
-            if ckind == "videoRenderer":
-                uses_gpu = True
-                vid_ref = props.get("video") or props.get("source")
-                if not vid_ref or assets.get(vid_ref) != "video":
-                    errors.append(f"scene.json videoRenderer '{cid}' must reference a valid video asset")
+            errors.append(f"scene.json node '{node.get('id')}': parentId '{pid}' not found")
+        for comp in node.get("components", []):
+            cid = comp.get("id", "")
+            ckind = comp.get("kind", "")
+            if cid:
+                comp_ids.add(cid)
+            props = {p.get("name"): p.get("default") for p in comp.get("properties", []) if isinstance(p, dict)}
+
             if ckind == "spriteRenderer":
-                mat_id = props.get("materialId", "")
-                tex_id = props.get("texture", "")
-                if mat_id and mat_id not in materials:
-                    errors.append(f"scene.json spriteRenderer '{cid}': unknown materialId '{mat_id}'")
-                if tex_id and tex_id not in assets:
-                    errors.append(f"scene.json spriteRenderer '{cid}': unknown texture '{tex_id}'")
-                if tex_id and mat_id and materials.get(mat_id) == "programmable":
-                    errors.append(f"scene.json spriteRenderer '{cid}': cannot set both texture and programmable materialId (shared t0)")
-                bm = props.get("blendMode", "normal")
-                if bm not in VALID_BLEND_MODES:
-                    errors.append(f"scene.json spriteRenderer '{cid}': invalid blendMode '{bm}'")
-                elif bm != "normal":
+                has_tex = bool(props.get("texture"))
+                has_mat = bool(props.get("materialId"))
+                if has_tex and has_mat:
+                    errors.append(f"scene.json component '{cid}': spriteRenderer cannot set BOTH texture and materialId (t0 exclusive)")
+                if props.get("texture") and props["texture"] not in asset_map:
+                    errors.append(f"scene.json component '{cid}': unknown texture asset '{props['texture']}'")
+                if props.get("maskTexture") and props["maskTexture"] not in asset_map:
+                    errors.append(f"scene.json component '{cid}': unknown maskTexture '{props['maskTexture']}'")
+                if props.get("materialId") and props["materialId"] not in mat_map:
+                    errors.append(f"scene.json component '{cid}': unknown materialId '{props['materialId']}'")
+                bm = props.get("blendMode")
+                if bm and bm not in VALID_BLEND_MODES:
+                    errors.append(f"scene.json component '{cid}': invalid blendMode '{bm}'")
+                if bm and bm != "normal":
                     uses_gpu = True
+                mc = props.get("maskChannel")
+                if mc and mc not in VALID_MASK_CHANNELS:
+                    errors.append(f"scene.json component '{cid}': invalid maskChannel '{mc}'")
                 if props.get("maskTexture"):
                     uses_gpu = True
-                    if props["maskTexture"] not in assets:
-                        errors.append(f"scene.json spriteRenderer '{cid}': unknown maskTexture '{props['maskTexture']}'")
-                mc = props.get("maskChannel", "luma")
-                if mc not in VALID_MASK_CHANNELS:
-                    errors.append(f"scene.json spriteRenderer '{cid}': invalid maskChannel '{mc}'")
-                fx = props.get("effect", "none")
-                if fx not in VALID_SPRITE_EFFECTS:
-                    errors.append(f"scene.json spriteRenderer '{cid}': invalid effect '{fx}'")
-                elif fx != "none":
+                eff = props.get("effect")
+                if eff and eff not in VALID_SPRITE_EFFECTS:
+                    errors.append(f"scene.json component '{cid}': invalid effect '{eff}'")
+                if eff and eff != "none":
                     uses_gpu = True
-                pm = props.get("puppetMode", "none")
-                if pm not in VALID_PUPPET_MODES:
-                    errors.append(f"scene.json spriteRenderer '{cid}': invalid puppetMode '{pm}'")
-                elif pm != "none":
+                if eff == "depthParallax" and not props.get("depthTexture"):
+                    errors.append(f"scene.json component '{cid}': depthParallax requires depthTexture")
+                if props.get("depthTexture") and props["depthTexture"] not in asset_map:
+                    errors.append(f"scene.json component '{cid}': unknown depthTexture '{props['depthTexture']}'")
+                pm = props.get("puppetMode")
+                if pm and pm not in VALID_PUPPET_MODES:
+                    errors.append(f"scene.json component '{cid}': invalid puppetMode '{pm}'")
+                if pm and pm != "none":
                     uses_gpu = True
-            if ckind == "textRenderer":
-                val = str(props.get("value", ""))
-                for m in re.finditer(r"\{\{\s*data\.([a-z]+)\.", val):
-                    used_data_prefixes.add(m.group(1))
-                fa = props.get("fontAsset", "")
-                if fa and assets.get(fa) != "font":
-                    errors.append(f"scene.json textRenderer '{cid}': fontAsset '{fa}' must reference a font asset")
+            elif ckind == "videoRenderer":
+                uses_gpu = True
+                if props.get("video") not in asset_map:
+                    errors.append(f"scene.json component '{cid}': videoRenderer requires valid video asset")
+            elif ckind == "meshRenderer":
+                uses_gpu = True
+                if not props.get("mesh") and not props.get("meshPrimitive"):
+                    errors.append(f"scene.json component '{cid}': meshRenderer requires mesh or meshPrimitive")
+            elif ckind == "textRenderer":
+                tmpl = props.get("template") or props.get("text") or ""
+                if isinstance(tmpl, str):
+                    for m in re.findall(r"\{\{data\.([a-z]+)\.", tmpl):
+                        used_cap_prefixes.add(m)
 
-    prefix_to_cap = {
-        "time": "clock.read",
-        "weather": "weather.read",
-        "tasks": "tasks.read",
-        "music": "music.read",
-        "stock": "stock.read",
-    }
-    for pref in used_data_prefixes:
+    prefix_to_cap = {"time": "clock.read", "weather": "weather.read", "tasks": "tasks.read", "music": "music.read", "stock": "stock.read"}
+    for pref in used_cap_prefixes:
         req = prefix_to_cap.get(pref)
         if req and req not in caps:
             errors.append(f"scene.json uses '{{{{data.{pref}.*}}}}' but manifest.json did not declare capability '{req}'")
@@ -374,34 +413,109 @@ def validate_scene_package(root, errors, warnings):
     return "d3d11" if uses_gpu else "d2d"
 
 
+def safe_extract_archive(archive_path, extract_dir, errors):
+    if not zipfile.is_zipfile(archive_path):
+        errors.append(f"Package file is not a valid ZIP archive: {archive_path}")
+        return None
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        members = zf.infolist()
+        if len(members) > 4096:
+            errors.append("Archive exceeds maximum entry count (4096)")
+            return None
+        total_size = 0
+        file_names = []
+        for info in members:
+            raw_name = info.filename.replace("\\", "/")
+            if not raw_name or raw_name.endswith("/"):
+                continue
+            if raw_name.startswith("/") or re.match(r"^[A-Za-z]:", raw_name):
+                errors.append(f"Archive contains unsafe absolute path: {info.filename}")
+                return None
+            parts = [p for p in raw_name.split("/") if p and p != "."]
+            if not parts or any(p == ".." for p in parts):
+                errors.append(f"Archive contains path traversal: {info.filename}")
+                return None
+            unix_mode = (info.external_attr >> 16) & 0o170000
+            if unix_mode == stat.S_IFLNK:
+                errors.append(f"Archive cannot contain symbolic links: {info.filename}")
+                return None
+            total_size += info.file_size
+            if total_size > 512 * 1024 * 1024:
+                errors.append("Archive uncompressed payload exceeds 512 MiB limit")
+                return None
+            file_names.append((info, "/".join(parts)))
+
+        strip_prefix = None
+        lower_names = {p.lower() for _, p in file_names}
+        if "manifest.json" not in lower_names and "index.html" not in lower_names and file_names:
+            tops = {p.split("/", 1)[0] for _, p in file_names if "/" in p}
+            if len(tops) == 1:
+                candidate = next(iter(tops))
+                if f"{candidate}/manifest.json".lower() in lower_names or f"{candidate}/index.html".lower() in lower_names:
+                    strip_prefix = candidate + "/"
+
+        for info, clean_rel in file_names:
+            target_rel = clean_rel[len(strip_prefix):] if (strip_prefix and clean_rel.startswith(strip_prefix)) else clean_rel
+            if not target_rel:
+                continue
+            out_path = os.path.abspath(os.path.join(extract_dir, target_rel))
+            if not out_path.startswith(os.path.abspath(extract_dir) + os.sep):
+                errors.append(f"Archive entry escapes extraction root: {clean_rel}")
+                return None
+            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            with zf.open(info, "r") as src, open(out_path, "wb") as dst:
+                dst.write(src.read())
+    return extract_dir
+
+
+def validate_target(target, errors, warnings):
+    if os.path.isdir(target):
+        ext = os.path.splitext(target)[1] or None
+        if os.path.isfile(os.path.join(target, "manifest.json")):
+            return validate_scene_package(target, errors, warnings, original_ext=ext)
+        if os.path.isfile(os.path.join(target, "index.html")):
+            return validate_web_folder(target, errors, warnings)
+        errors.append("Directory contains neither manifest.json (Scene package) nor index.html (Web wallpaper).")
+        return "unknown"
+
+    if os.path.isfile(target):
+        ext = os.path.splitext(target)[1].lower()
+        if ext not in VALID_ARCHIVE_EXTS:
+            warnings.append(f"Archive extension '{ext}' is non-standard (expected .wdwall / .wdwidget).")
+        with tempfile.TemporaryDirectory(prefix="whaledesk_val_") as tmp:
+            extracted = safe_extract_archive(target, tmp, errors)
+            if not extracted:
+                return "unknown"
+            if os.path.isfile(os.path.join(extracted, "manifest.json")):
+                return validate_scene_package(extracted, errors, warnings, original_ext=ext)
+            if os.path.isfile(os.path.join(extracted, "index.html")):
+                return validate_web_folder(extracted, errors, warnings)
+            errors.append("Archive contains neither manifest.json nor index.html.")
+            return "unknown"
+
+    errors.append(f"Package path does not exist: {target}")
+    return "unknown"
+
+
 def main():
     args = sys.argv[1:]
     as_json = "--json" in args
     paths = [a for a in args if not a.startswith("-")]
     if len(paths) != 1:
-        print("Usage: python3 validate_package.py <package-dir> [--json]", file=sys.stderr)
+        print("Usage: python3 validate_package.py <package-dir-or-archive> [--json]", file=sys.stderr)
         return 2
 
-    root = paths[0]
+    target = paths[0]
     errors = []
     warnings = []
-    if not os.path.isdir(root):
-        errors.append(f"Package directory does not exist: {root}")
-        route = "unknown"
-    elif os.path.isfile(os.path.join(root, "manifest.json")):
-        route = validate_scene_package(root, errors, warnings)
-    elif os.path.isfile(os.path.join(root, "index.html")):
-        route = validate_web_folder(root, errors, warnings)
-    else:
-        errors.append("Directory contains neither manifest.json (Scene package) nor index.html (Web wallpaper).")
-        route = "unknown"
+    route = validate_target(target, errors, warnings)
 
     ok = len(errors) == 0
     if as_json:
         print(json.dumps({"ok": ok, "backendRoute": route, "errors": errors, "warnings": warnings}, ensure_ascii=False, indent=2))
     else:
         status = "PASS" if ok else "FAIL"
-        print(f"[{status}] {root} (route={route}, errors={len(errors)}, warnings={len(warnings)})")
+        print(f"[{status}] {target} (route={route}, errors={len(errors)}, warnings={len(warnings)})")
         for e in errors:
             print(f"  ERROR: {e}")
         for w in warnings:

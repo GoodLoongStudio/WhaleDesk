@@ -57,9 +57,9 @@ inline std::wstring ExternalAgentPrompt() {
         L"请先阅读 WhaleDesK 官方创作规范：\r\n"
         L"https://raw.githubusercontent.com/GoodLoongStudio/WhaleDesk/main/skills/whaledesk-creator/SKILL.md\r\n"
         L"（按需参考同目录下的 references/、templates/ 与 scripts/validate_package.py）\r\n\r\n"
-        L"然后帮我制作一个 WhaleDesK 动态壁纸（.mdwall）或桌面小组件（.mdwidget）：\r\n"
+        L"然后帮我制作一个 WhaleDesK 动态壁纸（.wdwall）或桌面小组件（.wdwidget）：\r\n"
         L"主题：【在这里写你的创意，例如：深海 3D 大肥鱼壁纸 / 磨砂玻璃天气时钟小组件】\r\n"
-        L"要求：生成完整素材与配置文件，先运行 validate_package.py 自检通过；如果本机装了 WhaleDesK，再做真实渲染预览供我确认。");
+        L"要求：生成完整素材与配置文件，先运行 validate_package.py 自检并打包成单文件 .wdwall/.wdwidget；如果本机装了 WhaleDesK，再做真实渲染预览供我确认。");
 }
 
 inline std::wstring CreatorShareCardText() {

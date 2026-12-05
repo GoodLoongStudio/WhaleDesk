@@ -1,6 +1,7 @@
 #include "whaledesk/WallpaperIndependentLayout.h"
 #include "whaledesk/BuiltinWallpaperCatalog.h"
 #include "whaledesk/WhaleContentPackage.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackageManager.h"
 #include "whaledesk/WebWallpaperHost.h"
 
@@ -87,16 +88,18 @@ bool SourceAvailable(const WallpaperLibraryItem& item) {
         }
 
         // Built-in scenes are key-driven and have no source path. Legacy
-        // canonical Scene records may still carry a physical .mdwall path.
+        // canonical Scene records may still carry a physical .wdwall/.mdwall path.
         if (item.source.empty()) return FindBuiltinWallpaper(item.id) != nullptr;
         std::error_code ec;
-        if (fs::is_directory(item.source, ec) && _wcsicmp(item.source.extension().c_str(), L".mdwall") == 0)
+        if (fs::is_directory(item.source, ec) &&
+            content::WhaleContentArchive::IsWallpaperExtension(item.source.extension().wstring()))
             return true;
         ec.clear();
         if (fs::is_regular_file(item.source, ec)) {
             fs::path current = item.source.parent_path();
             while (!current.empty()) {
-                if (_wcsicmp(current.extension().c_str(), L".mdwall") == 0) return true;
+                if (content::WhaleContentArchive::IsWallpaperExtension(current.extension().wstring()))
+                    return true;
                 const fs::path parent = current.parent_path();
                 if (parent == current) break;
                 current = parent;

@@ -1,4 +1,5 @@
 #include "whaledesk/WhaleContentDefinitionLoader.h"
+#include "whaledesk/WhaleContentArchive.h"
 
 #include <windows.h>
 
@@ -534,8 +535,17 @@ bool ParseGeometry(
     }
 
     std::string manifestSource;
-    if (!ReadUtf8File(package.root / L"manifest.json", WhaleContentPackage::kManifestMaxBytes, &manifestSource))
-        return Fail(error, L"Cannot read content manifest for geometry policy.");
+    std::error_code ec;
+    const bool loadedManifest = fs::is_regular_file(package.root, ec) && !ec
+        ? WhaleContentArchive::ReadPackageFile(
+              package.root, L"manifest.json", WhaleContentPackage::kManifestMaxBytes,
+              &manifestSource, error)
+        : ReadUtf8File(package.root / L"manifest.json", WhaleContentPackage::kManifestMaxBytes,
+                       &manifestSource);
+    if (!loadedManifest) {
+        if (error && error->empty()) *error = L"Cannot read content manifest for geometry policy.";
+        return false;
+    }
     JsonValue root;
     JsonParser parser(manifestSource);
     if (!parser.Parse(&root, error) || !RequireObject(root, L"manifest.json root", error)) return false;

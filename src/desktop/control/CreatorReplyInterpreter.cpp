@@ -9,8 +9,7 @@ namespace {
 
 // 正文里一个看起来像包路径的候选:盘符开头、以该 kind 的扩展名结尾。
 // 它刻意**不**去看盘 —— 存在性与 manifest 是宿主的事,这里只认出形状。
-std::string FindProsePackagePath(std::string_view text, std::uint32_t kind) {
-    const std::string_view extension = CreatorPackageExtension(kind);
+std::string FindProsePackageWithExtension(std::string_view text, std::string_view extension) {
     std::size_t search = 0;
     while (search < text.size()) {
         const std::size_t hit = text.find(extension, search);
@@ -40,6 +39,12 @@ std::string FindProsePackagePath(std::string_view text, std::uint32_t kind) {
         search = end;
     }
     return {};
+}
+
+std::string FindProsePackagePath(std::string_view text, std::uint32_t kind) {
+    if (auto primary = FindProsePackageWithExtension(text, CreatorPackageExtension(kind)); !primary.empty())
+        return primary;
+    return FindProsePackageWithExtension(text, kind == kCreatorKindWidget ? ".wdwidget" : ".wdwall");
 }
 
 } // namespace

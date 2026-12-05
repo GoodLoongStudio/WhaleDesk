@@ -1,6 +1,6 @@
 ---
 name: whaledesk-creator
-description: Author production-ready WhaleDesK dynamic wallpapers (.mdwall), desktop data widgets (.mdwidget), and Wallpaper-Engine-compatible Web wallpapers. Use whenever the user asks to create, remix, fix, or validate a WhaleDesK wallpaper or desktop widget.
+description: Author production-ready WhaleDesK dynamic wallpapers (.wdwall), desktop data widgets (.wdwidget), and Wallpaper-Engine-compatible Web wallpapers. Use whenever the user asks to create, remix, fix, or validate a WhaleDesK wallpaper or desktop widget.
 ---
 
 # WhaleDesK AI Creator Skill
@@ -11,16 +11,16 @@ You are authoring native desktop content for **WhaleDesK** (Windows desktop wall
 
 Pick **one** format based on what the user wants:
 
-| Goal | Output Folder | Runtime | When to Choose |
+| Goal | Final Deliverable | Runtime | When to Choose |
 | --- | --- | --- | --- |
-| **Native Dynamic Wallpaper** | `<name>.mdwall/` | `scene` (D3D11 / D2D) | Layered art, 2.5D depth parallax, water/ripple/foliage effects, 2D Puppet sway/breathe/spring, textured/force-field particles, 13 post-process effects, video layers, 3D `.obj`/`.glb` scenes with 12 lights & fog, audio-reactive visuals, custom HLSL |
-| **Desktop Data Widget** | `<name>.mdwidget/` | `scene` (D2D) | Interactive floating card above desktop icons showing live `time.*`, `weather.*`, `tasks.*`, `music.*`, or `stock.*` via `{{data.*}}` |
-| **Web / Shader / Canvas Wallpaper** | `<name>-web/` (`index.html` + `parameters.json`) | WebView2 (read-only WE bridge) | Procedural HTML5 Canvas / WebGL2 / Three.js visuals, interactive typography, or Wallpaper Engine compatible web themes |
+| **Native Dynamic Wallpaper** | `<name>.wdwall` (ZIP archive built from source folder) | `scene` (D3D11 / D2D) | Layered art, 2.5D depth parallax, water/ripple/foliage effects, 2D Puppet sway/breathe/spring, textured/force-field particles, 13 post-process effects, video layers, 3D `.obj`/`.glb` scenes with 12 lights & fog, audio-reactive visuals, custom HLSL |
+| **Desktop Data Widget** | `<name>.wdwidget` (ZIP archive built from source folder) | `scene` (D2D) | Interactive floating card above desktop icons showing live `time.*`, `weather.*`, `tasks.*`, `music.*`, or `stock.*` via `{{data.*}}` |
+| **Web / Shader / Canvas Wallpaper** | `<name>.wdwall` (`manifest.json` + `index.html` + `parameters.json`) | WebView2 (read-only WE bridge) | Procedural HTML5 Canvas / WebGL2 / Three.js visuals, interactive typography, or Wallpaper Engine compatible web themes |
 
 ## 2. Standard Authoring Workflow (5 Steps)
 
 1. **Read only the reference you need** (progressive disclosure):
-   - Always follow `references/package-contract.md` for `.mdwall` / `.mdwidget` JSON schemas & security boundaries.
+   - Always follow `references/package-contract.md` for `.wdwall` / `.wdwidget` ZIP packages & JSON schemas (legacy `.mdwall` / `.mdwidget` folders also remain compatible).
    - For rich visuals, 2.5D/Puppet/Particles/PostFX/3D/Video/HLSL/Audio: read `references/visual-capabilities.md`.
    - For desktop widgets & live system data: read `references/widgets-and-data.md`.
    - For HTML/Canvas/WebGL web wallpapers: read `references/web-wallpapers.md`.
@@ -33,31 +33,33 @@ Pick **one** format based on what the user wants:
 3. **Generate real visual assets** whenever the design calls for imagery, masks, depth maps, spritesheets, or 3D meshes:
    - Use your image-generation tool or a Python script (Pillow / numpy / procedural SVG-to-PNG / procedural `.obj` generator) to create crisp local assets inside the package's media subfolder.
    - Keep images `<= 25 MiB`, videos `<= 250 MiB`, custom HLSL `<= 256 KiB`.
-4. **Validate before delivering**:
-   - **Always run the cross-platform offline precheck** (works on Windows/macOS/Linux):
+4. **Validate & package into single-file `.wdwall` / `.wdwidget` before delivering**:
+   - **Always run the cross-platform offline precheck + ZIP packager** (works on Windows/macOS/Linux):
      ```bash
      python3 scripts/validate_package.py "<package-dir>"
+     python3 scripts/pack_package.py "<package-dir>" --out "<name>.wdwall"   # or <name>.wdwidget
      ```
-   - **If WhaleDesK is installed on this Windows machine** (optional high-fidelity loop), run the real engine validator & offscreen renderer, then **inspect the rendered PNGs visually** with your vision capability before delivering:
+   - **If WhaleDesK is installed on this Windows machine** (optional high-fidelity loop), run the real engine validator, offscreen renderer (works on both packed `.wdwall`/`.wdwidget` ZIP files and unpacked source directories), or native packer, then **inspect the rendered PNGs visually** with your vision capability before delivering:
      ```powershell
-     WhaleDesK.exe --validate-package "<package-dir>"
-     WhaleDesK.exe --render-preview "<package-dir>" --out "<preview-dir>" --times 0,0.4,1.2 --width 640 --height 360
+     WhaleDesK.exe --validate-package "<name>.wdwall"
+     WhaleDesK.exe --render-preview "<name>.wdwall" --out "<preview-dir>" --times 0,0.4,1.2 --width 640 --height 360
+     # Optional native ZIP pack from directory:
+     WhaleDesK.exe --pack-package "<package-dir>" --out "<name>.wdwall"
      ```
 5. **Deliver & optionally install**:
-   - Default output location on Windows if the user wants it ready in WhaleDesK:
-     - Wallpapers: `%LOCALAPPDATA%\WhaleDesK\WallpaperLibrary\Packages\<name>.mdwall`
-     - Widgets: `%LOCALAPPDATA%\WhaleDesK\DesktopWidgets\Packages\<name>.mdwidget`
-   - Never silently overwrite the user's active desktop without asking; once confirmed, apply with:
+   - Prefer delivering a **single-file compressed `<name>.wdwall` or `<name>.wdwidget`** (standard ZIP archive containing `manifest.json`, `scene.json`, `assets/`, etc.) so the user can double-click, drag-and-drop into WhaleDesK, share easily, or apply directly.
+   - Or if installing on Windows into WhaleDesK's managed library: extract/place in `%LOCALAPPDATA%\WhaleDesK\WallpaperLibrary\Packages\<id>.wdwall\` (or `DesktopWidgets\Packages\<id>.wdwidget\`) or simply run:
      ```powershell
-     WhaleDesK.exe --set-wallpaper "<package-dir>"
+     WhaleDesK.exe --set-wallpaper "<name>.wdwall"
      ```
+   - Never silently overwrite the user's active desktop without asking!
 
 ## 3. Hard Guardrails (Never Violate)
 
 - **Package Root isolation**: All asset references MUST be relative paths strictly inside the package directory. Never use `../`, absolute paths, symlinks, or junctions.
 - **Stable IDs**: `manifest.json` `id` (`com.<author>.<slug>`) is the identity, not the folder name. Never reuse built-in IDs (`com.goodloong.whalecloud`, `com.goodloong.neoncity`, `com.goodloong.mysticmoon`, `com.goodloong.glassclock`, `com.goodloong.todaytasks`, `com.goodloong.weatherglass`).
 - **Scene vs Web boundary**:
-  - `.mdwall` / `.mdwidget` with `runtime: "scene"` are **pure declarative JSON + assets + optional HLSL**. Never put HTML/JS/CSS or `script` components inside a Scene package.
+  - `.wdwall` / `.wdwidget` with `runtime: "scene"` are **pure declarative JSON + assets + optional HLSL**. Never put HTML/JS/CSS or `script` components inside a Scene package.
   - Web wallpapers use the read-only bridge (`window.wallpaper` / `window.wallpaperPropertyListener` / `window.wallpaperRegisterAudioListener`) and MUST remain 100% self-contained offline (no external CDNs, no `chrome.webview.postMessage`).
 - **Sprite t0 exclusivity**: On a `spriteRenderer`, choose **either** `texture` (`assetReference`) **or** `materialId` pointing to a `programmable` material — never both on the same component. Built-in `material.builtinName` ONLY accepts `"solidColor"`.
 - **Bloom pairing**: `bloomThreshold` MUST be paired with `bloomCombine` in `postProcesses[]`.

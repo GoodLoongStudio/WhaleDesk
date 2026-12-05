@@ -11,9 +11,9 @@
 https://raw.githubusercontent.com/GoodLoongStudio/WhaleDesk/main/skills/whaledesk-creator/SKILL.md
 （按需参考同目录下的 references/、templates/ 与 scripts/validate_package.py）
 
-然后帮我制作一个 WhaleDesK 动态壁纸（.mdwall）：
+然后帮我制作一个 WhaleDesK 动态壁纸（.wdwall）：
 主题：【在这里写你的创意，例如：赛博朋克雨夜 2.5D 视差 + 音频响应霓虹雨滴】
-要求：生成完整素材与配置文件，先运行 validate_package.py 自检通过；如果本机装了 WhaleDesK，再做真实渲染预览供我确认。
+要求：生成完整素材与配置文件，先运行 validate_package.py 自检并用 pack_package.py 打包成单文件 .wdwall；如果本机装了 WhaleDesK，再做真实渲染预览供我确认。
 ```
 
 ## 方式二：一条命令安装为常驻 Agent Skill
@@ -32,15 +32,15 @@ npx skills add GoodLoongStudio/WhaleDesk --skill whaledesk-creator
 
 ## 方式三：Windows 本机真引擎闭环校验与视觉预览（可选增强）
 
-如果 Agent 运行在已安装 WhaleDesK 的 Windows 电脑上，除了跨平台静态预检（`validate_package.py`）外，还支持直接调用真实引擎校验、离屏渲染 PNG 给多模态模型自查，并一键应用：
+如果 Agent 运行在已安装 WhaleDesK 的 Windows 电脑上，除了跨平台静态预检与打包（`validate_package.py` / `pack_package.py`）外，还支持直接调用真实引擎校验、离屏渲染 PNG 给多模态模型自查，并一键应用（支持单文件 `.wdwall`/`.wdwidget` ZIP 压缩包与源码目录）：
 
 ```powershell
 # 1. 真引擎解析 + 校验 + 路由检查（输出 JSON）
-WhaleDesK.exe --validate-package "C:\path\to\MyTheme.mdwall"
+WhaleDesK.exe --validate-package "C:\path\to\MyTheme.wdwall"
 
 # 2. 真 D3D11 / D2D 离屏渲染多帧 PNG，供 Agent 视觉自审
-WhaleDesK.exe --render-preview "C:\path\to\MyTheme.mdwall" --out "C:\temp\preview" --times 0,0.4,1.2 --width 640 --height 360
+WhaleDesK.exe --render-preview "C:\path\to\MyTheme.wdwall" --out "C:\temp\preview" --times 0,0.4,1.2 --width 640 --height 360
 
-# 3. 确认满意后应用到桌面
-WhaleDesK.exe --set-wallpaper "C:\path\to\MyTheme.mdwall"
+# 3. 确认满意后安装并一键应用到桌面（支持拖放、文件导入或命令行）
+WhaleDesK.exe --set-wallpaper "C:\path\to\MyTheme.wdwall"
 ```

@@ -25,6 +25,7 @@ enum class CreatorCliAction {
     None,
     ValidatePackage,
     RenderPreview,
+    PackPackage,
 };
 
 struct CreatorCliOptions {
@@ -74,6 +75,9 @@ inline CreatorCliOptions ParseCreatorCliArguments(const std::vector<std::wstring
             opt.packagePath = args[++i];
         } else if (key == L"--render-preview" && i + 1 < args.size()) {
             opt.action = CreatorCliAction::RenderPreview;
+            opt.packagePath = args[++i];
+        } else if (key == L"--pack-package" && i + 1 < args.size()) {
+            opt.action = CreatorCliAction::PackPackage;
             opt.packagePath = args[++i];
         } else if (key == L"--out" && i + 1 < args.size()) {
             opt.outputPath = args[++i];

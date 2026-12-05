@@ -33,6 +33,7 @@
 // `!IsSafeRelativePath(L"C:\\outside.png")`, and a drive letter plus a backslash only
 // escapes a package where a backslash is a separator. Running it here returns false.
 #include "whaledesk/WhaleGpuParameterBlock.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleAnalyticParticleField.h"
 #include "whaledesk/WhaleParticleRuntime.h"
 #include "whaledesk/WhalePostProcessCompiler.h"
@@ -91,6 +92,7 @@ int wmain() {
     // 第十一项:帧调度器。它定的是"这一帧到底还要不要画"(Once 跨过时长时补最后一帧、
     // 空闲内容降到 0FPS、fps 夹紧),而它同样没有调用方。
     Run("WhaleSceneFrameScheduler::SelfTest", WhaleSceneFrameScheduler::SelfTest);
+    Run("WhaleContentArchive::SelfTest", WhaleContentArchive::SelfTest);
 
     std::printf("\n");
     if (failures != 0) {

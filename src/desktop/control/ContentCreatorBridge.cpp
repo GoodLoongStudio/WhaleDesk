@@ -221,14 +221,14 @@ ContentCreatorKind ParseCommandLine(std::wstring_view commandLine) noexcept {
 std::wstring InitialPrompt(ContentCreatorKind kind) {
     if (kind == ContentCreatorKind::Wallpaper) {
         return
-            L"我要使用 WhaleDesK AI 创作制作桌面内容（支持动态壁纸 .mdwall 与桌面小组件 .mdwidget）。"
+            L"我要使用 WhaleDesK AI 创作制作桌面内容（支持动态壁纸 .wdwall 与桌面小组件 .wdwidget）。"
             L"请根据我的具体要求判断输出壁纸还是小组件：先调用 content_skill_get 读取 "
             L"content-package-basics，再按需求读取 wallpaper-content 或 widget-content 以及 "
             L"content-review，生成可预览的内容包，不要未经我确认直接应用到桌面。";
     }
     if (kind == ContentCreatorKind::Widget) {
         return
-            L"我要使用 WhaleDesK AI 创作制作桌面组件或壁纸（默认偏向小组件 .mdwidget，也可按需做 .mdwall）。"
+            L"我要使用 WhaleDesK AI 创作制作桌面组件或壁纸（默认偏向小组件 .wdwidget，也可按需做 .wdwall）。"
             L"请先调用 content_skill_get 读取 content-package-basics、widget-content 和 content-review，"
             L"再先询问我的显示内容、尺寸和交互需求。生成可预览内容包，不要未经我确认直接放到桌面。";
     }

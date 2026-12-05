@@ -63,6 +63,7 @@ set(WHALEDESK_CORE_SOURCES
     content/model/WhaleContentDefinitionLoader.cpp
     content/model/WhaleContentModel.cpp
     content/model/WhaleWidgetContentCatalog.cpp
+    content/package/WhaleContentArchive.cpp
     content/package/WhaleContentPackage.cpp
     content/package/WhaleContentPackageCatalog.cpp
     content/package/WhaleContentPackageManager.cpp

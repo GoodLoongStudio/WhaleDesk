@@ -1,16 +1,16 @@
 ---
 name: wallpaper-content
-description: 生成 WhaleDesK 壁纸内容包(.mdwall)。在 content-package-basics 之上叠加壁纸领域规则:wallpaper profile、click-through 语义、按载体×运行时选择壁纸路径、按需重绘。生成壁纸或修改壁纸内容时使用。
+description: 生成 WhaleDesK 壁纸内容包(.wdwall)。在 content-package-basics 之上叠加壁纸领域规则:wallpaper profile、click-through 语义、按载体×运行时选择壁纸路径、按需重绘。生成壁纸或修改壁纸内容时使用。
 ---
 
 # 壁纸内容生成
 
-在 `content-package-basics` 之上叠加壁纸领域规则。生成 `.mdwall` 壁纸包时使用。
+在 `content-package-basics` 之上叠加壁纸领域规则。生成 `.wdwall`（兼容 `.mdwall`）壁纸包时使用。
 
 ## 何时使用
 
 - 用户要求生成壁纸、动态壁纸、桌面背景类内容
-- 修改已有 `.mdwall` 包的内容
+- 修改已有 `.wdwall` / `.mdwall` 包的内容
 
 ## 正面提示词
 
@@ -18,7 +18,7 @@ description: 生成 WhaleDesK 壁纸内容包(.mdwall)。在 content-package-bas
 在 content-package-basics 的契约之上,壁纸包还遵守:
 
 【profile 与扩展名】
-- profile 为 wallpaper,包扩展名为 .mdwall。
+- profile 为 wallpaper,包扩展名为 .wdwall（兼容 .mdwall）。
 - kind 为 wallpaper。
 
 【分类:载体 × 运行时,不是一个平面列表】

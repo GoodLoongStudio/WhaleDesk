@@ -1,11 +1,13 @@
 # WhaleDesK Package Contract Reference
 
-Exact JSON schemas for `.mdwall` (wallpaper) and `.mdwidget` (widget) packages with `"runtime": "scene"`.
+Exact JSON schemas and container rules for `.wdwall` (wallpaper) and `.wdwidget` (widget) packages with `"runtime": "scene"` (legacy `.mdwall` / `.mdwidget` directories also supported).
 
-## 1. Directory Layout
+## 1. Container & Directory Layout
+
+Source folder during authoring, packed via `scripts/pack_package.py` into a **single-file ZIP archive** (`MyWallpaper.wdwall` / `MyWidget.wdwidget`):
 
 ```text
-MyWallpaper.mdwall/          MyWidget.mdwidget/
+MyWallpaper.wdwall (ZIP)     MyWidget.wdwidget (ZIP)
 ├─ manifest.json             ├─ manifest.json
 ├─ parameters.json           ├─ parameters.json   (optional)
 ├─ scene.json                ├─ scene.json
@@ -33,7 +35,7 @@ MyWallpaper.mdwall/          MyWidget.mdwidget/
 
 Rules:
 - `schema`: must be `1`.
-- `kind`: `"wallpaper"` for `.mdwall`, `"widget"` for `.mdwidget`.
+- `kind`: `"wallpaper"` for `.wdwall` (legacy `.mdwall`), `"widget"` for `.wdwidget` (legacy `.mdwidget`).
 - `runtime`: `"scene"`.
 - `entry`: `"scene.json"`.
 - `capabilities`: closed set of 5 real data capabilities — `"clock.read"`, `"weather.read"`, `"tasks.read"`, `"music.read"`, `"stock.read"`. Leave `[]` for wallpapers that only use `inputs[]`.

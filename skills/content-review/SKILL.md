@@ -9,7 +9,7 @@ description: WhaleDesK 内容包安全与性能门禁。任何壁纸或组件内
 
 ## 何时使用
 
-- 任何 `.mdwall` / `.mdwidget` 包生成或修改完成后
+- 任何 `.wdwall` / `.wdwidget`（或 `.mdwall` / `.mdwidget`）包生成或修改完成后
 - 准备把内容交付给用户之前
 
 ## 正面提示词
@@ -48,7 +48,7 @@ description: WhaleDesK 内容包安全与性能门禁。任何壁纸或组件内
 [ ] 只产出 JSON 内容包;无 HTML / JavaScript / CSS / shell 命令 / 原生可执行文件
 [ ] manifest.schema == 1,scene.json 的 schema == 1
 [ ] id 形如 com.goodloong.<name>,未复用任何内置包 id
-[ ] kind 与扩展名一致(.mdwall→wallpaper,.mdwidget→widget)
+[ ] kind 与扩展名一致(.wdwall/.mdwall→wallpaper,.wdwidget/.mdwidget→widget)
 [ ] runtime 取值合法(scene / web)
 [ ] 所有引用都是 Package Root 内的相对路径;无绝对路径,无 ../ 越界
 [ ] 无 symlink / junction / reparse point 指向包外

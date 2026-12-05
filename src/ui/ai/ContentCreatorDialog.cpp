@@ -6,6 +6,7 @@
 #include "whaledesk/CreationDraftStore.h"
 #include "whaledesk/ContentCreatorDialog.h"
 #include "whaledesk/ContentSkillShare.h"
+#include "whaledesk/WhaleContentArchive.h"
 
 #include "whaledesk/ConversationPanel.h"
 #include "whaledesk/DesktopControlService.h"
@@ -441,7 +442,10 @@ std::optional<fs::path> FindGeneratedPackageWithExtension(
 
         fs::path path(candidate);
         std::error_code ec;
-        if (!candidate.empty() && fs::is_directory(path, ec) && !ec &&
+        const bool isPkgShape =
+            fs::is_directory(path, ec) ||
+            (!ec && content::WhaleContentArchive::IsZipArchiveFile(path));
+        if (!candidate.empty() && isPkgShape && !ec &&
             _wcsicmp(path.extension().c_str(), extension.data()) == 0) {
             return path;
         }
@@ -453,12 +457,14 @@ std::optional<fs::path> FindGeneratedPackageWithExtension(
 
 std::optional<fs::path> FindGeneratedPackagePath(
     std::wstring_view text, ContentCreatorKind preferredKind) {
-    const std::wstring_view first =
-        preferredKind == ContentCreatorKind::Widget ? L".mdwidget" : L".mdwall";
-    const std::wstring_view second =
-        preferredKind == ContentCreatorKind::Widget ? L".mdwall" : L".mdwidget";
-    if (auto hit = FindGeneratedPackageWithExtension(text, first)) return hit;
-    return FindGeneratedPackageWithExtension(text, second);
+    const std::array<std::wstring_view, 4> order =
+        preferredKind == ContentCreatorKind::Widget
+            ? std::array<std::wstring_view, 4>{L".wdwidget", L".mdwidget", L".wdwall", L".mdwall"}
+            : std::array<std::wstring_view, 4>{L".wdwall", L".mdwall", L".wdwidget", L".mdwidget"};
+    for (const auto ext : order) {
+        if (auto hit = FindGeneratedPackageWithExtension(text, ext)) return hit;
+    }
+    return std::nullopt;
 }
 
 // The model can occasionally create a correct manifest/scene directory but forget the
@@ -508,21 +514,17 @@ std::optional<fs::path> FindGeneratedPackageDirectoryCandidate(std::wstring_view
     return std::nullopt;
 }
 
-const wchar_t* PackageExtension(content::ContentKind kind) noexcept {
-    return kind == content::ContentKind::Widget ? L".mdwidget" : L".mdwall";
-}
-
 struct CreatorPreset {
     const wchar_t* label;
     const wchar_t* prompt;
 };
 
 constexpr std::array<CreatorPreset, 5> kUnifiedPresets{{
-    {L"治愈猫咪", L"制作一张治愈猫咪主题动态壁纸（.mdwall），云层柔和，轻微动态，不遮挡桌面图标。"},
-    {L"星空夜景", L"制作宁静星空夜景动态壁纸（.mdwall），层次清晰，动态克制，适合长期使用。"},
-    {L"赛博城市", L"制作夜间赛博霓虹城市壁纸（.mdwall），光效有层次但避免高频闪烁。"},
-    {L"天气组件", L"制作一个简洁的桌面天气小组件（.mdwidget），显示当前城市、温度、天气状况和未来预报。"},
-    {L"时钟组件", L"制作一个极简桌面时钟小组件（.mdwidget），显示时间和日期，适合桌面常驻。"},
+    {L"治愈猫咪", L"制作一张治愈猫咪主题动态壁纸（.wdwall），云层柔和，轻微动态，不遮挡桌面图标。"},
+    {L"星空夜景", L"制作宁静星空夜景动态壁纸（.wdwall），层次清晰，动态克制，适合长期使用。"},
+    {L"赛博城市", L"制作夜间赛博霓虹城市壁纸（.wdwall），光效有层次但避免高频闪烁。"},
+    {L"天气组件", L"制作一个简洁的桌面天气小组件（.wdwidget），显示当前城市、温度、天气状况和未来预报。"},
+    {L"时钟组件", L"制作一个极简桌面时钟小组件（.wdwidget），显示时间和日期，适合桌面常驻。"},
 }};
 
 struct DialogState {
@@ -1957,13 +1959,17 @@ struct DialogState {
                 creator::ProsePathFacts facts;
                 std::error_code ec;
                 facts.exists = fs::exists(prosePath, ec);
-                facts.isDirectory = fs::is_directory(prosePath, ec);
-                facts.hasManifest =
-                    fs::exists(prosePath / L"manifest.json", ec) ||
-                    fs::exists(prosePath / L"manifest.mdwall", ec);
+                const bool isDir = fs::is_directory(prosePath, ec);
+                const bool isArchive = !isDir && !ec && content::WhaleContentArchive::IsZipArchiveFile(prosePath);
+                facts.isDirectory = isDir || isArchive;
+                facts.hasManifest = isDir
+                    ? (fs::exists(prosePath / L"manifest.json", ec) ||
+                       fs::exists(prosePath / L"manifest.mdwall", ec))
+                    : (isArchive && content::WhaleContentArchive::HasPackageFile(
+                                        prosePath, L"manifest.json",
+                                        content::WhaleContentPackage::kManifestMaxBytes));
                 facts.extensionMatchesKind =
-                    _wcsicmp(prosePath.extension().c_str(), L".mdwall") == 0 ||
-                    _wcsicmp(prosePath.extension().c_str(), L".mdwidget") == 0;
+                    content::WhaleContentArchive::IsPackageExtension(prosePath.extension().wstring());
                 facts.insideWorkspace = BelongsToCurrentWorkspace(prosePath);
                 std::string why;
                 if (creator::ProsePathIsUsable(facts, &why)) {
@@ -1980,8 +1986,7 @@ struct DialogState {
 
         const auto candidate = FindGeneratedPackageDirectoryCandidate(text);
         if (!candidate) return;
-        if (_wcsicmp(candidate->extension().c_str(), L".mdwall") == 0 ||
-            _wcsicmp(candidate->extension().c_str(), L".mdwidget") == 0) {
+        if (content::WhaleContentArchive::IsPackageExtension(candidate->extension().wstring())) {
             if (BelongsToCurrentWorkspace(*candidate)) SetGeneratedPackage(*candidate);
             return;
         }
@@ -1992,7 +1997,7 @@ struct DialogState {
         // back when anything other than the missing suffix is wrong.
         std::error_code ec;
         fs::path tempWall = *candidate;
-        tempWall += L".mdwall";
+        tempWall += L".wdwall";
         if (fs::exists(tempWall, ec) || ec) return;
         fs::rename(*candidate, tempWall, ec);
         if (ec) return;
@@ -2004,7 +2009,7 @@ struct DialogState {
             fs::path finalPath = tempWall;
             if (info.kind == content::ContentKind::Widget) {
                 fs::path widgetPath = *candidate;
-                widgetPath += L".mdwidget";
+                widgetPath += L".wdwidget";
                 if (!fs::exists(widgetPath, ec) && !ec) {
                     fs::rename(tempWall, widgetPath, ec);
                     if (!ec) finalPath = widgetPath;
@@ -2164,7 +2169,7 @@ struct DialogState {
     std::wstring GreetingText() const {
         return
             L"鲸鱼：你好！我是鲸鱼 AI 创作助手。\r\n"
-            L"你可以描述想制作的动态壁纸（.mdwall）或桌面小组件（.mdwidget）。\r\n"
+            L"你可以描述想制作的动态壁纸（.wdwall）或桌面小组件（.wdwidget）。\r\n"
             L"我会按创作 Skill 生成并先让你预览确认，再加入库或应用到桌面。\r\n";
     }
 
@@ -2243,12 +2248,12 @@ struct DialogState {
         std::wstring request;
         if (!primed) {
             request = InitialPrompt(kind);
-            request += L"\n\n当前窗口是独立的统一 AI 创作界面（同时支持壁纸 .mdwall 与桌面组件 .mdwidget），模型执行走现有 Pi 工具链。"
-                       L"完成后必须先执行 content-review，并在最终回复中单独给出生成内容包的绝对路径（壁纸以 .mdwall 结尾，组件以 .mdwidget 结尾）。"
+            request += L"\n\n当前窗口是独立的统一 AI 创作界面（同时支持壁纸 .wdwall/.mdwall 与桌面组件 .wdwidget/.mdwidget），模型执行走现有 Pi 工具链。"
+                       L"完成后必须先执行 content-review，并在最终回复中单独给出生成内容包的绝对路径（壁纸以 .wdwall 结尾，组件以 .wdwidget 结尾）。"
                        L"内容包根目录本身必须以对应扩展名结尾；不要只创建一个普通目录。最终给出的路径必须是实际存在且已通过内容包校验的目录。不要未经用户点击按钮直接安装或应用。\n\n用户需求：";
             primed = true;
         } else {
-            request = L"继续当前 AI 创作任务（壁纸 .mdwall 或组件 .mdwidget）。继续使用既定 Skills，保持 preview-first；最终再次给出实际存在、目录名带正确 .mdwall/.mdwidget 扩展名且已校验通过的内容包绝对路径。";
+            request = L"继续当前 AI 创作任务（壁纸 .wdwall 或组件 .wdwidget）。继续使用既定 Skills，保持 preview-first；最终再次给出实际存在、带正确 .wdwall/.wdwidget 扩展名且已校验通过的内容包绝对路径。";
             if (restoredContextPending && !restoredConversationContext.empty()) {
                 request += L"\n\n这是关窗或重启前保存下来的同一段对话。请把它当作已经发生的上下文继续，不要重新自我介绍，也不要让用户重复已经说过的需求。\n【最近对话记录】\n";
                 request += restoredConversationContext;
@@ -2474,7 +2479,7 @@ struct DialogState {
         };
 
         heading = label(L"AI 创作");
-        note = label(L"描述想要的壁纸（.mdwall）或桌面组件（.mdwidget），AI 生成后先预览再应用");
+        note = label(L"描述想要的壁纸（.wdwall）或桌面组件（.wdwidget），AI 生成后先预览再应用");
         apiProfileCombo = CreateWindowExW(
             WS_EX_CLIENTEDGE, L"COMBOBOX", L"",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
