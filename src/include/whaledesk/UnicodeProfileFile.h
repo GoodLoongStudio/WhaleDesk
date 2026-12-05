@@ -2,9 +2,12 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <cwchar>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -17,6 +20,83 @@ namespace unicode_profile_detail {
 
 inline bool Fail(std::wstring* error, std::wstring message) {
     if (error) *error = std::move(message);
+    return false;
+}
+
+inline std::wstring ProfileMutexName(const std::filesystem::path& path) {
+    std::wstring normalized = path.lexically_normal().wstring();
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (wchar_t ch : normalized) {
+        hash ^= static_cast<std::uint64_t>(ch);
+        hash *= 1099511628211ULL;
+    }
+    wchar_t name[64]{};
+    swprintf_s(name, L"Local\\WhaleDesK.Profile.%016llx", static_cast<unsigned long long>(hash));
+    return name;
+}
+
+inline bool ReadFileBytesReliable(const std::filesystem::path& path, std::string* bytes) {
+    if (!bytes || path.empty()) return false;
+    bytes->clear();
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        const HANDLE file = CreateFileW(
+            path.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            const DWORD err = GetLastError();
+            if ((err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION) && attempt + 1 < 6) {
+                Sleep(2);
+                continue;
+            }
+            return false;
+        }
+
+        LARGE_INTEGER fileSize{};
+        const bool gotSize = GetFileSizeEx(file, &fileSize) != FALSE;
+        if (!gotSize || fileSize.QuadPart < 0 || fileSize.QuadPart > 16 * 1024 * 1024) {
+            CloseHandle(file);
+            return false;
+        }
+        if (fileSize.QuadPart == 0) {
+            CloseHandle(file);
+            if (attempt + 1 < 4) {
+                Sleep(2);
+                continue;
+            }
+            return true;
+        }
+
+        std::string buffer(static_cast<std::size_t>(fileSize.QuadPart), '\0');
+        DWORD totalRead = 0;
+        const DWORD target = static_cast<DWORD>(fileSize.QuadPart);
+        bool readOk = true;
+        while (totalRead < target) {
+            DWORD chunk = 0;
+            if (!ReadFile(file, buffer.data() + totalRead, target - totalRead, &chunk, nullptr)) {
+                readOk = false;
+                break;
+            }
+            if (chunk == 0) break;
+            totalRead += chunk;
+        }
+        CloseHandle(file);
+        if (readOk && totalRead == target) {
+            *bytes = std::move(buffer);
+            return true;
+        }
+        if (attempt + 1 < 6) {
+            Sleep(2);
+            continue;
+        }
+        return false;
+    }
     return false;
 }
 
@@ -38,9 +118,8 @@ inline bool ReadExistingText(const std::filesystem::path& path, std::wstring* te
     *alreadyUtf16Le = false;
     text->clear();
 
-    std::ifstream input(path, std::ios::binary);
-    if (!input) return false;
-    const std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    std::string bytes;
+    if (!ReadFileBytesReliable(path, &bytes)) return false;
     if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
         static_cast<unsigned char>(bytes[1]) == 0xFE) {
         *alreadyUtf16Le = true;
@@ -106,15 +185,56 @@ inline bool WriteUtf16Le(const std::filesystem::path& path, std::wstring_view te
 
 } // namespace unicode_profile_detail
 
+// Serializes cross-process Get/WritePrivateProfile* transactions against the
+// same INI file so Win32 non-atomic truncation/flushes cannot race with
+// BOM normalization or concurrent writers in sibling processes.
+class ScopedProfileFileLock {
+public:
+    explicit ScopedProfileFileLock(const std::filesystem::path& path, DWORD timeoutMs = 3000) {
+        if (path.empty()) return;
+        const std::wstring name = unicode_profile_detail::ProfileMutexName(path);
+        mutex_ = CreateMutexW(nullptr, FALSE, name.c_str());
+        if (!mutex_) return;
+        const DWORD waitResult = WaitForSingleObject(mutex_, timeoutMs);
+        owns_ = (waitResult == WAIT_OBJECT_0 || waitResult == WAIT_ABANDONED);
+        if (!owns_) {
+            CloseHandle(mutex_);
+            mutex_ = nullptr;
+        }
+    }
+
+    ~ScopedProfileFileLock() {
+        if (mutex_) {
+            if (owns_) ReleaseMutex(mutex_);
+            CloseHandle(mutex_);
+        }
+    }
+
+    ScopedProfileFileLock(const ScopedProfileFileLock&) = delete;
+    ScopedProfileFileLock& operator=(const ScopedProfileFileLock&) = delete;
+
+private:
+    HANDLE mutex_{};
+    bool owns_{false};
+};
+
+inline void FlushProfileCache(const std::filesystem::path& path) {
+    if (path.empty()) return;
+    ::WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+}
+
 // Win32 profile APIs only preserve non-ASCII text reliably when the INI file
 // already carries a UTF-16LE BOM. Normalize before any Get/WritePrivateProfile*
 // call so Chinese metadata behaves the same on Chinese, English and European
 // Windows locales instead of being degraded through the active ANSI code page.
 inline bool EnsureUtf16LeProfileFile(const std::filesystem::path& path, std::wstring* error = nullptr) {
+    ScopedProfileFileLock lock(path);
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
         if (ec) return unicode_profile_detail::Fail(error, L"无法检查 Unicode 配置：" + path.wstring());
-        return unicode_profile_detail::WriteUtf16Le(path, L"", error);
+        const bool created = unicode_profile_detail::WriteUtf16Le(path, L"", error);
+        if (created) FlushProfileCache(path);
+        return created;
     }
     if (!std::filesystem::is_regular_file(path, ec) || ec)
         return unicode_profile_detail::Fail(error, L"Unicode 配置路径不是普通文件：" + path.wstring());
@@ -127,7 +247,28 @@ inline bool EnsureUtf16LeProfileFile(const std::filesystem::path& path, std::wst
         if (error) error->clear();
         return true;
     }
-    return unicode_profile_detail::WriteUtf16Le(path, text, error);
+    const bool converted = unicode_profile_detail::WriteUtf16Le(path, text, error);
+    if (converted) FlushProfileCache(path);
+    return converted;
+}
+
+// Writes an INI key under the cross-process profile lock and flushes Win32's
+// cache only when the value actually changed, avoiding 1 Hz disk churn and
+// stale-cache overwrites from sibling diagnostics writers.
+inline bool WriteProfileKeyIfChanged(const std::filesystem::path& path,
+                                     const wchar_t* section,
+                                     const wchar_t* key,
+                                     const std::wstring& value,
+                                     std::wstring* lastWritten) {
+    if (path.empty() || !section || !key) return false;
+    if (lastWritten && *lastWritten == value) return true;
+    ScopedProfileFileLock lock(path);
+    EnsureUtf16LeProfileFile(path, nullptr);
+    const bool written =
+        ::WritePrivateProfileStringW(section, key, value.c_str(), path.c_str()) != FALSE;
+    FlushProfileCache(path);
+    if (written && lastWritten) *lastWritten = value;
+    return written;
 }
 
 } // namespace whaledesk::text

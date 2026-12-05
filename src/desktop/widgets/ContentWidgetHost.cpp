@@ -12,6 +12,7 @@
 #include "whaledesk/NativeWidgetPreset.h"
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/TodayTaskContentProvider.h"
+#include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WhaleWidgetGeometry.h"
 #include "whaledesk/WidgetRefreshPolicy.h"
 #include "whaledesk/WidgetFeatureRuntime.h"
@@ -165,13 +166,17 @@ fs::path WallpaperConfigPath() {
 }
 
 void WriteDiagnostics(const std::wstring& value) {
-    WritePrivateProfileStringW(L"Diagnostics", L"ContentWidgetHost", value.c_str(), WallpaperConfigPath().c_str());
+    static std::wstring lastWritten;
+    text::WriteProfileKeyIfChanged(WallpaperConfigPath(), L"Diagnostics", L"ContentWidgetHost", value, &lastWritten);
 }
 
 std::wstring ReadDiagnostics() {
+    const fs::path path = WallpaperConfigPath();
+    text::ScopedProfileFileLock lock(path);
+    text::FlushProfileCache(path);
     std::vector<wchar_t> buffer(32768);
     GetPrivateProfileStringW(L"Diagnostics", L"ContentWidgetHost", L"", buffer.data(),
-                             static_cast<DWORD>(buffer.size()), WallpaperConfigPath().c_str());
+                             static_cast<DWORD>(buffer.size()), path.c_str());
     return buffer.data();
 }
 

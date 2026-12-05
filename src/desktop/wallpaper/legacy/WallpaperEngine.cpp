@@ -25,6 +25,7 @@
 #include "whaledesk/WallpaperPerformancePolicy.h"
 #include "whaledesk/WallpaperScaling.h"
 #include "whaledesk/WallpaperWebRuntimeCoordinator.h"
+#include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WhaleAudioDuckingPolicy.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/WhaleContentDefinitionLoader.h"
@@ -109,6 +110,7 @@ struct Config {
     std::wstring scene{L"aurora"};
     std::wstring image;
     std::wstring video;
+    std::wstring contentSource;
     std::wstring layout{L"span"};
     std::wstring scale{L"cover"};
     float focalX{0.5f};
@@ -169,7 +171,11 @@ std::wstring ReadProfileText(const std::wstring& path, const wchar_t* key, const
 }
 
 void SaveConfig(const Config& config) {
-    const auto path = ConfigPath().wstring();
+    const fs::path configPath = ConfigPath();
+    const auto path = configPath.wstring();
+    whaledesk::text::ScopedProfileFileLock lock(configPath);
+    whaledesk::text::EnsureUtf16LeProfileFile(configPath, nullptr);
+    whaledesk::text::FlushProfileCache(configPath);
     const auto version = std::to_wstring(kConfigVersion);
     WritePrivateProfileStringW(L"Wallpaper", L"Version", version.c_str(), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"Enabled", config.enabled ? L"1" : L"0", path.c_str());
@@ -178,6 +184,7 @@ void SaveConfig(const Config& config) {
     WritePrivateProfileStringW(L"Wallpaper", L"Scene", config.scene.c_str(), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"Image", config.image.c_str(), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"Video", config.video.c_str(), path.c_str());
+    WritePrivateProfileStringW(L"Wallpaper", L"ContentSource", config.contentSource.c_str(), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"Layout", config.layout.c_str(), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"Scale", config.scale.c_str(), path.c_str());
     const auto focalX = FloatText(config.focalX);
@@ -210,12 +217,16 @@ void SaveConfig(const Config& config) {
     const auto videoRate = FloatText(std::clamp(config.videoRate, 0.25f, 4.0f));
     WritePrivateProfileStringW(L"Wallpaper", L"VideoVolume", videoVolume.c_str(), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"VideoRate", videoRate.c_str(), path.c_str());
-    WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+    whaledesk::text::FlushProfileCache(configPath);
 }
 
 Config LoadConfig() {
     Config config;
-    const auto path = ConfigPath().wstring();
+    const fs::path configPath = ConfigPath();
+    const auto path = configPath.wstring();
+    whaledesk::text::ScopedProfileFileLock lock(configPath);
+    whaledesk::text::EnsureUtf16LeProfileFile(configPath, nullptr);
+    whaledesk::text::FlushProfileCache(configPath);
     const UINT versionRaw = GetPrivateProfileIntW(L"Wallpaper", L"Version", 0, path.c_str());
     const int version = static_cast<int>(versionRaw);
     config.enabled = GetPrivateProfileIntW(L"Wallpaper", L"Enabled", 1, path.c_str()) != 0;
@@ -223,6 +234,7 @@ Config LoadConfig() {
     config.scene = ReadProfileText(path, L"Scene", L"aurora");
     config.image = ReadProfileText(path, L"Image", L"");
     config.video = ReadProfileText(path, L"Video", L"");
+    config.contentSource = ReadProfileText(path, L"ContentSource", L"");
     config.layout = whaledesk::wallpaper::LayoutModeKey(
         whaledesk::wallpaper::ParseLayoutMode(ReadProfileText(path, L"Layout", L"span")));
     config.scale = whaledesk::wallpaper::ScaleModeKey(
@@ -275,7 +287,11 @@ Config LoadConfig() {
 void SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode mode, const std::wstring& error,
                           const whaledesk::wallpaper::MonitorTopology* topology = nullptr,
                           whaledesk::wallpaper::LayoutMode layout = whaledesk::wallpaper::LayoutMode::Span) {
-    const auto path = ConfigPath().wstring();
+    const fs::path configPath = ConfigPath();
+    const auto path = configPath.wstring();
+    whaledesk::text::ScopedProfileFileLock lock(configPath);
+    whaledesk::text::EnsureUtf16LeProfileFile(configPath, nullptr);
+    whaledesk::text::FlushProfileCache(configPath);
     WritePrivateProfileStringW(L"Diagnostics", L"MountMode",
                                whaledesk::wallpaper::DesktopShellHost::ModeKey(mode), path.c_str());
     WritePrivateProfileStringW(L"Diagnostics", L"LastMountError", error.c_str(), path.c_str());
@@ -286,6 +302,7 @@ void SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode mode, const std
         WritePrivateProfileStringW(L"Diagnostics", L"MonitorCount", monitorCount.c_str(), path.c_str());
         WritePrivateProfileStringW(L"Diagnostics", L"MonitorTopology", description.c_str(), path.c_str());
     }
+    whaledesk::text::FlushProfileCache(configPath);
 }
 
 class WallpaperApp {
@@ -680,6 +697,7 @@ private:
         using Kind = whaledesk::wallpaper::LibraryWallpaperKind;
         next.image.clear();
         next.video.clear();
+        next.contentSource.clear();
         if (item.kind == Kind::Scene) {
             const auto* definition = whaledesk::wallpaper::FindBuiltinWallpaper(item.id);
             if (!definition) return false;
@@ -699,6 +717,11 @@ private:
         if (item.kind == Kind::Web) {
             next.scene = L"web";
             next.image = item.source.wstring();
+            if (item.id.size() > whaledesk::content::WhaleContentPackageManager::kSourcePrefix.size() &&
+                item.id.substr(0, whaledesk::content::WhaleContentPackageManager::kSourcePrefix.size()) ==
+                    whaledesk::content::WhaleContentPackageManager::kSourcePrefix) {
+                next.contentSource = item.id;
+            }
             return true;
         }
         return false;
@@ -744,7 +767,11 @@ private:
             const std::wstring friendly = monitor ?
                 (!monitor->friendlyName.empty() ? monitor->friendlyName : monitor->deviceName) : L"";
             whaledesk::log::Info(L"Wallpaper", L"[指定屏幕分配] 屏幕 ID=" + targetMonitorId + L" (设备名=" + (monitor ? monitor->deviceName : L"未知") + L", 名称=" + friendly + L") -> 壁纸: \"" + item.title + L"\" (id=" + item.id + L")");
-            if (!IsIndependent() || assignments_.Items().empty()) {
+            // Reload latest persisted state before updating one monitor so sibling
+            // Web/control-service assignments on disk are preserved instead of clobbered.
+            config_ = LoadConfig();
+            assignments_.Load();
+            if (!IsIndependent() || assignments_.Items().size() < topology_.monitors.size()) {
                 whaledesk::wallpaper::SeedUnassignedMonitorsFromConfig(assignments_, ConfigPath(), &error);
             }
             if (!assignments_.AssignById(targetMonitorId, item.id, friendly, &error)) {

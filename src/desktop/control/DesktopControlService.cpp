@@ -322,13 +322,19 @@ DesktopControlResult DesktopControlService::ApplyLibraryItem(const wallpaper::Wa
         // encoding is decided by the guard rather than by whichever path wrote last.
         const fs::path config = paths::EnsureStateRoot() / L"wallpaper.ini";
         std::wstring unicodeError;
-        const bool unicodeReady = text::EnsureUtf16LeProfileFile(config, &unicodeError);
-        if (!unicodeReady) {
-            whaledesk::log::Error(L"DesktopControl", L"wallpaper.ini Unicode 初始化失败: " + unicodeError);
+        bool unicodeReady = false;
+        bool layoutSwitched = false;
+        {
+            text::ScopedProfileFileLock lock(config);
+            unicodeReady = text::EnsureUtf16LeProfileFile(config, &unicodeError);
+            if (!unicodeReady) {
+                whaledesk::log::Error(L"DesktopControl", L"wallpaper.ini Unicode 初始化失败: " + unicodeError);
+            } else {
+                text::FlushProfileCache(config);
+                layoutSwitched = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"independent", config.c_str()) != FALSE;
+                if (layoutSwitched) text::FlushProfileCache(config);
+            }
         }
-        const bool layoutSwitched = unicodeReady &&
-            WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"independent", config.c_str()) != FALSE;
-        if (layoutSwitched) WritePrivateProfileStringW(nullptr, nullptr, nullptr, config.c_str());
 
         const auto runtime = EnsureRuntime();
         if (assigned == 0) return {false, firstFailure};

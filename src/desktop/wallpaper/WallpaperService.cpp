@@ -48,28 +48,32 @@ WallpaperServiceResult PersistWallpaperSelection(
     const fs::path& videoSource,
     std::wstring_view contentSource = {}) {
     const fs::path config = LocalWhaleDesKDirectory() / L"wallpaper.ini";
-    const auto unicodeReady = EnsureWallpaperProfileUnicode(config);
-    if (!unicodeReady.success) return unicodeReady;
-
-    wchar_t layoutBuf[64]{};
-    GetPrivateProfileStringW(L"Wallpaper", L"Layout", L"span", layoutBuf, static_cast<DWORD>(std::size(layoutBuf)), config.c_str());
-    const std::wstring currentLayout(layoutBuf);
-
-    const std::wstring sceneText(scene);
-    const std::wstring imageText = imageOrWebSource.wstring();
-    const std::wstring videoText = videoSource.wstring();
-    const std::wstring contentText(contentSource);
     bool ok = true;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", config.c_str()) != FALSE && ok;
-    if (currentLayout.empty() || _wcsicmp(currentLayout.c_str(), L"independent") == 0 ||
-        _wcsicmp(currentLayout.c_str(), L"per-monitor") == 0) {
-        ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"span", config.c_str()) != FALSE && ok;
+    {
+        text::ScopedProfileFileLock lock(config);
+        const auto unicodeReady = EnsureWallpaperProfileUnicode(config);
+        if (!unicodeReady.success) return unicodeReady;
+        text::FlushProfileCache(config);
+
+        wchar_t layoutBuf[64]{};
+        GetPrivateProfileStringW(L"Wallpaper", L"Layout", L"span", layoutBuf, static_cast<DWORD>(std::size(layoutBuf)), config.c_str());
+        const std::wstring currentLayout(layoutBuf);
+
+        const std::wstring sceneText(scene);
+        const std::wstring imageText = imageOrWebSource.wstring();
+        const std::wstring videoText = videoSource.wstring();
+        const std::wstring contentText(contentSource);
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", config.c_str()) != FALSE && ok;
+        if (currentLayout.empty() || _wcsicmp(currentLayout.c_str(), L"independent") == 0 ||
+            _wcsicmp(currentLayout.c_str(), L"per-monitor") == 0) {
+            ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"span", config.c_str()) != FALSE && ok;
+        }
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Scene", sceneText.c_str(), config.c_str()) != FALSE && ok;
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Image", imageText.c_str(), config.c_str()) != FALSE && ok;
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Video", videoText.c_str(), config.c_str()) != FALSE && ok;
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"ContentSource", contentText.c_str(), config.c_str()) != FALSE && ok;
+        text::FlushProfileCache(config);
     }
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Scene", sceneText.c_str(), config.c_str()) != FALSE && ok;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Image", imageText.c_str(), config.c_str()) != FALSE && ok;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Video", videoText.c_str(), config.c_str()) != FALSE && ok;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"ContentSource", contentText.c_str(), config.c_str()) != FALSE && ok;
-    WritePrivateProfileStringW(nullptr, nullptr, nullptr, config.c_str());
     if (ok) {
         // Pure global mode and independent per-monitor mode are mutually exclusive:
         // switching to global clears stale per-monitor overrides cleanly.
@@ -237,8 +241,10 @@ void MarkLibraryItemUsed(std::wstring_view id) {
 WallpaperServiceResult WallpaperService::GetState(WallpaperState* state) const {
     if (!state) return {false, L"WallpaperState 输出不能为空。"};
     const fs::path config = LocalWhaleDesKDirectory() / L"wallpaper.ini";
+    text::ScopedProfileFileLock lock(config);
     const auto unicodeReady = EnsureWallpaperProfileUnicode(config);
     if (!unicodeReady.success) return unicodeReady;
+    text::FlushProfileCache(config);
 
     WallpaperState next;
     next.enabled = GetPrivateProfileIntW(L"Wallpaper", L"Enabled", 1, config.c_str()) != 0;
@@ -285,15 +291,17 @@ WallpaperServiceResult WallpaperService::GetState(WallpaperState* state) const {
 
 WallpaperServiceResult WallpaperService::SetEnabled(const bool enabled) const {
     const fs::path config = LocalWhaleDesKDirectory() / L"wallpaper.ini";
+    text::ScopedProfileFileLock lock(config);
     const auto unicodeReady = EnsureWallpaperProfileUnicode(config);
     if (!unicodeReady.success) return unicodeReady;
+    text::FlushProfileCache(config);
 
     const wchar_t* value = enabled ? L"1" : L"0";
     if (WritePrivateProfileStringW(L"Wallpaper", L"Enabled", value, config.c_str()) == FALSE) {
         whaledesk::log::Error(L"WallpaperService", L"SetEnabled(" + std::wstring(value) + L") 写入 ini 失败: " + config.wstring());
         return {false, L"无法保存壁纸启用状态。"};
     }
-    WritePrivateProfileStringW(nullptr, nullptr, nullptr, config.c_str());
+    text::FlushProfileCache(config);
     whaledesk::log::Info(L"WallpaperService", L"SetEnabled(" + std::wstring(value) + L") 成功保存至 " + config.wstring());
     return {true, enabled ? L"壁纸已启用，小组件不受影响。" : L"壁纸已停用，小组件仍可显示。"};
 }
@@ -416,8 +424,10 @@ WallpaperServiceResult WallpaperService::AssignLibraryItemToMonitor(
         return {false, error.empty() ? L"无法读取显示器壁纸分配。" : error};
 
     const fs::path config = LocalWhaleDesKDirectory() / L"wallpaper.ini";
+    text::ScopedProfileFileLock lock(config);
     const auto unicodeReady = EnsureWallpaperProfileUnicode(config);
     if (!unicodeReady.success) return unicodeReady;
+    text::FlushProfileCache(config);
 
     // When entering per-monitor mode from global (or with an unassigned sibling),
     // seed other displays with the active global wallpaper so picking one monitor
@@ -433,7 +443,7 @@ WallpaperServiceResult WallpaperService::AssignLibraryItemToMonitor(
 
     bool layoutSaved = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", config.c_str()) != FALSE;
     layoutSaved = (WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"independent", config.c_str()) != FALSE) && layoutSaved;
-    WritePrivateProfileStringW(nullptr, nullptr, nullptr, config.c_str());
+    text::FlushProfileCache(config);
     if (!layoutSaved) return {false, L"无法切换到每屏独立布局。"};
 
     wallpaper::NotifyWebWallpaperRuntimeWake();

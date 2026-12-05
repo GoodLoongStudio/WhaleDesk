@@ -13,6 +13,7 @@
 #include "whaledesk/TodayTaskContentProvider.h"
 #include "whaledesk/TodayTaskPresentation.h"
 #include "whaledesk/TodayTaskStore.h"
+#include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/WidgetDataActionContract.h"
 #include "whaledesk/WidgetFeatureRuntime.h"
@@ -200,13 +201,17 @@ fs::path WallpaperConfigPath() {
 }
 
 void WriteDiagnostics(const std::wstring& value) {
-    WritePrivateProfileStringW(L"Diagnostics", L"NativeWidgetHost", value.c_str(), WallpaperConfigPath().c_str());
+    static std::wstring lastWritten;
+    text::WriteProfileKeyIfChanged(WallpaperConfigPath(), L"Diagnostics", L"NativeWidgetHost", value, &lastWritten);
 }
 
 std::wstring ReadNativeDiagnostics() {
+    const fs::path path = WallpaperConfigPath();
+    text::ScopedProfileFileLock lock(path);
+    text::FlushProfileCache(path);
     std::vector<wchar_t> buffer(32768);
     GetPrivateProfileStringW(L"Diagnostics", L"NativeWidgetHost", L"", buffer.data(),
-                             static_cast<DWORD>(buffer.size()), WallpaperConfigPath().c_str());
+                             static_cast<DWORD>(buffer.size()), path.c_str());
     return buffer.data();
 }
 
@@ -1454,8 +1459,13 @@ struct NativeWidgetHostApp {
             return slot && slot->hwnd && IsWindow(slot->hwnd) &&
                    (GetWindowLongPtrW(slot->hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) == 0;
         });
-        const bool wallpaperEnabled = GetPrivateProfileIntW(
-            L"Wallpaper", L"Enabled", 1, WallpaperConfigPath().c_str()) != 0;
+        const fs::path configPath = WallpaperConfigPath();
+        bool wallpaperEnabled = true;
+        {
+            text::ScopedProfileFileLock lock(configPath);
+            text::FlushProfileCache(configPath);
+            wallpaperEnabled = GetPrivateProfileIntW(L"Wallpaper", L"Enabled", 1, configPath.c_str()) != 0;
+        }
         std::wstring summary = L"wallpaper.enabled=" + std::wstring(wallpaperEnabled ? L"true" : L"false") +
                                L" Native Direct2D Widget host configured=" +
                                std::to_wstring(store.Items().size()) +

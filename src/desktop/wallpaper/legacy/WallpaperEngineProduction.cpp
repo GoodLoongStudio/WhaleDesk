@@ -176,6 +176,8 @@ bool ApplyPerformanceValue(whaledesk::wallpaper::PerformanceConfig* config, LPCW
 
 UINT WINAPI WhaleDesKGetPrivateProfileIntW(
     LPCWSTR section, LPCWSTR key, INT fallback, LPCWSTR fileName) {
+    const std::filesystem::path profilePath = fileName ? std::filesystem::path(fileName) : std::filesystem::path{};
+    whaledesk::text::ScopedProfileFileLock lock(profilePath);
     EnsureLegacyProfileUnicode(fileName);
     if (IsWallpaperSection(section) && IsPerformanceKey(key)) {
         whaledesk::wallpaper::PerformanceUiAdapter adapter;
@@ -190,6 +192,8 @@ UINT WINAPI WhaleDesKGetPrivateProfileIntW(
 
 DWORD WINAPI WhaleDesKGetPrivateProfileStringW(
     LPCWSTR section, LPCWSTR key, LPCWSTR fallback, LPWSTR output, DWORD size, LPCWSTR fileName) {
+    const std::filesystem::path profilePath = fileName ? std::filesystem::path(fileName) : std::filesystem::path{};
+    whaledesk::text::ScopedProfileFileLock lock(profilePath);
     EnsureLegacyProfileUnicode(fileName);
     if (IsWallpaperSection(section) && IsPerformanceKey(key)) {
         whaledesk::wallpaper::PerformanceUiAdapter adapter;
@@ -204,6 +208,8 @@ DWORD WINAPI WhaleDesKGetPrivateProfileStringW(
 
 BOOL WINAPI WhaleDesKWritePrivateProfileStringW(
     LPCWSTR section, LPCWSTR key, LPCWSTR value, LPCWSTR fileName) {
+    const std::filesystem::path profilePath = fileName ? std::filesystem::path(fileName) : std::filesystem::path{};
+    whaledesk::text::ScopedProfileFileLock lock(profilePath);
     EnsureLegacyProfileUnicode(fileName);
     if (IsWallpaperSection(section) && IsPerformanceKey(key) && value) {
         whaledesk::wallpaper::PerformanceUiAdapter adapter;

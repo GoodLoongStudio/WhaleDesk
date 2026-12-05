@@ -48,10 +48,12 @@ bool WriteAction(const fs::path& path, const wchar_t* key, wallpaper::Performanc
 PerformanceServiceResult PerformanceService::GetConfig(wallpaper::PerformanceConfig* config) const {
     if (!config) return {false, L"PerformanceConfig 输出不能为空。"};
     const fs::path path = ConfigPath();
+    text::ScopedProfileFileLock lock(path);
     std::wstring profileError;
     if (!EnsureConfigProfile(path, &profileError)) {
         return {false, profileError.empty() ? L"无法准备 Unicode 性能配置。" : profileError};
     }
+    text::FlushProfileCache(path);
 
     wallpaper::PerformanceConfig next;
     next.fpsCap = wallpaper::NormalizeFpsCap(
@@ -74,10 +76,12 @@ PerformanceServiceResult PerformanceService::GetConfig(wallpaper::PerformanceCon
 
 PerformanceServiceResult PerformanceService::SaveConfig(const wallpaper::PerformanceConfig& config) const {
     const fs::path path = ConfigPath();
+    text::ScopedProfileFileLock lock(path);
     std::wstring profileError;
     if (!EnsureConfigProfile(path, &profileError)) {
         return {false, profileError.empty() ? L"无法准备 Unicode 性能配置。" : profileError};
     }
+    text::FlushProfileCache(path);
 
     bool ok = true;
     ok = WriteText(path, L"FpsCap", std::to_wstring(wallpaper::NormalizeFpsCap(config.fpsCap))) && ok;

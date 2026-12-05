@@ -4,6 +4,7 @@
 #include "whaledesk/ContentWidgetHost.h"
 #include "whaledesk/DesktopShellHost.h"
 #include "whaledesk/DesktopWidgetStore.h"
+#include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WhaleWidgetContentCatalog.h"
 #include "whaledesk/WallpaperIndependentLayout.h"
 #include "whaledesk/WallpaperMonitorAssignments.h"
@@ -67,6 +68,8 @@ struct RuntimeState {
 };
 
 RuntimeState LoadRuntimeState(const fs::path& path) {
+    text::ScopedProfileFileLock lock(path);
+    text::FlushProfileCache(path);
     RuntimeState state;
     state.enabled = ReadInt(path, L"Enabled", 1) != 0;
     state.scene = ReadText(path, L"Wallpaper", L"Scene", L"aurora");
@@ -217,8 +220,13 @@ bool SameRequests(const std::vector<WebWallpaperRequest>& a, const std::vector<W
 
 void WriteDiagnostics(WallpaperWebRuntimeScope scope, const std::wstring& value) {
     const fs::path path = WallpaperConfigPath();
-    const wchar_t* key = scope == WallpaperWebRuntimeScope::Widgets ? L"WidgetRuntime" : L"WebRuntime";
-    WritePrivateProfileStringW(L"Diagnostics", key, value.c_str(), path.c_str());
+    if (scope == WallpaperWebRuntimeScope::Widgets) {
+        static std::wstring lastWidgetDiag;
+        text::WriteProfileKeyIfChanged(path, L"Diagnostics", L"WidgetRuntime", value, &lastWidgetDiag);
+    } else {
+        static std::wstring lastWebDiag;
+        text::WriteProfileKeyIfChanged(path, L"Diagnostics", L"WebRuntime", value, &lastWebDiag);
+    }
 }
 
 RECT MapRegionToParent(HWND coordinateSpace, HWND parent, RECT region) {
@@ -238,23 +246,28 @@ std::vector<WebWallpaperRequest> MapRequestsToParent(HWND coordinateSpace, HWND 
 
 bool PersistGlobalWeb(const WallpaperLibraryItem& item, std::wstring* error) {
     const fs::path path = WallpaperConfigPath();
-    const std::wstring currentLayout = ReadText(path, L"Wallpaper", L"Layout", L"span");
     const bool isContentWeb =
         item.id.size() > content::WhaleContentPackageManager::kSourcePrefix.size() &&
         item.id.substr(0, content::WhaleContentPackageManager::kSourcePrefix.size()) ==
             content::WhaleContentPackageManager::kSourcePrefix;
     bool ok = true;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", path.c_str()) != FALSE && ok;
-    if (currentLayout.empty() || _wcsicmp(currentLayout.c_str(), L"independent") == 0 ||
-        _wcsicmp(currentLayout.c_str(), L"per-monitor") == 0) {
-        ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"span", path.c_str()) != FALSE && ok;
+    {
+        text::ScopedProfileFileLock lock(path);
+        text::EnsureUtf16LeProfileFile(path, nullptr);
+        text::FlushProfileCache(path);
+        const std::wstring currentLayout = ReadText(path, L"Wallpaper", L"Layout", L"span");
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", path.c_str()) != FALSE && ok;
+        if (currentLayout.empty() || _wcsicmp(currentLayout.c_str(), L"independent") == 0 ||
+            _wcsicmp(currentLayout.c_str(), L"per-monitor") == 0) {
+            ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"span", path.c_str()) != FALSE && ok;
+        }
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Scene", L"web", path.c_str()) != FALSE && ok;
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Image", item.source.c_str(), path.c_str()) != FALSE && ok;
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Video", L"", path.c_str()) != FALSE && ok;
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"ContentSource",
+                                        isContentWeb ? item.id.c_str() : L"", path.c_str()) != FALSE && ok;
+        text::FlushProfileCache(path);
     }
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Scene", L"web", path.c_str()) != FALSE && ok;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Image", item.source.c_str(), path.c_str()) != FALSE && ok;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Video", L"", path.c_str()) != FALSE && ok;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"ContentSource",
-                                    isContentWeb ? item.id.c_str() : L"", path.c_str()) != FALSE && ok;
-    WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
     if (ok) {
         WallpaperMonitorAssignments assignments;
         if (assignments.Load()) assignments.ClearAll();
@@ -269,20 +282,28 @@ bool PersistMonitorWeb(const WallpaperLibraryItem& item, const std::wstring& tar
     if (!assignments.Load(error)) return false;
 
     const fs::path path = WallpaperConfigPath();
-    const std::wstring currentLayout = ReadText(path, L"Wallpaper", L"Layout", L"span");
-    if (_wcsicmp(currentLayout.c_str(), L"independent") != 0 || assignments.Items().empty()) {
-        if (!SeedUnassignedMonitorsFromConfig(assignments, path, error)) return false;
+    {
+        text::ScopedProfileFileLock lock(path);
+        text::EnsureUtf16LeProfileFile(path, nullptr);
+        text::FlushProfileCache(path);
+        const std::wstring currentLayout = ReadText(path, L"Wallpaper", L"Layout", L"span");
+        if (_wcsicmp(currentLayout.c_str(), L"independent") != 0 || assignments.Items().empty()) {
+            if (!SeedUnassignedMonitorsFromConfig(assignments, path, error)) return false;
+        }
+
+        if (!assignments.AssignById(targetMonitorId, item.id, {}, error)) return false;
+
+        bool ok = true;
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", path.c_str()) != FALSE && ok;
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"independent", path.c_str()) != FALSE && ok;
+        text::FlushProfileCache(path);
+        if (!ok) {
+            if (error) *error = L"无法切换到 Independent Web 壁纸布局";
+            return false;
+        }
     }
-
-    if (!assignments.AssignById(targetMonitorId, item.id, {}, error)) return false;
-
-    bool ok = true;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", path.c_str()) != FALSE && ok;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"independent", path.c_str()) != FALSE && ok;
-    WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
-    if (ok) NotifyWebWallpaperRuntimeWake();
-    if (!ok && error) *error = L"无法切换到 Independent Web 壁纸布局";
-    return ok;
+    NotifyWebWallpaperRuntimeWake();
+    return true;
 }
 
 HWND FindWallpaperHostWindow(DesktopShellHost& shellHost) {
@@ -397,8 +418,9 @@ struct WallpaperWebRuntimeCoordinator::Impl {
         };
 
         auto writeWebDiagnostics = [](const std::wstring& value) {
-            const fs::path path = WallpaperConfigPath();
-            WritePrivateProfileStringW(L"Diagnostics", L"WidgetWebRuntime", value.c_str(), path.c_str());
+            static std::wstring lastWidgetWebDiag;
+            text::WriteProfileKeyIfChanged(
+                WallpaperConfigPath(), L"Diagnostics", L"WidgetWebRuntime", value, &lastWidgetWebDiag);
         };
 
         auto startRequests = [&](ULONGLONG now, bool recovery) {
@@ -550,6 +572,7 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                         if (diag.find(L"HWND 0/") == std::wstring::npos && diag != lastSteadyDiag) {
                             lastSteadyDiag = diag;
                             WriteDiagnostics(scope, diag);
+                            if (scope == WallpaperWebRuntimeScope::WebWallpaper) repairStack();
                         }
                         if (recoveryAttempts > 0 && now - healthySince >= kRecoveryStableResetMs) {
                             recoveryAttempts = 0;
@@ -665,7 +688,36 @@ bool WallpaperWebRuntimeCoordinator::SelfTest() {
     WebWallpaperRequest b = a;
     if (!SameRequests({a}, {b})) return false;
     b.region.right = 1280;
-    return !SameRequests({a}, {b});
+    if (SameRequests({a}, {b})) return false;
+
+    std::error_code ec;
+    const fs::path tempRoot = fs::temp_directory_path() /
+        (L"WhaleDesK-ProfileLock-SelfTest-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+         std::to_wstring(GetTickCount64()));
+    const fs::path tempIni = tempRoot / L"wallpaper.ini";
+    bool profileOk = true;
+    {
+        text::ScopedProfileFileLock lock(tempIni);
+        profileOk = profileOk && text::EnsureUtf16LeProfileFile(tempIni);
+        profileOk = profileOk && WritePrivateProfileStringW(L"Wallpaper", L"Version", L"9", tempIni.c_str()) != FALSE;
+        profileOk = profileOk && WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", tempIni.c_str()) != FALSE;
+        profileOk = profileOk && WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"independent", tempIni.c_str()) != FALSE;
+        text::FlushProfileCache(tempIni);
+    }
+    std::wstring lastDiag;
+    profileOk = profileOk && text::WriteProfileKeyIfChanged(tempIni, L"Diagnostics", L"WebRuntime", L"测试 · 保留", &lastDiag);
+    profileOk = profileOk && text::WriteProfileKeyIfChanged(tempIni, L"Diagnostics", L"WebRuntime", L"测试 · 保留", &lastDiag);
+    {
+        text::ScopedProfileFileLock lock(tempIni);
+        profileOk = profileOk && text::EnsureUtf16LeProfileFile(tempIni);
+        text::FlushProfileCache(tempIni);
+        profileOk = profileOk && ReadInt(tempIni, L"Version", 0) == 9;
+        profileOk = profileOk && ReadInt(tempIni, L"Enabled", 0) == 1;
+        profileOk = profileOk && ReadText(tempIni, L"Wallpaper", L"Layout", L"") == L"independent";
+        profileOk = profileOk && ReadText(tempIni, L"Diagnostics", L"WebRuntime", L"") == L"测试 · 保留";
+    }
+    fs::remove_all(tempRoot, ec);
+    return profileOk;
 }
 
 bool ActivateWebWallpaperItem(const WallpaperLibraryItem& item,
