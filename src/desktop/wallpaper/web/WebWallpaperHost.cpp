@@ -535,40 +535,77 @@ bool WebWallpaperProcessSet::SelfTest() noexcept {
 }
 
 bool WebWallpaperProcessSet::Start(HWND parentWindow, const std::vector<WebWallpaperRequest>& requests) {
-    Stop();
     lastError_.clear();
     if (!parentWindow || !IsWindow(parentWindow) || requests.empty()) {
+        Stop();
         lastError_ = L"Web 壁纸参数无效";
         return false;
     }
     for (const auto& request : requests) {
         if (request.region.right <= request.region.left || request.region.bottom <= request.region.top ||
             !IsSupportedSource(request.source)) {
+            Stop();
             lastError_ = L"不支持的 Web 壁纸源：" + request.source;
             return false;
         }
     }
 
-    parent_ = parentWindow;
-    job_ = CreateJobObjectW(nullptr, nullptr);
-    if (job_) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if (!SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
-            CloseHandle(job_);
-            job_ = nullptr;
+    const bool canDiff = (parent_ == parentWindow && job_ != nullptr && !slots_.empty());
+    if (!canDiff) {
+        Stop();
+        parent_ = parentWindow;
+        job_ = CreateJobObjectW(nullptr, nullptr);
+        if (job_) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if (!SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+                CloseHandle(job_);
+                job_ = nullptr;
+            }
         }
     }
 
-    slots_.resize(requests.size());
+    std::vector<bool> keepExisting(slots_.size(), false);
+    std::vector<int> reuseForRequest(requests.size(), -1);
+    if (canDiff) {
+        for (std::size_t i = 0; i < requests.size(); ++i) {
+            const auto& req = requests[i];
+            for (std::size_t j = 0; j < slots_.size(); ++j) {
+                if (keepExisting[j] || !slots_[j].process.hProcess) continue;
+                DWORD exitCode = 0;
+                if (!GetExitCodeProcess(slots_[j].process.hProcess, &exitCode) || exitCode != STILL_ACTIVE) continue;
+                const auto& existing = slots_[j].request;
+                if (EqualRect(&existing.region, &req.region) && existing.source == req.source &&
+                    existing.itemId == req.itemId && existing.muted == req.muted) {
+                    keepExisting[j] = true;
+                    reuseForRequest[i] = static_cast<int>(j);
+                    break;
+                }
+            }
+        }
+    }
+
+    for (std::size_t j = 0; j < slots_.size(); ++j) {
+        if (!keepExisting[j]) StopSlot(slots_[j]);
+    }
+
+    std::vector<Slot> nextSlots(requests.size());
     for (std::size_t i = 0; i < requests.size(); ++i) {
-        slots_[i].request = requests[i];
-        slots_[i].token = SlotToken(requests[i], i);
-        if (!StartSlot(slots_[i], false)) {
+        if (reuseForRequest[i] >= 0) {
+            nextSlots[i] = std::move(slots_[static_cast<std::size_t>(reuseForRequest[i])]);
+            if (!nextSlots[i].window || !IsWindow(nextSlots[i].window))
+                nextSlots[i].window = FindSlotWindow(nextSlots[i]);
+            continue;
+        }
+        nextSlots[i].request = requests[i];
+        nextSlots[i].token = SlotToken(requests[i], i);
+        if (!StartSlot(nextSlots[i], false)) {
+            slots_ = std::move(nextSlots);
             Stop();
             return false;
         }
     }
+    slots_ = std::move(nextSlots);
     return true;
 }
 

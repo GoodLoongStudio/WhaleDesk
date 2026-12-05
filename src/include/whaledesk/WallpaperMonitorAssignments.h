@@ -30,6 +30,8 @@ public:
                     std::wstring friendlyName = {}, std::wstring* error = nullptr);
     bool AssignAll(const MonitorTopology& topology, std::wstring wallpaperId,
                    std::wstring* error = nullptr);
+    bool SeedMissing(const MonitorTopology& topology, std::wstring_view wallpaperId,
+                     std::wstring* error = nullptr);
     bool Clear(std::wstring_view monitorId, std::wstring* error = nullptr);
     bool ClearAll(std::wstring* error = nullptr);
     void TouchTopology(const MonitorTopology& topology);

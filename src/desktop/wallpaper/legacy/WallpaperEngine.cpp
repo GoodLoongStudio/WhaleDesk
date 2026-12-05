@@ -728,6 +728,7 @@ private:
                 return libraryError_.empty() ? L"Web 壁纸应用失败。" : libraryError_;
             }
             config_ = LoadConfig();
+            assignments_.Load();
             ApplyConfig(config_, false);
             error.clear();
             library_.MarkUsed(item.id, &error);
@@ -743,6 +744,9 @@ private:
             const std::wstring friendly = monitor ?
                 (!monitor->friendlyName.empty() ? monitor->friendlyName : monitor->deviceName) : L"";
             whaledesk::log::Info(L"Wallpaper", L"[指定屏幕分配] 屏幕 ID=" + targetMonitorId + L" (设备名=" + (monitor ? monitor->deviceName : L"未知") + L", 名称=" + friendly + L") -> 壁纸: \"" + item.title + L"\" (id=" + item.id + L")");
+            if (!IsIndependent() || assignments_.Items().empty()) {
+                whaledesk::wallpaper::SeedUnassignedMonitorsFromConfig(assignments_, ConfigPath(), &error);
+            }
             if (!assignments_.AssignById(targetMonitorId, item.id, friendly, &error)) {
                 libraryError_ = error;
                 whaledesk::log::Error(L"Wallpaper", L"显示器分配失败: " + error);
@@ -757,7 +761,10 @@ private:
         } else {
             Config next = config_;
             next.enabled = true;
-            next.layout = L"span";
+            if (next.layout.empty() ||
+                whaledesk::wallpaper::ParseLayoutMode(next.layout) == whaledesk::wallpaper::LayoutMode::Independent) {
+                next.layout = L"span";
+            }
             const wchar_t* kindText = (item.kind == Kind::Scene ? L"Scene" :
                                        (item.kind == Kind::Video ? L"Video" :
                                        (item.kind == Kind::Web ? L"Web" :
@@ -828,6 +835,7 @@ private:
                     return why;
                 }
             } else {
+                assignments_.ClearAll();
                 ApplyConfig(next);
                 whaledesk::log::Info(L"Wallpaper", L"已成功全局应用壁纸 \"" + item.title + L"\" (scene=" + next.scene + L")");
             }
@@ -1049,13 +1057,16 @@ private:
 
     bool StartIndependent(bool recovery = false) {
         if (!recovery) ResetRecoveryState();
-        independentHost_.Stop();
+        assignments_.Load();
+        library_.Load();
         const auto resolved = whaledesk::wallpaper::ResolveIndependentWallpapers(
             topology_, assignments_, library_, GlobalFallbackDescriptor());
         if (resolved.empty()) {
+            independentHost_.Stop();
             lastMediaError_ = L"Independent 模式没有可用显示器";
             return false;
         }
+        if (recovery) independentHost_.Stop();
         if (!independentHost_.Start(host_, resolved,
                                     whaledesk::wallpaper::ParseScaleMode(config_.scale),
                                     config_.focalX, config_.focalY,
@@ -1108,14 +1119,26 @@ private:
     }
 
     void RebuildRuntime() {
-        StopRuntime();
         imageBitmap_.Reset();
-        if (renderTarget_ && !IsIndependent()) LoadImage();
-        if (!config_.enabled || !mountOk_) return;
-        if (IsIndependent()) StartIndependent();
-        else if (config_.scene == L"video") StartGlobalVideo();
-        InvalidateRect(host_, nullptr, FALSE);
-        UpdateWindow(host_);
+        if (renderTarget_ && !IsIndependent() && config_.scene != L"web") LoadImage();
+        if (!config_.enabled || !mountOk_) {
+            StopRuntime();
+            return;
+        }
+        if (IsIndependent()) {
+            videoSet_.Stop();
+            StartIndependent();
+        } else if (config_.scene == L"video") {
+            independentHost_.Stop();
+            videoSet_.Stop();
+            StartGlobalVideo();
+        } else {
+            StopRuntime();
+        }
+        if (config_.scene != L"web" && !IsIndependent()) {
+            InvalidateRect(host_, nullptr, FALSE);
+            UpdateWindow(host_);
+        }
     }
 
     void ApplyPerformanceSnapshot(const whaledesk::wallpaper::PerformanceSnapshot& snapshot) {
@@ -1247,7 +1270,7 @@ private:
             independentHost_.Tick(std::max(1, effective.targetFps));
         } else if (config_.scene == L"video") {
             videoSet_.Tick();
-        } else if (config_.scene != L"image") {
+        } else if (config_.scene != L"image" && config_.scene != L"web") {
             const int fps = std::max(1, effective.targetFps);
             time_ += 1.0f / static_cast<float>(fps);
             InvalidateRect(host_, nullptr, FALSE);
@@ -1440,6 +1463,8 @@ private:
             whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kReloadConfig，重载配置并刷新渲染");
             config_ = LoadConfig();
             config_.enabled = true;
+            assignments_.Load();
+            library_.Load();
             ApplyConfig(config_, false);
             return 0;
         case kTrayMessage:
@@ -1676,7 +1701,15 @@ private:
     }
 
     void Draw() {
-        if (IsIndependent() && independentHost_.Active()) return;
+        if (IsIndependent() || config_.scene == L"web") {
+            if (renderTarget_ && config_.enabled && !performanceStopped_) {
+                renderTarget_->BeginDraw();
+                renderTarget_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f));
+                const HRESULT hr = renderTarget_->EndDraw();
+                if (hr == D2DERR_RECREATE_TARGET) ResetGraphics();
+            }
+            return;
+        }
         if (config_.scene == L"video" && videoSet_.Active()) return;
         EnsureRenderTarget();
         if (!renderTarget_ || !brush_ || !config_.enabled || performanceStopped_) return;
@@ -1754,7 +1787,10 @@ private:
     }
 
     bool ApplyConfig(const Config& next, bool persist = true) {
-        StopRuntime();
+        const bool stayingIndependent =
+            whaledesk::wallpaper::ParseLayoutMode(next.layout) == whaledesk::wallpaper::LayoutMode::Independent &&
+            IsIndependent() && next.enabled;
+        if (!stayingIndependent) StopRuntime();
         ResetRecoveryState();
         config_ = next;
         config_.layout = whaledesk::wallpaper::LayoutModeKey(whaledesk::wallpaper::ParseLayoutMode(config_.layout));
@@ -1765,17 +1801,23 @@ private:
         config_.throttleFps = whaledesk::wallpaper::NormalizeFpsCap(config_.throttleFps);
         config_.videoVolume = std::clamp(config_.videoVolume, 0.0f, 1.0f);
         config_.videoRate = std::clamp(config_.videoRate, 0.25f, 4.0f);
-        if (persist) SaveConfig(config_);
+        if (persist) {
+            SaveConfig(config_);
+            if (!IsIndependent()) assignments_.ClearAll();
+        }
+        whaledesk::wallpaper::NotifyWebWallpaperRuntimeWake();
 
         imageBitmap_.Reset();
         performanceStopped_ = false;
         const bool mounted = AttachToDesktop();
-        if (renderTarget_) LoadImage();
+        if (renderTarget_ && !IsIndependent() && config_.scene != L"web") LoadImage();
         if (config_.enabled && mounted) {
             RebuildRuntime();
             ShowWindow(host_, SW_SHOWNOACTIVATE);
-            InvalidateRect(host_, nullptr, FALSE);
-            UpdateWindow(host_);
+            if (config_.scene != L"web" && !IsIndependent()) {
+                InvalidateRect(host_, nullptr, FALSE);
+                UpdateWindow(host_);
+            }
         } else if (!config_.enabled) {
             ShowWindow(host_, SW_HIDE);
         }

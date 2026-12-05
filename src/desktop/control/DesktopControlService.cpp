@@ -361,6 +361,7 @@ DesktopControlResult DesktopControlService::AssignLibraryItemToMonitor(
     if (!result.success) return FromWallpaper(result);
     const auto runtime = EnsureRuntime();
     if (!runtime.success) return runtime;
+    whaledesk::wallpaper::NotifyWallpaperRuntimeReload();
     return {true, result.message};
 }
 
@@ -399,6 +400,7 @@ DesktopControlResult DesktopControlService::ClearMonitorAssignment(std::wstring_
     if (!result.success) return FromWallpaper(result);
     const auto runtime = EnsureRuntime();
     if (!runtime.success) return runtime;
+    whaledesk::wallpaper::NotifyWallpaperRuntimeReload();
     return {true, result.message};
 }
 

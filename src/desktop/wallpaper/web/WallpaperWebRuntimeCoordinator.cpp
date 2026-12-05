@@ -9,6 +9,8 @@
 #include "whaledesk/WallpaperMonitorAssignments.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
 #include "whaledesk/WallpaperPerformancePolicy.h"
+#include "whaledesk/WallpaperRuntimeControl.h"
+#include "whaledesk/WhaleContentPackageManager.h"
 #include "whaledesk/WebWallpaperHost.h"
 #include "whaledesk/NativeWidgetHost.h"
 #include "whaledesk/NativeWidgetPreset.h"
@@ -237,6 +239,10 @@ std::vector<WebWallpaperRequest> MapRequestsToParent(HWND coordinateSpace, HWND 
 bool PersistGlobalWeb(const WallpaperLibraryItem& item, std::wstring* error) {
     const fs::path path = WallpaperConfigPath();
     const std::wstring currentLayout = ReadText(path, L"Wallpaper", L"Layout", L"span");
+    const bool isContentWeb =
+        item.id.size() > content::WhaleContentPackageManager::kSourcePrefix.size() &&
+        item.id.substr(0, content::WhaleContentPackageManager::kSourcePrefix.size()) ==
+            content::WhaleContentPackageManager::kSourcePrefix;
     bool ok = true;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", path.c_str()) != FALSE && ok;
     if (currentLayout.empty() || _wcsicmp(currentLayout.c_str(), L"independent") == 0 ||
@@ -246,7 +252,14 @@ bool PersistGlobalWeb(const WallpaperLibraryItem& item, std::wstring* error) {
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Scene", L"web", path.c_str()) != FALSE && ok;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Image", item.source.c_str(), path.c_str()) != FALSE && ok;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Video", L"", path.c_str()) != FALSE && ok;
+    ok = WritePrivateProfileStringW(L"Wallpaper", L"ContentSource",
+                                    isContentWeb ? item.id.c_str() : L"", path.c_str()) != FALSE && ok;
     WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+    if (ok) {
+        WallpaperMonitorAssignments assignments;
+        if (assignments.Load()) assignments.ClearAll();
+        NotifyWebWallpaperRuntimeWake();
+    }
     if (!ok && error) *error = L"无法保存 Web 壁纸全局状态";
     return ok;
 }
@@ -254,13 +267,20 @@ bool PersistGlobalWeb(const WallpaperLibraryItem& item, std::wstring* error) {
 bool PersistMonitorWeb(const WallpaperLibraryItem& item, const std::wstring& targetMonitorId, std::wstring* error) {
     WallpaperMonitorAssignments assignments;
     if (!assignments.Load(error)) return false;
-    if (!assignments.AssignById(targetMonitorId, item.id, {}, error)) return false;
 
     const fs::path path = WallpaperConfigPath();
+    const std::wstring currentLayout = ReadText(path, L"Wallpaper", L"Layout", L"span");
+    if (_wcsicmp(currentLayout.c_str(), L"independent") != 0 || assignments.Items().empty()) {
+        if (!SeedUnassignedMonitorsFromConfig(assignments, path, error)) return false;
+    }
+
+    if (!assignments.AssignById(targetMonitorId, item.id, {}, error)) return false;
+
     bool ok = true;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", path.c_str()) != FALSE && ok;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"independent", path.c_str()) != FALSE && ok;
     WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+    if (ok) NotifyWebWallpaperRuntimeWake();
     if (!ok && error) *error = L"无法切换到 Independent Web 壁纸布局";
     return ok;
 }
@@ -382,8 +402,8 @@ struct WallpaperWebRuntimeCoordinator::Impl {
         };
 
         auto startRequests = [&](ULONGLONG now, bool recovery) {
-            surfaces.Stop();
             if (activeRequests.empty()) {
+                surfaces.Stop();
                 resetRecovery();
                 if (scope == WallpaperWebRuntimeScope::Widgets) {
                     writeWebDiagnostics(L"desired=0");
@@ -408,7 +428,10 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                     : L"Web runtime 找不到可用桌面 Surface parent");
                 return false;
             }
-            if (recovery) ++recoveryAttempts;
+            if (recovery) {
+                surfaces.Stop();
+                ++recoveryAttempts;
+            }
             if (!surfaces.Start(surfaceParent, activeRequests)) {
                 nextRecovery = now + kRecoveryCooldownMs;
                 healthySince = 0;
@@ -423,6 +446,10 @@ struct WallpaperWebRuntimeCoordinator::Impl {
             WriteDiagnostics(scope, surfaces.DiagnosticsText());
             return true;
         };
+
+        HANDLE wakeEvent = scope == WallpaperWebRuntimeScope::WebWallpaper
+            ? CreateEventW(nullptr, FALSE, FALSE, kWebWallpaperRuntimeWakeEvent)
+            : nullptr;
 
         while (!stopToken.stop_requested()) {
             const HWND currentHost =
@@ -470,19 +497,6 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                 (scope == WallpaperWebRuntimeScope::Widgets || (host && IsWindow(host)));
             if (scopeCanRun && now >= nextRefresh) {
                 state = LoadRuntimeState(WallpaperConfigPath());
-                if (scope == WallpaperWebRuntimeScope::WebWallpaper && state.layout == LayoutMode::Independent) {
-                    const MonitorTopology topology = QueryMonitorTopology();
-                    if (topology.Valid()) {
-                        const RECT desktopBounds = HostDesktopBounds(topology, LayoutMode::Independent);
-                        const bool visible = IsWindowVisible(host) != FALSE;
-                        if (!shellHost.EnsureSurface(host, DesktopSurfaceRole::Wallpaper, desktopBounds, visible, &shellError)) {
-                            if (!shellError.empty()) WriteDiagnostics(scope, L"DesktopShellHost independent geometry failed: " + shellError);
-                        } else {
-                            surfaceParent = shellHost.SurfaceParent();
-                        }
-                    }
-                }
-
                 std::vector<WebWallpaperRequest> desired;
                 if (scope == WallpaperWebRuntimeScope::WebWallpaper) {
                     const auto desiredInHost = DesiredRequests(host, state);
@@ -589,8 +603,16 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                 if (hasContentWidgets) contentSurfaces.SetPaused(widgetPolicyHide);
             }
 
-            std::this_thread::sleep_for(kTickInterval);
+            if (wakeEvent) {
+                if (WaitForSingleObject(wakeEvent, static_cast<DWORD>(kTickInterval.count())) == WAIT_OBJECT_0) {
+                    nextRefresh = 0;
+                }
+            } else {
+                std::this_thread::sleep_for(kTickInterval);
+            }
         }
+
+        if (wakeEvent) CloseHandle(wakeEvent);
 
         surfaces.Stop();
         if (scope == WallpaperWebRuntimeScope::Widgets) {

@@ -43,6 +43,9 @@ std::vector<ResolvedMonitorWallpaper> ResolveIndependentWallpapers(
 
 bool IndependentLayoutHasVideo(const std::vector<ResolvedMonitorWallpaper>& resolved) noexcept;
 bool IndependentLayoutHasWeb(const std::vector<ResolvedMonitorWallpaper>& resolved) noexcept;
+bool SeedUnassignedMonitorsFromConfig(WallpaperMonitorAssignments& assignments,
+                                      const std::filesystem::path& wallpaperIniPath,
+                                      std::wstring* error = nullptr);
 bool SelfTestIndependentWallpaperResolution();
 
 } // namespace whaledesk::wallpaper

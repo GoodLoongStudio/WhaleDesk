@@ -18,6 +18,52 @@ namespace fs = std::filesystem;
 namespace whaledesk::wallpaper {
 namespace {
 
+std::wstring ReadIniValue(const fs::path& path, const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
+    std::vector<wchar_t> buffer(32768);
+    GetPrivateProfileStringW(section, key, fallback, buffer.data(),
+                             static_cast<DWORD>(buffer.size()), path.c_str());
+    return buffer.data();
+}
+
+std::wstring ResolveGlobalWallpaperId(const fs::path& wallpaperIniPath) {
+    if (wallpaperIniPath.empty()) return L"scene-aurora";
+    const std::wstring scene = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"Scene", L"aurora");
+    const std::wstring image = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"Image", L"");
+    const std::wstring video = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"Video", L"");
+    const std::wstring contentSource = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"ContentSource", L"");
+
+    if (_wcsicmp(scene.c_str(), L"web") == 0) {
+        if (IsContentId(contentSource)) return contentSource;
+        WallpaperLibrary library;
+        std::wstring ignored;
+        if (library.Load(&ignored) && !image.empty()) {
+            const fs::path targetPath = fs::path(image).lexically_normal();
+            for (const auto& item : library.Items()) {
+                if (item.kind != LibraryWallpaperKind::Web) continue;
+                if (_wcsicmp(item.source.lexically_normal().c_str(), targetPath.c_str()) == 0) return item.id;
+            }
+        }
+        return L"scene-aurora";
+    }
+    if (_wcsicmp(scene.c_str(), L"image") == 0 || _wcsicmp(scene.c_str(), L"video") == 0) {
+        const auto targetKind = _wcsicmp(scene.c_str(), L"image") == 0
+            ? LibraryWallpaperKind::Image : LibraryWallpaperKind::Video;
+        const std::wstring& sourceText = targetKind == LibraryWallpaperKind::Image ? image : video;
+        WallpaperLibrary library;
+        std::wstring ignored;
+        if (library.Load(&ignored) && !sourceText.empty()) {
+            const fs::path targetPath = fs::path(sourceText).lexically_normal();
+            for (const auto& item : library.Items()) {
+                if (item.kind != targetKind) continue;
+                if (_wcsicmp(item.source.lexically_normal().c_str(), targetPath.c_str()) == 0) return item.id;
+            }
+        }
+        return {};
+    }
+    if (const auto* builtin = FindBuiltinWallpaper(scene)) return builtin->id;
+    return L"scene-aurora";
+}
+
 ResolvedMonitorWallpaper MakeFallback(const MonitorInfo& monitor, const RECT& region,
                                       const GlobalWallpaperDescriptor& fallback,
                                       std::wstring reason) {
@@ -134,11 +180,15 @@ std::vector<ResolvedMonitorWallpaper> ResolveIndependentWallpapersWithResolver(
         const RECT region = i < regions.size() ? regions[i] : RECT{};
         const auto assignedId = assignments.WallpaperIdFor(monitor);
 
-        // An unassigned monitor must stay untouched. The old behavior painted
-        // the global fallback on every unassigned display, so choosing one
-        // monitor still modified the rest of the virtual desktop. Independent
-        // mode now creates surfaces only for explicitly assigned monitors.
-        if (!assignedId) continue;
+        // Every monitor in Independent mode must resolve to a concrete surface
+        // so modifying one monitor never leaves sibling monitors black or
+        // covered by stale background draws. Any monitor without an explicit
+        // assignment yet uses the global fallback descriptor cleanly.
+        if (!assignedId) {
+            result.push_back(MakeFallback(monitor, region, globalFallback, L""));
+            result.back().fallback = false;
+            continue;
+        }
 
         const auto item = library.Find(*assignedId);
         if (!item) {
@@ -261,6 +311,16 @@ bool IndependentLayoutHasWeb(const std::vector<ResolvedMonitorWallpaper>& resolv
     });
 }
 
+bool SeedUnassignedMonitorsFromConfig(WallpaperMonitorAssignments& assignments,
+                                      const fs::path& wallpaperIniPath,
+                                      std::wstring* error) {
+    const MonitorTopology topology = QueryMonitorTopology();
+    if (!topology.Valid() || topology.monitors.empty()) return true;
+    const std::wstring fallbackId = ResolveGlobalWallpaperId(wallpaperIniPath);
+    if (fallbackId.empty()) return true;
+    return assignments.SeedMissing(topology, fallbackId, error);
+}
+
 bool SelfTestIndependentWallpaperResolution() {
     std::error_code ec;
     const fs::path root = fs::temp_directory_path() /
@@ -283,22 +343,38 @@ bool SelfTestIndependentWallpaperResolution() {
         {nullptr, {1920, 0, 3840, 1080}, false, 96, 96, L"B", L"monitor-b", L"Panel B"},
     };
 
-    // Single-monitor contract: assigning B must leave A completely absent from
-    // the resolved surface list instead of drawing a fallback there.
+    auto findMonitor = [](const std::vector<ResolvedMonitorWallpaper>& items, std::wstring_view id)
+        -> const ResolvedMonitorWallpaper* {
+        for (const auto& entry : items) {
+            if (entry.monitorId == id) return &entry;
+        }
+        return nullptr;
+    };
+
+    // Independent mode resolves every active monitor: explicitly assigned B
+    // gets Neon, while unassigned sibling A smoothly keeps the global fallback.
     ok = ok && assignments.Assign(topology.monitors[1], L"scene-neon", &error);
 
     GlobalWallpaperDescriptor fallback;
     fallback.kind = ResolvedWallpaperKind::Scene;
     fallback.sceneKey = L"aurora";
     const auto resolved = ResolveIndependentWallpapers(topology, assignments, library, fallback);
-    ok = ok && resolved.size() == 1;
-    if (resolved.size() == 1) {
-        ok = ok && resolved[0].monitorId == L"monitor-b";
-        ok = ok && !resolved[0].fallback;
-        ok = ok && resolved[0].kind == ResolvedWallpaperKind::Scene;
-        ok = ok && resolved[0].sceneKey == L"neon";
-        ok = ok && resolved[0].region.left == 1920;
-        ok = ok && resolved[0].region.right == 3840;
+    ok = ok && resolved.size() == 2;
+    if (const auto* monA = findMonitor(resolved, L"monitor-a")) {
+        ok = ok && !monA->fallback;
+        ok = ok && monA->kind == fallback.kind;
+        ok = ok && monA->sceneKey == fallback.sceneKey;
+    } else {
+        ok = false;
+    }
+    if (const auto* monB = findMonitor(resolved, L"monitor-b")) {
+        ok = ok && !monB->fallback;
+        ok = ok && monB->kind == ResolvedWallpaperKind::Scene;
+        ok = ok && monB->sceneKey == L"neon";
+        ok = ok && monB->region.left == 1920;
+        ok = ok && monB->region.right == 3840;
+    } else {
+        ok = false;
     }
     ok = ok && !IndependentLayoutHasVideo(resolved) && !IndependentLayoutHasWeb(resolved);
 
@@ -324,15 +400,16 @@ bool SelfTestIndependentWallpaperResolution() {
     WallpaperMonitorAssignments persistedAliasAssignments(root / L"assignments.ini");
     ok = ok && persistedAliasAssignments.Load(&error);
     ok = ok && persistedAliasAssignments.WallpaperIdFor(topology.monitors[1]) == L"scene-neon";
-    ok = ok && canonicalAliasResolved.size() == 1;
-    if (canonicalAliasResolved.size() == 1) {
-        ok = ok && canonicalAliasResolved[0].monitorId == L"monitor-b";
-        ok = ok && !canonicalAliasResolved[0].fallback;
-        ok = ok && canonicalAliasResolved[0].wallpaperId == kNeonCanonical;
-        ok = ok && canonicalAliasResolved[0].kind == ResolvedWallpaperKind::Scene;
-        ok = ok && canonicalAliasResolved[0].source == canonicalNeonRoot;
-        ok = ok && canonicalAliasResolved[0].region.left == 1920;
-        ok = ok && canonicalAliasResolved[0].region.right == 3840;
+    ok = ok && canonicalAliasResolved.size() == 2;
+    if (const auto* monB = findMonitor(canonicalAliasResolved, L"monitor-b")) {
+        ok = ok && !monB->fallback;
+        ok = ok && monB->wallpaperId == kNeonCanonical;
+        ok = ok && monB->kind == ResolvedWallpaperKind::Scene;
+        ok = ok && monB->source == canonicalNeonRoot;
+        ok = ok && monB->region.left == 1920;
+        ok = ok && monB->region.right == 3840;
+    } else {
+        ok = false;
     }
 
     // Stale-library compatibility contract: both the legacy row and canonical
@@ -354,13 +431,14 @@ bool SelfTestIndependentWallpaperResolution() {
     WallpaperMonitorAssignments persistedStaleAliasAssignments(root / L"assignments.ini");
     ok = ok && persistedStaleAliasAssignments.Load(&error);
     ok = ok && persistedStaleAliasAssignments.WallpaperIdFor(topology.monitors[1]) == L"scene-neon";
-    ok = ok && staleAliasResolved.size() == 1;
-    if (staleAliasResolved.size() == 1) {
-        ok = ok && staleAliasResolved[0].monitorId == L"monitor-b";
-        ok = ok && !staleAliasResolved[0].fallback;
-        ok = ok && staleAliasResolved[0].wallpaperId == L"scene-neon";
-        ok = ok && staleAliasResolved[0].kind == ResolvedWallpaperKind::Scene;
-        ok = ok && staleAliasResolved[0].source == staleCanonicalNeonRoot;
+    ok = ok && staleAliasResolved.size() == 2;
+    if (const auto* monB = findMonitor(staleAliasResolved, L"monitor-b")) {
+        ok = ok && !monB->fallback;
+        ok = ok && monB->wallpaperId == L"scene-neon";
+        ok = ok && monB->kind == ResolvedWallpaperKind::Scene;
+        ok = ok && monB->source == staleCanonicalNeonRoot;
+    } else {
+        ok = false;
     }
 
     // The stale assignment bridge must stay narrower than the catalog's broad
@@ -380,10 +458,12 @@ bool SelfTestIndependentWallpaperResolution() {
             return std::nullopt;
         });
     ok = ok && !broadAliasResolverCalled;
-    ok = ok && broadAliasResolved.size() == 1;
-    if (broadAliasResolved.size() == 1) {
-        ok = ok && broadAliasResolved[0].fallback;
-        ok = ok && broadAliasResolved[0].wallpaperId == L"neon";
+    ok = ok && broadAliasResolved.size() == 2;
+    if (const auto* monB = findMonitor(broadAliasResolved, L"monitor-b")) {
+        ok = ok && monB->fallback;
+        ok = ok && monB->wallpaperId == L"neon";
+    } else {
+        ok = false;
     }
     WallpaperMonitorAssignments persistedBroadAliasAssignments(root / L"assignments.ini");
     ok = ok && persistedBroadAliasAssignments.Load(&error);
@@ -404,12 +484,14 @@ bool SelfTestIndependentWallpaperResolution() {
             if (id != kReplacementId) return std::nullopt;
             return ResolvedContentWallpaper{ResolvedWallpaperKind::Web, currentWebEntry};
         });
-    ok = ok && webReplacement.size() == 1;
-    if (webReplacement.size() == 1) {
-        ok = ok && !webReplacement[0].fallback;
-        ok = ok && webReplacement[0].wallpaperId == kReplacementId;
-        ok = ok && webReplacement[0].kind == ResolvedWallpaperKind::Web;
-        ok = ok && webReplacement[0].source == currentWebEntry;
+    ok = ok && webReplacement.size() == 2;
+    if (const auto* monB = findMonitor(webReplacement, L"monitor-b")) {
+        ok = ok && !monB->fallback;
+        ok = ok && monB->wallpaperId == kReplacementId;
+        ok = ok && monB->kind == ResolvedWallpaperKind::Web;
+        ok = ok && monB->source == currentWebEntry;
+    } else {
+        ok = false;
     }
 
     const std::wstring replacementSection = L"Item." + std::wstring(kReplacementId);
@@ -427,12 +509,14 @@ bool SelfTestIndependentWallpaperResolution() {
             if (id != kReplacementId) return std::nullopt;
             return ResolvedContentWallpaper{ResolvedWallpaperKind::Scene, currentSceneRoot};
         });
-    ok = ok && sceneReplacement.size() == 1;
-    if (sceneReplacement.size() == 1) {
-        ok = ok && !sceneReplacement[0].fallback;
-        ok = ok && sceneReplacement[0].wallpaperId == kReplacementId;
-        ok = ok && sceneReplacement[0].kind == ResolvedWallpaperKind::Scene;
-        ok = ok && sceneReplacement[0].source == currentSceneRoot;
+    ok = ok && sceneReplacement.size() == 2;
+    if (const auto* monB = findMonitor(sceneReplacement, L"monitor-b")) {
+        ok = ok && !monB->fallback;
+        ok = ok && monB->wallpaperId == kReplacementId;
+        ok = ok && monB->kind == ResolvedWallpaperKind::Scene;
+        ok = ok && monB->source == currentSceneRoot;
+    } else {
+        ok = false;
     }
 
     // Uninstall/reinstall continuity contract: monitor assignments intentionally
@@ -444,12 +528,14 @@ bool SelfTestIndependentWallpaperResolution() {
         [](std::wstring_view) -> std::optional<ResolvedContentWallpaper> {
             return std::nullopt;
         });
-    ok = ok && missingPackage.size() == 1;
-    if (missingPackage.size() == 1) {
-        ok = ok && missingPackage[0].fallback;
-        ok = ok && missingPackage[0].wallpaperId == kReplacementId;
-        ok = ok && missingPackage[0].kind == fallback.kind;
-        ok = ok && missingPackage[0].sceneKey == fallback.sceneKey;
+    ok = ok && missingPackage.size() == 2;
+    if (const auto* monB = findMonitor(missingPackage, L"monitor-b")) {
+        ok = ok && monB->fallback;
+        ok = ok && monB->wallpaperId == kReplacementId;
+        ok = ok && monB->kind == fallback.kind;
+        ok = ok && monB->sceneKey == fallback.sceneKey;
+    } else {
+        ok = false;
     }
     ok = ok && assignments.WallpaperIdFor(topology.monitors[1]) == kReplacementId;
 
@@ -460,12 +546,14 @@ bool SelfTestIndependentWallpaperResolution() {
             if (id != kReplacementId) return std::nullopt;
             return ResolvedContentWallpaper{ResolvedWallpaperKind::Web, reinstalledWebEntry};
         });
-    ok = ok && reinstalledPackage.size() == 1;
-    if (reinstalledPackage.size() == 1) {
-        ok = ok && !reinstalledPackage[0].fallback;
-        ok = ok && reinstalledPackage[0].wallpaperId == kReplacementId;
-        ok = ok && reinstalledPackage[0].kind == ResolvedWallpaperKind::Web;
-        ok = ok && reinstalledPackage[0].source == reinstalledWebEntry;
+    ok = ok && reinstalledPackage.size() == 2;
+    if (const auto* monB = findMonitor(reinstalledPackage, L"monitor-b")) {
+        ok = ok && !monB->fallback;
+        ok = ok && monB->wallpaperId == kReplacementId;
+        ok = ok && monB->kind == ResolvedWallpaperKind::Web;
+        ok = ok && monB->source == reinstalledWebEntry;
+    } else {
+        ok = false;
     }
 
     fs::remove_all(root, ec);

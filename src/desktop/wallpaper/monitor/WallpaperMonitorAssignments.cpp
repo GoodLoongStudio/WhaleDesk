@@ -149,17 +149,22 @@ bool WallpaperMonitorAssignments::AssignById(std::wstring monitorId, std::wstrin
         return false;
     }
 
-    // WhaleDesK's current desktop contract is deliberately single-monitor:
-    // choosing a monitor applies the wallpaper only to that monitor. Keeping
-    // stale assignments for other monitors made Independent mode silently draw
-    // on multiple displays after a user selected exactly one target. Replace
-    // the assignment set atomically instead of accumulating per-monitor state.
+    // Updating one monitor must preserve all other monitors' assignments so
+    // Primary/Secondary displays operate independently without wiping siblings.
+    const unsigned long long now = NowUnixSeconds();
+    if (const auto existing = FindIndex(monitorId)) {
+        auto& item = items_[*existing];
+        item.wallpaperId = std::move(wallpaperId);
+        if (!friendlyName.empty()) item.lastFriendlyName = std::move(friendlyName);
+        item.lastSeenUnixSeconds = now;
+        return Save(error);
+    }
+
     MonitorWallpaperAssignment item;
     item.monitorId = std::move(monitorId);
     item.wallpaperId = std::move(wallpaperId);
     item.lastFriendlyName = std::move(friendlyName);
-    item.lastSeenUnixSeconds = NowUnixSeconds();
-    items_.clear();
+    item.lastSeenUnixSeconds = now;
     items_.push_back(std::move(item));
     return Save(error);
 }
@@ -197,6 +202,28 @@ bool WallpaperMonitorAssignments::AssignAll(const MonitorTopology& topology,
     }
     items_ = std::move(next);
     return Save(error);
+}
+
+bool WallpaperMonitorAssignments::SeedMissing(const MonitorTopology& topology,
+                                              std::wstring_view wallpaperId,
+                                              std::wstring* error) {
+    SetError(error, L"");
+    if (wallpaperId.empty() || !topology.Valid() || topology.monitors.empty()) return true;
+
+    const unsigned long long now = NowUnixSeconds();
+    bool changed = false;
+    for (const auto& monitor : topology.monitors) {
+        std::wstring key = StableMonitorKey(monitor);
+        if (key.empty() || FindIndex(key).has_value()) continue;
+        MonitorWallpaperAssignment item;
+        item.monitorId = std::move(key);
+        item.wallpaperId.assign(wallpaperId);
+        item.lastFriendlyName = monitor.friendlyName.empty() ? monitor.deviceName : monitor.friendlyName;
+        item.lastSeenUnixSeconds = now;
+        items_.push_back(std::move(item));
+        changed = true;
+    }
+    return changed ? Save(error) : true;
 }
 
 bool WallpaperMonitorAssignments::Clear(std::wstring_view monitorId, std::wstring* error) {
@@ -283,12 +310,17 @@ bool WallpaperMonitorAssignments::SelfTest() {
     ok = ok && unicodeReloaded.Items()[0].lastFriendlyName == L"主显示器 中文 · Grüße";
     ok = ok && unicodeReloaded.WallpaperIdFor(L"显示器-A") == std::optional<std::wstring>(L"scene-neon");
 
-    // A second target replaces the first one. This is the key regression check
-    // for "pick one screen => affect only that screen".
+    // Updating a second monitor must keep the first monitor's assignment intact
+    // and updating an existing monitor must update it in place without duplicates.
     ok = ok && assignments.AssignById(L"monitor-B", L"wallpaper-two", L"Panel B", &error);
-    ok = ok && assignments.Items().size() == 1;
-    ok = ok && !assignments.WallpaperIdFor(L"显示器-A").has_value();
+    ok = ok && assignments.Items().size() == 2;
+    ok = ok && assignments.WallpaperIdFor(L"显示器-A") == std::optional<std::wstring>(L"scene-neon");
     ok = ok && assignments.WallpaperIdFor(L"monitor-B") == std::optional<std::wstring>(L"wallpaper-two");
+
+    ok = ok && assignments.AssignById(L"monitor-B", L"wallpaper-three", L"Panel B2", &error);
+    ok = ok && assignments.Items().size() == 2;
+    ok = ok && assignments.WallpaperIdFor(L"显示器-A") == std::optional<std::wstring>(L"scene-neon");
+    ok = ok && assignments.WallpaperIdFor(L"monitor-B") == std::optional<std::wstring>(L"wallpaper-three");
 
     MonitorTopology topology;
     topology.virtualBounds = {0, 0, 3840, 1080};
@@ -296,16 +328,18 @@ bool WallpaperMonitorAssignments::SelfTest() {
     topology.monitors = {
         {nullptr, {0, 0, 1920, 1080}, true, 96, 96, L"DISPLAY-A", L"monitor-A", L"Panel A"},
     };
-    ok = ok && assignments.MissingFrom(topology).size() == 1;
+    ok = ok && assignments.MissingFrom(topology).size() == 2;
     assignments.TouchTopology(topology);
     ok = ok && assignments.Save(&error);
 
     WallpaperMonitorAssignments reloaded(storage);
     ok = ok && reloaded.Load(&error);
-    ok = ok && reloaded.Items().size() == 1;
-    ok = ok && !reloaded.WallpaperIdFor(L"monitor-A").has_value();
-    ok = ok && reloaded.WallpaperIdFor(L"monitor-B") == std::optional<std::wstring>(L"wallpaper-two");
+    ok = ok && reloaded.Items().size() == 2;
+    ok = ok && reloaded.WallpaperIdFor(L"显示器-A") == std::optional<std::wstring>(L"scene-neon");
+    ok = ok && reloaded.WallpaperIdFor(L"monitor-B") == std::optional<std::wstring>(L"wallpaper-three");
     ok = ok && reloaded.Clear(L"monitor-B", &error);
+    ok = ok && reloaded.Items().size() == 1;
+    ok = ok && reloaded.ClearAll(&error);
     ok = ok && reloaded.Items().empty();
 
     MonitorTopology multi;

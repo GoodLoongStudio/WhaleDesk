@@ -7,8 +7,10 @@
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/UnicodeProfileFile.h"
 
+#include "whaledesk/WallpaperIndependentLayout.h"
 #include "whaledesk/WallpaperMonitorAssignments.h"
 #include "whaledesk/WallpaperPackage.h"
+#include "whaledesk/WallpaperRuntimeControl.h"
 #include "whaledesk/RuntimeLogger.h"
 
 #include <windows.h>
@@ -69,6 +71,13 @@ WallpaperServiceResult PersistWallpaperSelection(
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Video", videoText.c_str(), config.c_str()) != FALSE && ok;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"ContentSource", contentText.c_str(), config.c_str()) != FALSE && ok;
     WritePrivateProfileStringW(nullptr, nullptr, nullptr, config.c_str());
+    if (ok) {
+        // Pure global mode and independent per-monitor mode are mutually exclusive:
+        // switching to global clears stale per-monitor overrides cleanly.
+        wallpaper::WallpaperMonitorAssignments assignments;
+        if (assignments.Load()) assignments.ClearAll();
+        wallpaper::NotifyWebWallpaperRuntimeWake();
+    }
     return ok ? WallpaperServiceResult{true, L"壁纸选择已保存。"}
               : WallpaperServiceResult{false, L"无法保存当前壁纸状态。"};
 }
@@ -406,8 +415,29 @@ WallpaperServiceResult WallpaperService::AssignLibraryItemToMonitor(
     std::wstring error;
     if (!assignments.Load(&error))
         return {false, error.empty() ? L"无法读取显示器壁纸分配。" : error};
+
+    const fs::path config = LocalWhaleDesKDirectory() / L"wallpaper.ini";
+    const auto unicodeReady = EnsureWallpaperProfileUnicode(config);
+    if (!unicodeReady.success) return unicodeReady;
+
+    // When entering per-monitor mode from global (or with an unassigned sibling),
+    // seed other displays with the active global wallpaper so picking one monitor
+    // keeps every display populated and independent.
+    const std::wstring currentLayout = ReadProfile(config, L"Layout", L"span");
+    if (_wcsicmp(currentLayout.c_str(), L"independent") != 0 || assignments.Items().empty()) {
+        if (!wallpaper::SeedUnassignedMonitorsFromConfig(assignments, config, &error))
+            return {false, error.empty() ? L"无法初始化其他显示器默认壁纸。" : error};
+    }
+
     if (!assignments.AssignById(std::wstring(monitorId), item.id, std::wstring(friendlyName), &error))
         return {false, error.empty() ? L"无法保存显示器壁纸分配。" : error};
+
+    bool layoutSaved = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", config.c_str()) != FALSE;
+    layoutSaved = (WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"independent", config.c_str()) != FALSE) && layoutSaved;
+    WritePrivateProfileStringW(nullptr, nullptr, nullptr, config.c_str());
+    if (!layoutSaved) return {false, L"无法切换到每屏独立布局。"};
+
+    wallpaper::NotifyWebWallpaperRuntimeWake();
     // Putting a wallpaper on a monitor is a use of it, same as a global apply.
     MarkLibraryItemUsed(item.id);
     return {true, L"已将壁纸分配到显示器：" + item.title};

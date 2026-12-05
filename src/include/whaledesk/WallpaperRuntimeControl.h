@@ -9,8 +9,16 @@ namespace whaledesk::wallpaper {
 
 inline constexpr wchar_t kWallpaperControlWindowClass[] = L"WhaleDesK.Native.WallpaperControl";
 inline constexpr wchar_t kWallpaperHostWindowClass[] = L"WhaleDesK.Native.WallpaperHost";
+inline constexpr wchar_t kWebWallpaperRuntimeWakeEvent[] = L"Local\\WhaleDesK.WebWallpaperRuntime.Wake.v1";
 inline constexpr UINT kWallpaperSetEnabledMessage = WM_APP + 83;
 inline constexpr UINT kWallpaperReloadMessage = WM_APP + 84;
+
+inline void NotifyWebWallpaperRuntimeWake() {
+    const HANDLE wakeEvent = OpenEventW(EVENT_MODIFY_STATE, FALSE, kWebWallpaperRuntimeWakeEvent);
+    if (!wakeEvent) return;
+    SetEvent(wakeEvent);
+    CloseHandle(wakeEvent);
+}
 
 inline void NotifySearchBandWallpaperChanged() {
     const HWND helper = FindWindowW(search_band::kSearchBandHelperClass, nullptr);
@@ -43,11 +51,13 @@ inline bool NotifyWallpaperRuntimeEnabled(const bool enabled) {
     // when its cached Enabled value already equals false. Enforce the observable
     // native surface state here so a repeated Stop can never leave the host up.
     if (!enabled) EnforceWallpaperHostHidden();
+    NotifyWebWallpaperRuntimeWake();
     NotifySearchBandWallpaperChanged();
     return true;
 }
 
 inline bool NotifyWallpaperRuntimeReload() {
+    NotifyWebWallpaperRuntimeWake();
     const HWND control = FindWindowW(kWallpaperControlWindowClass, nullptr);
     if (!control) {
         NotifySearchBandWallpaperChanged();
@@ -60,11 +70,13 @@ inline bool NotifyWallpaperRuntimeReload() {
     if (!PersistedWallpaperEnabled()) {
         SendMessageW(control, kWallpaperSetEnabledMessage, FALSE, 0);
         EnforceWallpaperHostHidden();
+        NotifyWebWallpaperRuntimeWake();
         NotifySearchBandWallpaperChanged();
         return true;
     }
 
     SendMessageW(control, kWallpaperReloadMessage, 0, 0);
+    NotifyWebWallpaperRuntimeWake();
     NotifySearchBandWallpaperChanged();
     return true;
 }

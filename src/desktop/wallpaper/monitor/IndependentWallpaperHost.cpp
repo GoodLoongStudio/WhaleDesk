@@ -165,6 +165,7 @@ struct IndependentWallpaperHost::Impl {
     float focalY{0.5f};
     IndependentVideoSettings videoSettings;
     bool paused{};
+    bool webOnly{};
     std::wstring lastError;
     ComPtr<ID2D1Factory> d2dFactory;
     ComPtr<IWICImagingFactory> wicFactory;
@@ -655,59 +656,140 @@ struct IndependentWallpaperHost::Impl {
         }
     }
 
+    static bool SameWallpaperSlot(const Slot& existing,
+                                const wallpaper::ResolvedMonitorWallpaper& next,
+                                const RECT& clipped) noexcept {
+        if (!existing.window || !IsWindow(existing.window) || !existing.error.empty()) return false;
+        if (_wcsicmp(existing.wallpaper.monitorId.c_str(), next.monitorId.c_str()) != 0) return false;
+        if (existing.wallpaper.kind != next.kind || existing.wallpaper.fallback != next.fallback) return false;
+        if (existing.wallpaper.wallpaperId != next.wallpaperId ||
+            existing.wallpaper.sceneKey != next.sceneKey ||
+            existing.wallpaper.source != next.source) {
+            return false;
+        }
+        return EqualRect(&existing.wallpaper.region, &clipped) != FALSE;
+    }
+
     bool Start(HWND parentWindow, const std::vector<wallpaper::ResolvedMonitorWallpaper>& wallpapers,
                wallpaper::ScaleMode nextScaleMode, float nextFocalX, float nextFocalY,
                const IndependentVideoSettings& settings) {
-        Stop();
         lastError.clear();
         if (!parentWindow || wallpapers.empty()) {
+            Stop();
             lastError = L"Independent wallpaper 参数无效";
             return false;
         }
-        if (!EnsureFactories() || !EnsureSurfaceClass()) return false;
-        // Opening the sound card is a side effect the user would notice, so it happens
-        // only when at least one slot is going to run a Scene wallpaper. PublishInputs
-        // re-reads LatestFrame every frame, so starting later needs no other change.
-        for (const auto& resolved : wallpapers) {
-            if (resolved.kind == wallpaper::ResolvedWallpaperKind::Scene) { audioTap.Start(); break; }
+        if (!EnsureFactories() || !EnsureSurfaceClass()) {
+            Stop();
+            return false;
         }
+
+        RECT parentRect{};
+        if (!GetClientRect(parentWindow, &parentRect)) {
+            Stop();
+            lastError = L"Independent parent 没有有效客户区";
+            return false;
+        }
+
+        const bool sameParent = (parent == parentWindow);
+        const bool scalingChanged = (scaleMode != nextScaleMode ||
+                                     std::fabs(focalX - wallpaper::ClampFocal(nextFocalX)) > 0.001f ||
+                                     std::fabs(focalY - wallpaper::ClampFocal(nextFocalY)) > 0.001f);
+
+        struct DesiredEntry {
+            wallpaper::ResolvedMonitorWallpaper resolved;
+            RECT clipped{};
+            int reuseIndex{-1};
+        };
+        std::vector<DesiredEntry> desired;
+        desired.reserve(wallpapers.size());
+        std::vector<bool> keepExisting(slots.size(), false);
+        bool hasWeb = false;
+        bool hasScene = false;
+
+        for (const auto& resolved : wallpapers) {
+            if (resolved.kind == wallpaper::ResolvedWallpaperKind::Web) {
+                hasWeb = true;
+                continue;
+            }
+            RECT clipped{};
+            if (!IntersectRect(&clipped, &resolved.region, &parentRect)) continue;
+            if (clipped.right <= clipped.left || clipped.bottom <= clipped.top) continue;
+
+            DesiredEntry entry{resolved, clipped, -1};
+            entry.resolved.region = clipped;
+            if (sameParent) {
+                for (std::size_t i = 0; i < slots.size(); ++i) {
+                    if (keepExisting[i] || !slots[i]) continue;
+                    const bool imageOrVideo = resolved.kind == wallpaper::ResolvedWallpaperKind::Image ||
+                                              resolved.kind == wallpaper::ResolvedWallpaperKind::Video;
+                    if (scalingChanged && imageOrVideo) continue;
+                    if (SameWallpaperSlot(*slots[i], resolved, clipped)) {
+                        entry.reuseIndex = static_cast<int>(i);
+                        keepExisting[i] = true;
+                        break;
+                    }
+                }
+            }
+            if (resolved.kind == wallpaper::ResolvedWallpaperKind::Scene) hasScene = true;
+            desired.push_back(std::move(entry));
+        }
+
+        // Destroy replaced or removed slots before creating new child HWNDs for those monitors.
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            if (keepExisting[i] || !slots[i]) continue;
+            ReleaseSlotResources(*slots[i]);
+            if (slots[i]->window && IsWindow(slots[i]->window)) DestroyWindow(slots[i]->window);
+            slots[i].reset();
+        }
+
         parent = parentWindow;
         scaleMode = nextScaleMode;
         focalX = wallpaper::ClampFocal(nextFocalX);
         focalY = wallpaper::ClampFocal(nextFocalY);
         videoSettings = settings;
+        webOnly = desired.empty() && hasWeb;
 
-        RECT parentRect{};
-        if (!GetClientRect(parent, &parentRect)) {
-            lastError = L"Independent parent 没有有效客户区";
-            return false;
+        // Opening the sound card is a side effect the user would notice, so it happens
+        // only when at least one non-Web slot is going to run a Scene wallpaper.
+        if (hasScene) audioTap.Start();
+        else audioTap.Stop();
+
+        if (desired.empty()) {
+            slots.clear();
+            return webOnly;
         }
 
-        slots.reserve(wallpapers.size());
-        for (const auto& resolved : wallpapers) {
-            RECT clipped{};
-            if (!IntersectRect(&clipped, &resolved.region, &parentRect)) continue;
-            if (clipped.right <= clipped.left || clipped.bottom <= clipped.top) continue;
+        std::vector<std::unique_ptr<Slot>> nextSlots;
+        nextSlots.reserve(desired.size());
+        for (auto& entry : desired) {
+            if (entry.reuseIndex >= 0 && slots[static_cast<std::size_t>(entry.reuseIndex)]) {
+                auto reused = std::move(slots[static_cast<std::size_t>(entry.reuseIndex)]);
+                reused->wallpaper = entry.resolved;
+                if (reused->video) ApplyVideoSettings(*reused->video);
+                nextSlots.push_back(std::move(reused));
+                continue;
+            }
 
             auto slot = std::make_unique<Slot>();
             slot->owner = this;
-            slot->wallpaper = resolved;
-            slot->wallpaper.region = clipped;
+            slot->wallpaper = entry.resolved;
             slot->window = CreateWindowExW(
                 WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
                 kIndependentSurfaceClass,
                 L"",
                 WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-                clipped.left,
-                clipped.top,
-                clipped.right - clipped.left,
-                clipped.bottom - clipped.top,
+                entry.clipped.left,
+                entry.clipped.top,
+                entry.clipped.right - entry.clipped.left,
+                entry.clipped.bottom - entry.clipped.top,
                 parent,
                 nullptr,
                 GetModuleHandleW(nullptr),
                 slot.get());
             if (!slot->window) {
                 lastError = L"创建 Independent 显示器 Surface 失败，Win32=" + std::to_wstring(GetLastError());
+                slots = std::move(nextSlots);
                 Stop();
                 return false;
             }
@@ -721,8 +803,10 @@ struct IndependentWallpaperHost::Impl {
             // 沉到图标层下面。盖在快捷方式上时，双击不会执行。
             SetWindowPos(slot->window, HWND_BOTTOM, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            slots.push_back(std::move(slot));
+            nextSlots.push_back(std::move(slot));
         }
+
+        slots = std::move(nextSlots);
         return !slots.empty();
     }
 
@@ -736,6 +820,7 @@ struct IndependentWallpaperHost::Impl {
         audioTap.Stop();
         parent = nullptr;
         paused = false;
+        webOnly = false;
     }
 };
 
@@ -846,7 +931,9 @@ bool IndependentWallpaperHost::SeekVideosRelativeSeconds(double seconds) {
 }
 
 bool IndependentWallpaperHost::Active() const {
-    if (!impl_ || impl_->slots.empty()) return false;
+    if (!impl_) return false;
+    if (impl_->webOnly && impl_->parent && IsWindow(impl_->parent)) return true;
+    if (impl_->slots.empty()) return false;
     return std::all_of(impl_->slots.begin(), impl_->slots.end(), [](const auto& slot) {
         return slot && slot->window && IsWindow(slot->window);
     });
@@ -868,6 +955,7 @@ std::wstring IndependentWallpaperHost::LastErrorText() const {
 
 std::wstring IndependentWallpaperHost::DiagnosticsText() const {
     if (!impl_) return L"Independent wallpaper host unavailable";
+    if (impl_->webOnly) return L"独立模式当前屏幕均由 WebView2 Surface 接管";
     std::size_t videos = 0;
     std::size_t images = 0;
     std::size_t scenes = 0;
