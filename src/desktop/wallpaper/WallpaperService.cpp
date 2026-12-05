@@ -7,7 +7,6 @@
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/UnicodeProfileFile.h"
 
-#include "whaledesk/WallpaperIndependentLayout.h"
 #include "whaledesk/WallpaperMonitorAssignments.h"
 #include "whaledesk/WallpaperPackage.h"
 #include "whaledesk/WallpaperRuntimeControl.h"

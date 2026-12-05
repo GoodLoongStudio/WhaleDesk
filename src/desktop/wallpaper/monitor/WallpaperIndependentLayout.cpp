@@ -18,76 +18,15 @@ namespace fs = std::filesystem;
 namespace whaledesk::wallpaper {
 namespace {
 
+std::wstring SceneKeyForLibraryId(std::wstring_view id) {
+    const auto* definition = FindBuiltinWallpaper(id);
+    return definition ? std::wstring(definition->runtimeKey) : std::wstring{};
+}
+
 bool IsContentId(std::wstring_view id) noexcept {
     return id.size() > content::WhaleContentPackageManager::kSourcePrefix.size() &&
            id.substr(0, content::WhaleContentPackageManager::kSourcePrefix.size()) ==
                content::WhaleContentPackageManager::kSourcePrefix;
-}
-
-std::wstring ReadIniValue(const fs::path& path, const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
-    std::vector<wchar_t> buffer(32768);
-    GetPrivateProfileStringW(section, key, fallback, buffer.data(),
-                             static_cast<DWORD>(buffer.size()), path.c_str());
-    return buffer.data();
-}
-
-std::wstring ResolveGlobalWallpaperId(const fs::path& wallpaperIniPath) {
-    if (wallpaperIniPath.empty()) return L"scene-aurora";
-    const std::wstring scene = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"Scene", L"aurora");
-    const std::wstring image = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"Image", L"");
-    const std::wstring video = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"Video", L"");
-    const std::wstring contentSource = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"ContentSource", L"");
-
-    if (_wcsicmp(scene.c_str(), L"web") == 0) {
-        if (IsContentId(contentSource)) return contentSource;
-        WallpaperLibrary library;
-        std::wstring ignored;
-        if (library.Load(&ignored) && !image.empty()) {
-            const fs::path targetPath = fs::path(image).lexically_normal();
-            for (const auto& item : library.Items()) {
-                if (item.kind != LibraryWallpaperKind::Web) continue;
-                if (_wcsicmp(item.source.lexically_normal().c_str(), targetPath.c_str()) == 0) return item.id;
-            }
-        }
-        return L"scene-aurora";
-    }
-    if (_wcsicmp(scene.c_str(), L"image") == 0 || _wcsicmp(scene.c_str(), L"video") == 0) {
-        const auto targetKind = _wcsicmp(scene.c_str(), L"image") == 0
-            ? LibraryWallpaperKind::Image : LibraryWallpaperKind::Video;
-        const std::wstring& sourceText = targetKind == LibraryWallpaperKind::Image ? image : video;
-        WallpaperLibrary library;
-        std::wstring ignored;
-        if (library.Load(&ignored) && !sourceText.empty()) {
-            const fs::path targetPath = fs::path(sourceText).lexically_normal();
-            for (const auto& item : library.Items()) {
-                if (item.kind != targetKind) continue;
-                if (_wcsicmp(item.source.lexically_normal().c_str(), targetPath.c_str()) == 0) return item.id;
-            }
-        }
-        return {};
-    }
-    if (const auto* builtin = FindBuiltinWallpaper(scene)) return std::wstring(builtin->id);
-    return L"scene-aurora";
-}
-
-ResolvedMonitorWallpaper MakeFallback(const MonitorInfo& monitor, const RECT& region,
-                                      const GlobalWallpaperDescriptor& fallback,
-                                      std::wstring reason) {
-    ResolvedMonitorWallpaper result;
-    result.monitorId = StableMonitorKey(monitor);
-    result.monitorName = monitor.friendlyName.empty() ? monitor.deviceName : monitor.friendlyName;
-    result.region = region;
-    result.kind = fallback.kind;
-    result.sceneKey = fallback.sceneKey;
-    result.source = fallback.source;
-    result.fallback = true;
-    result.fallbackReason = std::move(reason);
-    return result;
-}
-
-std::wstring SceneKeyForLibraryId(std::wstring_view id) {
-    const auto* definition = FindBuiltinWallpaper(id);
-    return definition ? std::wstring(definition->runtimeKey) : std::wstring{};
 }
 
 struct ResolvedContentWallpaper {
@@ -309,16 +248,6 @@ bool IndependentLayoutHasWeb(const std::vector<ResolvedMonitorWallpaper>& resolv
     return std::any_of(resolved.begin(), resolved.end(), [](const auto& item) {
         return item.kind == ResolvedWallpaperKind::Web;
     });
-}
-
-bool SeedUnassignedMonitorsFromConfig(WallpaperMonitorAssignments& assignments,
-                                      const fs::path& wallpaperIniPath,
-                                      std::wstring* error) {
-    const MonitorTopology topology = QueryMonitorTopology();
-    if (!topology.Valid() || topology.monitors.empty()) return true;
-    const std::wstring fallbackId = ResolveGlobalWallpaperId(wallpaperIniPath);
-    if (fallbackId.empty()) return true;
-    return assignments.SeedMissing(topology, fallbackId, error);
 }
 
 bool SelfTestIndependentWallpaperResolution() {

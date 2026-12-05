@@ -1,6 +1,9 @@
 #include "whaledesk/WallpaperMonitorAssignments.h"
 #include "whaledesk/AppPaths.h"
+#include "whaledesk/BuiltinWallpaperCatalog.h"
 #include "whaledesk/UnicodeProfileFile.h"
+#include "whaledesk/WallpaperLibrary.h"
+#include "whaledesk/WhaleContentPackageManager.h"
 
 #include <windows.h>
 
@@ -54,6 +57,58 @@ bool SameId(std::wstring_view a, std::wstring_view b) noexcept {
     const std::wstring left(a);
     const std::wstring right(b);
     return _wcsicmp(left.c_str(), right.c_str()) == 0;
+}
+
+bool IsContentSourceId(std::wstring_view id) noexcept {
+    return id.size() > content::WhaleContentPackageManager::kSourcePrefix.size() &&
+           id.substr(0, content::WhaleContentPackageManager::kSourcePrefix.size()) ==
+               content::WhaleContentPackageManager::kSourcePrefix;
+}
+
+std::wstring ReadIniValue(const fs::path& path, const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
+    std::vector<wchar_t> buffer(32768);
+    GetPrivateProfileStringW(section, key, fallback, buffer.data(),
+                             static_cast<DWORD>(buffer.size()), path.c_str());
+    return buffer.data();
+}
+
+std::wstring ResolveGlobalWallpaperId(const fs::path& wallpaperIniPath) {
+    if (wallpaperIniPath.empty()) return L"scene-aurora";
+    const std::wstring scene = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"Scene", L"aurora");
+    const std::wstring image = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"Image", L"");
+    const std::wstring video = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"Video", L"");
+    const std::wstring contentSource = ReadIniValue(wallpaperIniPath, L"Wallpaper", L"ContentSource", L"");
+
+    if (_wcsicmp(scene.c_str(), L"web") == 0) {
+        if (IsContentSourceId(contentSource)) return contentSource;
+        WallpaperLibrary library;
+        std::wstring ignored;
+        if (library.Load(&ignored) && !image.empty()) {
+            const fs::path targetPath = fs::path(image).lexically_normal();
+            for (const auto& item : library.Items()) {
+                if (item.kind != LibraryWallpaperKind::Web) continue;
+                if (_wcsicmp(item.source.lexically_normal().c_str(), targetPath.c_str()) == 0) return item.id;
+            }
+        }
+        return L"scene-aurora";
+    }
+    if (_wcsicmp(scene.c_str(), L"image") == 0 || _wcsicmp(scene.c_str(), L"video") == 0) {
+        const auto targetKind = _wcsicmp(scene.c_str(), L"image") == 0
+            ? LibraryWallpaperKind::Image : LibraryWallpaperKind::Video;
+        const std::wstring& sourceText = targetKind == LibraryWallpaperKind::Image ? image : video;
+        WallpaperLibrary library;
+        std::wstring ignored;
+        if (library.Load(&ignored) && !sourceText.empty()) {
+            const fs::path targetPath = fs::path(sourceText).lexically_normal();
+            for (const auto& item : library.Items()) {
+                if (item.kind != targetKind) continue;
+                if (_wcsicmp(item.source.lexically_normal().c_str(), targetPath.c_str()) == 0) return item.id;
+            }
+        }
+        return {};
+    }
+    if (const auto* builtin = FindBuiltinWallpaper(scene)) return std::wstring(builtin->id);
+    return L"scene-aurora";
 }
 
 } // namespace
@@ -358,6 +413,16 @@ bool WallpaperMonitorAssignments::SelfTest() {
 
     fs::remove_all(root, ec);
     return ok;
+}
+
+bool SeedUnassignedMonitorsFromConfig(WallpaperMonitorAssignments& assignments,
+                                      const fs::path& wallpaperIniPath,
+                                      std::wstring* error) {
+    const MonitorTopology topology = QueryMonitorTopology();
+    if (!topology.Valid() || topology.monitors.empty()) return true;
+    const std::wstring fallbackId = ResolveGlobalWallpaperId(wallpaperIniPath);
+    if (fallbackId.empty()) return true;
+    return assignments.SeedMissing(topology, fallbackId, error);
 }
 
 } // namespace whaledesk::wallpaper

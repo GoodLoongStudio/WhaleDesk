@@ -52,4 +52,8 @@ private:
     std::vector<MonitorWallpaperAssignment> items_;
 };
 
+bool SeedUnassignedMonitorsFromConfig(WallpaperMonitorAssignments& assignments,
+                                      const std::filesystem::path& wallpaperIniPath,
+                                      std::wstring* error = nullptr);
+
 } // namespace whaledesk::wallpaper
