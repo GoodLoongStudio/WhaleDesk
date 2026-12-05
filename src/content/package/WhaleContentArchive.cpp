@@ -618,9 +618,19 @@ bool ExtractEntryBytes(
     return true;
 }
 
+std::string PathToUtf8(const fs::path& path) {
+    const auto u8 = path.generic_u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+fs::path Utf8ToPath(std::string_view utf8) {
+    return fs::path(std::u8string_view(
+        reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
+}
+
 const ZipEntry* FindEntry(const ParsedArchive& archive, const fs::path& relativePath) {
     std::string normalizedTarget;
-    const std::string rawUtf8 = relativePath.generic_u8string();
+    const std::string rawUtf8 = PathToUtf8(relativePath);
     if (!NormalizeEntryPath(rawUtf8, &normalizedTarget)) return nullptr;
     const std::string lowerTarget = LowerAscii(normalizedTarget);
     for (const auto& entry : archive.entries) {
@@ -630,11 +640,11 @@ const ZipEntry* FindEntry(const ParsedArchive& archive, const fs::path& relative
 }
 
 bool ShouldSkipWhenPacking(const fs::path& relative) {
-    const std::string text = relative.generic_u8string();
+    const std::string text = PathToUtf8(relative);
     const std::string lower = LowerAscii(text);
     if (lower == "_preview" || lower.rfind("_preview/", 0) == 0) return true;
     if (lower == ".git" || lower.rfind(".git/", 0) == 0) return true;
-    const std::string name = LowerAscii(relative.filename().u8string());
+    const std::string name = LowerAscii(PathToUtf8(relative.filename()));
     if (name == ".ds_store" || name == "thumbs.db") return true;
     if (name.rfind(".whaledesk-", 0) == 0) return true;
     return false;
@@ -713,7 +723,7 @@ bool WhaleContentArchive::ExtractToDirectory(
     std::string payload;
     for (const auto& entry : archive.entries) {
         if (!ExtractEntryBytes(archive, entry, kMaxArchiveBytes, &payload, error)) return false;
-        const fs::path target = destinationDir / fs::u8path(entry.logicalPath);
+        const fs::path target = destinationDir / Utf8ToPath(entry.logicalPath);
         if (target.has_parent_path()) {
             fs::create_directories(target.parent_path(), ec);
             if (ec) return Fail(error, L"Unable to create parent folder for: " + target.wstring());
@@ -759,7 +769,7 @@ bool WhaleContentArchive::PackDirectory(
         if (ec || relative.empty()) continue;
         if (ShouldSkipWhenPacking(relative)) continue;
 
-        const std::string zipPath = relative.generic_u8string();
+        const std::string zipPath = PathToUtf8(relative);
         std::string normalized;
         if (!NormalizeEntryPath(zipPath, &normalized))
             return Fail(error, L"Unsafe path inside source directory: " + relative.wstring());
