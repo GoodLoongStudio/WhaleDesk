@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [string]$ProductRoot
 )
@@ -127,7 +127,7 @@ try {
     if ($wallpaper.Owner -ne [IntPtr]::Zero) {
         throw "Wallpaper creator is still an owned window (owner=0x$($wallpaper.Owner.ToInt64().ToString('X')))."
     }
-    if ($wallpaper.Title -notmatch 'AI 制作壁纸') {
+    if ($wallpaper.Title -notmatch 'AI 创作') {
         throw "Unexpected wallpaper creator title: '$($wallpaper.Title)'."
     }
 
@@ -139,19 +139,21 @@ try {
     }
 
     Invoke-CreatorRequest -Kind 'widget'
-    $windows = @(Wait-CreatorWindows -ProcessId ([uint32]$appProcess.Id) -ExpectedCount 2)
-    if ($windows.Count -ne 2) {
-        throw "Expected wallpaper + widget creator windows; found $($windows.Count)."
+    $windows = @(Wait-CreatorWindows -ProcessId ([uint32]$appProcess.Id) -ExpectedCount 1)
+    if ($windows.Count -ne 1 -or -not $windows[0].Visible) {
+        throw "Expected unified creator window to remain open and visible; found $($windows.Count)."
     }
-    $widget = @($windows | Where-Object { $_.Title -match 'AI 制作组件' })
-    if ($widget.Count -ne 1 -or -not $widget[0].Visible) {
-        throw 'Widget creator was not created as one visible window.'
+    if ($windows[0].Handle -ne $firstHandle) {
+        throw 'Widget creator request did not reuse the unified AI creator window.'
     }
-    if ($widget[0].Owner -ne [IntPtr]::Zero) {
-        throw "Widget creator is still an owned window (owner=0x$($widget[0].Owner.ToInt64().ToString('X')))."
+    if ($windows[0].Title -notmatch 'AI 创作') {
+        throw "Unexpected unified creator title after widget request: '$($windows[0].Title)'."
+    }
+    if ($windows[0].Owner -ne [IntPtr]::Zero) {
+        throw "Unified creator is still an owned window (owner=0x$($windows[0].Owner.ToInt64().ToString('X')))."
     }
 
-    Write-Host 'AI creator cross-process window smoke passed: wallpaper visible/reused; widget visible; both independent top-level windows.' -ForegroundColor Cyan
+    Write-Host 'AI creator cross-process window smoke passed: unified window visible/reused for wallpaper & widget; independent top-level window.' -ForegroundColor Cyan
 }
 catch {
     $details = ($_ | Out-String).Trim()
