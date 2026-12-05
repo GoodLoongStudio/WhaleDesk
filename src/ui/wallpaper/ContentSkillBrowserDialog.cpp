@@ -65,10 +65,6 @@ struct DialogState {
         return MulDiv(value, static_cast<int>(dpi), USER_DEFAULT_SCREEN_DPI);
     }
 
-    bool IsWidget() const noexcept {
-        return domain == ContentSkillBrowserDomain::Widget;
-    }
-
     const std::array<SkillItem, 3>& Skills() const noexcept {
         return kBrowserTabs;
     }
@@ -167,10 +163,10 @@ struct DialogState {
         std::wstring text;
         switch (tab) {
         case SkillBrowserTab::ExternalPrompt:
-            text = skill_share::ExternalAgentPrompt(IsWidget());
+            text = skill_share::ExternalAgentPrompt();
             break;
         case SkillBrowserTab::InstallGuide:
-            text = skill_share::InstallGuideText(IsWidget());
+            text = skill_share::InstallGuideText();
             break;
         case SkillBrowserTab::FullSpec: {
             const auto result = ExecuteNativeToolRaw(
@@ -210,9 +206,7 @@ struct DialogState {
         RebuildFonts();
         heading = CreateWindowExW(
             0, L"STATIC",
-            domain == ContentSkillBrowserDomain::Widget
-                ? L"小组件创作 Skill · 发给外部 Agent"
-                : L"壁纸创作 Skill · 发给外部 Agent",
+            L"AI 创作 Skill · 发给外部 Agent",
             WS_CHILD | WS_VISIBLE | SS_LEFT,
             0, 0, 10, 10, window, nullptr, instance, nullptr);
         note = CreateWindowExW(
@@ -244,9 +238,7 @@ struct DialogState {
             0, 0, 10, 10, window, ControlId(kCopyCurrentId), instance, nullptr);
         aiButton = CreateWindowExW(
             0, L"BUTTON",
-            domain == ContentSkillBrowserDomain::Widget
-                ? L"✨ 用 AI 制作组件"
-                : L"✨ 用 AI 制作壁纸",
+            L"✨ AI 创作",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
             0, 0, 10, 10, window, ControlId(kAiId), instance, nullptr);
         closeButton = CreateWindowExW(
@@ -321,7 +313,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         }
         if (id == kCopyPromptId && notification == BN_CLICKED) {
             state->CopyPayload(
-                skill_share::ExternalAgentPrompt(state->IsWidget()),
+                skill_share::ExternalAgentPrompt(),
                 L"✓ 已复制提示词，可直接粘贴给 Claude / Codex / Cursor / Antigravity / Cindy。");
             return 0;
         }
@@ -404,9 +396,7 @@ bool ShowContentSkillBrowserDialog(
     const HWND window = CreateWindowExW(
         WS_EX_DLGMODALFRAME,
         kSkillBrowserWindowClass,
-        domain == ContentSkillBrowserDomain::Widget
-            ? L"鲸鱼 · 小组件创作 Skills"
-            : L"鲸鱼 · 壁纸创作 Skills",
+        L"鲸鱼 · AI 创作 Skill",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME,
         CW_USEDEFAULT, CW_USEDEFAULT,
         outer.right - outer.left, outer.bottom - outer.top,

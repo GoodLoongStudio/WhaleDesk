@@ -555,20 +555,16 @@ struct WallpaperLibraryWindow::Impl {
 
     void OpenCreator() {
         if (page == Page::AI) return;
-        const auto kind = page == Page::Widgets
-            ? whaledesk::creator::ContentCreatorKind::Widget
-            : whaledesk::creator::ContentCreatorKind::Wallpaper;
         std::wstring error;
-        if (!whaledesk::creator::OpenConversation(kind, window, &error)) {
+        if (!whaledesk::creator::OpenConversation(
+                whaledesk::creator::ContentCreatorKind::Wallpaper, window, &error)) {
             MessageBoxW(
                 window,
                 error.empty() ? L"无法打开 AI 创作窗口。" : error.c_str(),
                 L"鲸鱼 AI", MB_OK | MB_ICONERROR);
             return;
         }
-        SetStatus(page == Page::Widgets
-            ? L"已打开 AI 组件创作窗口。"
-            : L"已打开 AI 壁纸创作窗口。");
+        SetStatus(L"已打开 AI 创作窗口。");
     }
 
     // 上一轮 Load 里被跳过的库行。RefreshWallpapers 每次重新加载都会清空重填,
@@ -1255,11 +1251,6 @@ struct WallpaperLibraryWindow::Impl {
         ShowWindow(search, contentPage ? SW_SHOW : SW_HIDE);
         ShowWindow(addButton, contentPage ? SW_SHOW : SW_HIDE);
         ShowWindow(creatorButton, contentPage ? SW_SHOW : SW_HIDE);
-        if (contentPage) {
-            SetWindowTextW(
-                creatorButton,
-                widgets ? L"✨ AI 制作组件" : L"✨ AI 制作壁纸");
-        }
         for (HWND filter : wallpaperFilters) ShowWindow(filter, installed ? SW_SHOW : SW_HIDE);
         for (HWND filter : widgetFilters) ShowWindow(filter, widgets ? SW_SHOW : SW_HIDE);
         if (search) {
@@ -1744,7 +1735,7 @@ struct WallpaperLibraryWindow::Impl {
         const int headerRight = width - margin;
         if (installed) {
             const int addW = S(96);
-            const int creatorW = S(154);
+            const int creatorW = S(128);
             const int headerGap = S(8);
             const int titleW = std::clamp(contentWidth * 20 / 100, S(122), S(190));
             const int titleRight = headerLeft + titleW;
@@ -1762,7 +1753,7 @@ struct WallpaperLibraryWindow::Impl {
                          headerLeft, topH + S(9), headerRight);
         } else if (widgets) {
             const int addW = S(96);
-            const int creatorW = S(154);
+            const int creatorW = S(128);
             const int headerGap = S(8);
             const int titleW = std::clamp(contentWidth * 20 / 100, S(122), S(190));
             const int titleRight = headerLeft + titleW;
@@ -2317,7 +2308,7 @@ struct WallpaperLibraryWindow::Impl {
         webConfirm = button(L"添加 Web", kWebConfirmId, 0, false);
         webCancel = button(L"取消", kWebCancelId, 0, false);
         wallpaperToggleButton = button(L"停止壁纸", kWallpaperToggleId, 0, false);
-        creatorButton = button(L"✨ AI 制作壁纸", kCreatorId, BS_OWNERDRAW, true);
+        creatorButton = button(L"✨ AI 创作", kCreatorId, BS_OWNERDRAW, true);
         logsButton = button(L"实时日志面板 ↗", kOpenLogsId, 0, true);
 
         ApplyFonts();

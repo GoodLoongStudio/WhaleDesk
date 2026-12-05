@@ -398,10 +398,8 @@ HBITMAP LoadPreviewBitmap(const fs::path& path) {
     return bitmap;
 }
 
-std::optional<fs::path> FindGeneratedPackagePath(
-    std::wstring_view text, ContentCreatorKind kind) {
-    const std::wstring extension =
-        kind == ContentCreatorKind::Widget ? L".mdwidget" : L".mdwall";
+std::optional<fs::path> FindGeneratedPackageWithExtension(
+    std::wstring_view text, std::wstring_view extension) {
     const std::wstring raw(text);
     const std::wstring lower = Lower(raw);
     std::size_t search = 0;
@@ -444,13 +442,23 @@ std::optional<fs::path> FindGeneratedPackagePath(
         fs::path path(candidate);
         std::error_code ec;
         if (!candidate.empty() && fs::is_directory(path, ec) && !ec &&
-            _wcsicmp(path.extension().c_str(), extension.c_str()) == 0) {
+            _wcsicmp(path.extension().c_str(), extension.data()) == 0) {
             return path;
         }
 
         search = end;
     }
     return std::nullopt;
+}
+
+std::optional<fs::path> FindGeneratedPackagePath(
+    std::wstring_view text, ContentCreatorKind preferredKind) {
+    const std::wstring_view first =
+        preferredKind == ContentCreatorKind::Widget ? L".mdwidget" : L".mdwall";
+    const std::wstring_view second =
+        preferredKind == ContentCreatorKind::Widget ? L".mdwall" : L".mdwidget";
+    if (auto hit = FindGeneratedPackageWithExtension(text, first)) return hit;
+    return FindGeneratedPackageWithExtension(text, second);
 }
 
 // The model can occasionally create a correct manifest/scene directory but forget the
@@ -500,8 +508,8 @@ std::optional<fs::path> FindGeneratedPackageDirectoryCandidate(std::wstring_view
     return std::nullopt;
 }
 
-const wchar_t* PackageExtension(ContentCreatorKind kind) noexcept {
-    return kind == ContentCreatorKind::Widget ? L".mdwidget" : L".mdwall";
+const wchar_t* PackageExtension(content::ContentKind kind) noexcept {
+    return kind == content::ContentKind::Widget ? L".mdwidget" : L".mdwall";
 }
 
 struct CreatorPreset {
@@ -509,19 +517,12 @@ struct CreatorPreset {
     const wchar_t* prompt;
 };
 
-constexpr std::array<CreatorPreset, 5> kWallpaperPresets{{
-    {L"治愈猫咪", L"制作一张治愈猫咪主题壁纸，云层柔和，轻微动态，不遮挡桌面图标。"},
-    {L"星空夜景", L"制作宁静星空夜景壁纸，层次清晰，动态克制，适合长期使用。"},
-    {L"赛博城市", L"制作夜间赛博霓虹城市壁纸，光效有层次但避免高频闪烁。"},
-    {L"自然风景", L"制作自然风景壁纸，山湖或海岸构图，色彩舒适，桌面可读性优先。"},
-    {L"动漫风格", L"制作清爽动漫风格壁纸，主体构图明确，动态柔和，保留桌面图标可读区域。"},
-}};
-constexpr std::array<CreatorPreset, 5> kWidgetPresets{{
-    {L"天气组件", L"制作一个简洁的天气组件，显示当前城市、温度、天气状况和未来几小时预报。"},
-    {L"时钟组件", L"制作一个极简时钟组件，显示时间和日期，适合桌面常驻。"},
-    {L"待办清单", L"制作一个待办事项组件，支持完成状态，信息层级清楚。"},
-    {L"桌面宠物", L"制作一个轻量桌面宠物信息卡组件，风格可爱但不遮挡主要桌面内容。"},
-    {L"系统监控", L"制作一个系统监控组件，显示 CPU、内存和 GPU 等关键状态，信息清晰。"},
+constexpr std::array<CreatorPreset, 5> kUnifiedPresets{{
+    {L"治愈猫咪", L"制作一张治愈猫咪主题动态壁纸（.mdwall），云层柔和，轻微动态，不遮挡桌面图标。"},
+    {L"星空夜景", L"制作宁静星空夜景动态壁纸（.mdwall），层次清晰，动态克制，适合长期使用。"},
+    {L"赛博城市", L"制作夜间赛博霓虹城市壁纸（.mdwall），光效有层次但避免高频闪烁。"},
+    {L"天气组件", L"制作一个简洁的桌面天气小组件（.mdwidget），显示当前城市、温度、天气状况和未来预报。"},
+    {L"时钟组件", L"制作一个极简桌面时钟小组件（.mdwidget），显示时间和日期，适合桌面常驻。"},
 }};
 
 struct DialogState {
@@ -599,6 +600,7 @@ struct DialogState {
     // 要消灭的"第二个纯逻辑孤儿"。
     creator::CreationDraft currentDraft_;
     fs::path generatedPackage;
+    content::ContentKind generatedKind{content::ContentKind::Wallpaper};
     // True only when generatedPackage was resolved from the round that is
     // currently finishing. A failed round leaves the previous candidate loaded
     // and applicable, so the UI has to be able to tell the two apart.
@@ -648,7 +650,6 @@ struct DialogState {
         if (smallFont) DeleteObject(smallFont);
     }
 
-    bool IsWidget() const noexcept { return kind == ContentCreatorKind::Widget; }
     int S(int value) const noexcept {
         const UINT dpi = window ? std::max<UINT>(USER_DEFAULT_SCREEN_DPI, GetDpiForWindow(window))
                                 : USER_DEFAULT_SCREEN_DPI;
@@ -656,7 +657,7 @@ struct DialogState {
     }
 
     const std::array<CreatorPreset, 5>& PresetText() const noexcept {
-        return IsWidget() ? kWidgetPresets : kWallpaperPresets;
+        return kUnifiedPresets;
     }
 
     void RebuildFonts() {
@@ -1259,7 +1260,7 @@ struct DialogState {
 
     void LoadSkill() const {
         if (!skillText) return;
-        const std::wstring text = skill_share::CreatorShareCardText(IsWidget());
+        const std::wstring text = skill_share::CreatorShareCardText();
         SetWindowTextW(skillText, text.c_str());
         SendMessageW(skillText, EM_SETSEL, 0, 0);
     }
@@ -1267,7 +1268,7 @@ struct DialogState {
     void CopySkillToClipboard(bool installCommand) const {
         const std::wstring payload = installCommand
             ? std::wstring(skill_share::kSkillInstallCommand)
-            : skill_share::ExternalAgentPrompt(IsWidget());
+            : skill_share::ExternalAgentPrompt();
         const bool copied = skill_share::CopyTextToClipboard(window, payload);
         if (skillDetailHeading) {
             SetWindowTextW(
@@ -1485,7 +1486,18 @@ struct DialogState {
     }
 
     content::ContentKind ExpectedKind() const noexcept {
-        return IsWidget() ? content::ContentKind::Widget : content::ContentKind::Wallpaper;
+        return generatedKind;
+    }
+
+    void UpdateActionLabels() const {
+        if (generatedPackage.empty()) {
+            if (library) SetWindowTextW(library, L"加入内容库");
+            if (apply) SetWindowTextW(apply, L"应用到桌面");
+            return;
+        }
+        const bool isWidget = (generatedKind == content::ContentKind::Widget);
+        if (library) SetWindowTextW(library, isWidget ? L"加入组件库" : L"加入壁纸库");
+        if (apply) SetWindowTextW(apply, isWidget ? L"添加到桌面" : L"应用到桌面");
     }
 
     void UpdateApplyAvailability() {
@@ -1538,21 +1550,20 @@ struct DialogState {
         desktop::DesktopControlService control;
         content::ManagedContentPackageInfo info;
         const auto inspected = control.InspectContentPackage(path, &info);
-        if (!inspected.success || info.kind != ExpectedKind()) {
-            // Do not swallow the reason. It used to be a bare `return`, which left the
-            // round reporting "未检测到有效内容包路径" no matter whether the model forgot
-            // the manifest entirely or set one parameter below its minimum.
-            SetValidationFailure(path, inspected.success
-                ? (info.kind == content::ContentKind::Widget
-                    ? L"生成的内容包不是壁纸包(.mdwall)，与当前模式不符。"
-                    : L"生成的内容包不是组件包(.mdwidget)，与当前模式不符。")
-                : (inspected.message.empty() ? L"内容包校验失败，但校验器没有给出原因。" : inspected.message));
+        if (!inspected.success) {
+            SetValidationFailure(
+                path,
+                inspected.message.empty()
+                    ? L"内容包校验失败，但校验器没有给出原因。"
+                    : inspected.message);
             if (!inspected.message.empty()) AppendRuntimeFailureNote(path, inspected.message);
             return;
         }
         ClearValidationFailure();
 
         generatedPackage = path;
+        generatedKind = info.kind;
+        UpdateActionLabels();
         generatedPackageIsCurrentRound = true;
         // 上一有效候选:把给用户看的摘要记进草稿(candidateDigest / revision 由
         // PersistDraft 从 .whaledesk-session.state 补齐),重开时恢复"最近预览"的
@@ -1905,13 +1916,24 @@ struct DialogState {
             if (!ledgerText.empty() && !ledger.Parse(ledgerText)) return std::nullopt;
         }
 
-        return creator::InterpretCreatorReply(text, CreatorKindNumber(), root, ledger, sessionId,
-                                              workspaceEpoch);
-    }
-
-    std::uint32_t CreatorKindNumber() const noexcept {
-        return kind == ContentCreatorKind::Widget ? creator::kCreatorKindWidget
-                                                  : creator::kCreatorKindWallpaper;
+        const std::array<std::uint32_t, 2> candidateKinds = {
+            creator::kCreatorKindWallpaper,
+            creator::kCreatorKindWidget,
+        };
+        std::optional<creator::CreatorReplyReading> fallback;
+        for (const std::uint32_t probeKind : candidateKinds) {
+            auto reading = creator::InterpretCreatorReply(
+                text, probeKind, root, ledger, sessionId, workspaceEpoch);
+            if (reading.source == creator::CreatorReplySource::Receipt &&
+                reading.trustworthyWithoutFurtherChecks && !reading.prosePath.empty()) {
+                return reading;
+            }
+            if (!fallback && reading.source == creator::CreatorReplySource::ProseScan &&
+                !reading.prosePath.empty()) {
+                fallback = std::move(reading);
+            }
+        }
+        return fallback;
     }
 
     void InspectForGeneratedPackage(std::wstring_view text) {
@@ -1940,7 +1962,8 @@ struct DialogState {
                     fs::exists(prosePath / L"manifest.json", ec) ||
                     fs::exists(prosePath / L"manifest.mdwall", ec);
                 facts.extensionMatchesKind =
-                    _wcsicmp(prosePath.extension().c_str(), PackageExtension(kind)) == 0;
+                    _wcsicmp(prosePath.extension().c_str(), L".mdwall") == 0 ||
+                    _wcsicmp(prosePath.extension().c_str(), L".mdwidget") == 0;
                 facts.insideWorkspace = BelongsToCurrentWorkspace(prosePath);
                 std::string why;
                 if (creator::ProsePathIsUsable(facts, &why)) {
@@ -1957,8 +1980,8 @@ struct DialogState {
 
         const auto candidate = FindGeneratedPackageDirectoryCandidate(text);
         if (!candidate) return;
-        const std::wstring expectedExtension = PackageExtension(kind);
-        if (_wcsicmp(candidate->extension().c_str(), expectedExtension.c_str()) == 0) {
+        if (_wcsicmp(candidate->extension().c_str(), L".mdwall") == 0 ||
+            _wcsicmp(candidate->extension().c_str(), L".mdwidget") == 0) {
             if (BelongsToCurrentWorkspace(*candidate)) SetGeneratedPackage(*candidate);
             return;
         }
@@ -1967,23 +1990,32 @@ struct DialogState {
         // Repair only an AI-generated package directory discovered in this response.
         // Rename transactionally, validate using the product package manager, and roll
         // back when anything other than the missing suffix is wrong.
-        fs::path repaired = *candidate;
-        repaired += expectedExtension;
         std::error_code ec;
-        if (fs::exists(repaired, ec) || ec) return;
-        fs::rename(*candidate, repaired, ec);
+        fs::path tempWall = *candidate;
+        tempWall += L".mdwall";
+        if (fs::exists(tempWall, ec) || ec) return;
+        fs::rename(*candidate, tempWall, ec);
         if (ec) return;
 
         desktop::DesktopControlService control;
         content::ManagedContentPackageInfo info;
-        const auto checked = control.InspectContentPackage(repaired, &info);
-        if (checked.success && info.kind == ExpectedKind()) {
-            SetGeneratedPackage(repaired, L"已自动补齐内容包扩展名");
+        const auto checked = control.InspectContentPackage(tempWall, &info);
+        if (checked.success) {
+            fs::path finalPath = tempWall;
+            if (info.kind == content::ContentKind::Widget) {
+                fs::path widgetPath = *candidate;
+                widgetPath += L".mdwidget";
+                if (!fs::exists(widgetPath, ec) && !ec) {
+                    fs::rename(tempWall, widgetPath, ec);
+                    if (!ec) finalPath = widgetPath;
+                }
+            }
+            SetGeneratedPackage(finalPath, L"已自动补齐内容包扩展名");
             return;
         }
 
         std::error_code rollback;
-        fs::rename(repaired, *candidate, rollback);
+        fs::rename(tempWall, *candidate, rollback);
     }
 
     bool OpenPreview() {
@@ -2082,7 +2114,7 @@ struct DialogState {
 
         desktop::DesktopControlService control;
         desktop::DesktopControlResult result;
-        if (IsWidget()) {
+        if (generatedKind == content::ContentKind::Widget) {
             desktop::ContentWidgetCreateRequest request;
             request.definitionId = std::wstring(
                 installed.package.id.begin(), installed.package.id.end());
@@ -2130,13 +2162,10 @@ struct DialogState {
     }
 
     std::wstring GreetingText() const {
-        return IsWidget()
-            ? L"鲸鱼：你好！我是鲸鱼组件助手。\r\n"
-              L"你可以描述天气、时钟、待办、桌面宠物等组件需求。\r\n"
-              L"我会按右侧 Skills 生成 .mdwidget，并先让你预览确认。\r\n"
-            : L"鲸鱼：你好！我是鲸鱼壁纸助手。\r\n"
-              L"你可以描述风格、主题、动态效果和希望保留的桌面可读性。\r\n"
-              L"我会按右侧 Skills 生成 .mdwall，并先让你预览确认。\r\n";
+        return
+            L"鲸鱼：你好！我是鲸鱼 AI 创作助手。\r\n"
+            L"你可以描述想制作的动态壁纸（.mdwall）或桌面小组件（.mdwidget）。\r\n"
+            L"我会按创作 Skill 生成并先让你预览确认，再加入库或应用到桌面。\r\n";
     }
 
     void SaveTranscript(bool force = true) {
@@ -2214,15 +2243,12 @@ struct DialogState {
         std::wstring request;
         if (!primed) {
             request = InitialPrompt(kind);
-            request += L"\n\n当前窗口是独立的轻量创作界面，但模型执行必须走现有 Pi 工具链。"
-                       L"完成后必须先执行 content-review，并在最终回复中单独给出生成内容包的绝对路径（";
-            request += PackageExtension(kind);
-            request += L"）。内容包根目录本身必须以该扩展名结尾；不要只创建一个普通目录。最终给出的路径必须是实际存在且已通过内容包校验的目录。不要未经用户点击按钮直接安装或应用。\n\n用户需求：";
+            request += L"\n\n当前窗口是独立的统一 AI 创作界面（同时支持壁纸 .mdwall 与桌面组件 .mdwidget），模型执行走现有 Pi 工具链。"
+                       L"完成后必须先执行 content-review，并在最终回复中单独给出生成内容包的绝对路径（壁纸以 .mdwall 结尾，组件以 .mdwidget 结尾）。"
+                       L"内容包根目录本身必须以对应扩展名结尾；不要只创建一个普通目录。最终给出的路径必须是实际存在且已通过内容包校验的目录。不要未经用户点击按钮直接安装或应用。\n\n用户需求：";
             primed = true;
         } else {
-            request = L"继续当前";
-            request += IsWidget() ? L"组件" : L"壁纸";
-            request += L"创作任务。继续使用既定 Skills，保持 preview-first；最终再次给出实际存在、目录名带正确 .mdwall/.mdwidget 扩展名且已校验通过的内容包绝对路径。";
+            request = L"继续当前 AI 创作任务（壁纸 .mdwall 或组件 .mdwidget）。继续使用既定 Skills，保持 preview-first；最终再次给出实际存在、目录名带正确 .mdwall/.mdwidget 扩展名且已校验通过的内容包绝对路径。";
             if (restoredContextPending && !restoredConversationContext.empty()) {
                 request += L"\n\n这是关窗或重启前保存下来的同一段对话。请把它当作已经发生的上下文继续，不要重新自我介绍，也不要让用户重复已经说过的需求。\n【最近对话记录】\n";
                 request += restoredConversationContext;
@@ -2262,8 +2288,7 @@ struct DialogState {
             // banner, so pressing 生成 before typing is the obvious first move. It used to
             // fall straight through with nothing written anywhere: this window has no
             // status line at all, so resultNote is the only surface that speaks.
-            const std::wstring what = IsWidget() ? L"组件" : L"壁纸";
-            SetWindowTextW(resultNote, (L"先描述你想做的" + what + L"，再点生成。").c_str());
+            SetWindowTextW(resultNote, L"先描述你想做的壁纸或组件，再点生成。");
             SetFocus(prompt);
             return;
         }
@@ -2307,6 +2332,8 @@ struct DialogState {
     void ResetWorkspaceUi() {
         if (previewFullscreenActive) SetFullscreenPreview(false);
         generatedPackage.clear();
+        generatedKind = content::ContentKind::Wallpaper;
+        UpdateActionLabels();
         appliedPackageRoot.clear();
         lastUserPrompt.clear();
         restoredConversationContext.clear();
@@ -2446,10 +2473,8 @@ struct DialogState {
                 0, 0, 10, 10, window, ControlId(id), instance, nullptr);
         };
 
-        heading = label(IsWidget() ? L"AI 制作组件" : L"AI 制作壁纸");
-        note = label(IsWidget()
-            ? L"描述你想要的组件，AI 会根据 Skills 生成并打包成 .mdwidget"
-            : L"描述你想要的壁纸，AI 会根据 Skills 生成并打包成 .mdwall");
+        heading = label(L"AI 创作");
+        note = label(L"描述想要的壁纸（.mdwall）或桌面组件（.mdwidget），AI 生成后先预览再应用");
         apiProfileCombo = CreateWindowExW(
             WS_EX_CLIENTEDGE, L"COMBOBOX", L"",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
@@ -2470,7 +2495,7 @@ struct DialogState {
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
             0, 0, 10, 10, window, ControlId(kPromptId), instance, nullptr);
         SendMessageW(prompt, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(
-            IsWidget() ? L"例如：做一个玻璃天气组件…" : L"例如：做一个治愈系猫咪动态壁纸…"));
+            L"例如：做一张深海发光大肥鱼壁纸，或做一个极简天气时钟组件…"));
         send = button(L"生成", kSendId, BS_OWNERDRAW);
         history = button(L"历史", kHistoryId);
         clear = button(L"新对话", kClearId);
@@ -2481,9 +2506,7 @@ struct DialogState {
         previewPane = CreateWindowExW(
             0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | SS_OWNERDRAW | SS_NOTIFY,
             0, 0, 10, 10, window, ControlId(kPreviewPaneId), instance, nullptr);
-        skillHeading = label(IsWidget()
-            ? L"外部 Agent · 复制组件 Skill"
-            : L"外部 Agent · 复制壁纸 Skill");
+        skillHeading = label(L"外部 Agent · 复制创作 Skill");
         copySkillPrompt = button(L"复制 Agent 提示词", kCopySkillPromptId);
         copySkillInstall = button(L"复制安装命令", kCopySkillInstallId);
         skillDetailHeading = label(L"粘贴给 Claude / Codex / Cursor / Antigravity / Cindy");
@@ -2495,10 +2518,8 @@ struct DialogState {
         previewReload = button(L"重载", kPreviewReloadId);
         previewFullscreen = button(L"全屏", kPreviewFullscreenId);
         preview = button(L"重新生成", kPreviewId);
-        library = button(IsWidget() ? L"加入组件库" : L"加入壁纸库", kLibraryId);
-        apply = button(
-            IsWidget() ? L"添加到桌面" : L"应用到桌面",
-            kApplyId, BS_OWNERDRAW);
+        library = button(L"加入内容库", kLibraryId);
+        apply = button(L"应用到桌面", kApplyId, BS_OWNERDRAW);
         EnableWindow(preview, FALSE);
         EnableWindow(previewPlayPause, FALSE);
         EnableWindow(previewReload, FALSE);
@@ -2599,11 +2620,11 @@ struct DialogState {
     }
 };
 
-HWND FindOpenCreatorWindow(ContentCreatorKind kind) noexcept {
+HWND FindOpenCreatorWindow(ContentCreatorKind /*kind*/) noexcept {
     for (const HWND hwnd : g_openCreatorWindows) {
         if (!IsWindow(hwnd)) continue;
         auto* state = reinterpret_cast<DialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-        if (state && state->kind == kind) return hwnd;
+        if (state) return hwnd;
     }
     return nullptr;
 }
@@ -2982,7 +3003,7 @@ bool ShowContentCreatorDialog(HINSTANCE instance, HWND owner, L3Agent& agent, Co
             whaledesk::paths::PiAgentRoot().wstring(), workspace, std::wstring{}));
     }
 
-    const wchar_t* title = kind == ContentCreatorKind::Widget ? L"鲸鱼 · AI 制作组件" : L"鲸鱼 · AI 制作壁纸";
+    const wchar_t* title = L"鲸鱼 · AI 创作";
     const CreatorWindowPlacement placement = ResolveCreatorWindowPlacement(owner);
     HWND window = CreateWindowExW(
         WS_EX_APPWINDOW, kCreatorWindowClass, title,
