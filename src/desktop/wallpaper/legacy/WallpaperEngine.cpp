@@ -1776,6 +1776,7 @@ private:
         libraryWindow_.SetTargets(LibraryTargets());
         automationWindow_.Refresh();
         RefreshSettings();
+        whaledesk::wallpaper::NotifySearchBandWallpaperChanged();
         return mounted;
     }
 

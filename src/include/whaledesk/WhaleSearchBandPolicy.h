@@ -25,6 +25,8 @@ inline constexpr wchar_t kSearchBandHelperClass[] = L"WhaleDesK.Native.SearchHel
 // (main.cpp 的新实例)与接收方(运行实例的 HelperProc)各自注册同一个名字,
 // 不需要跨进程传递消息号,也不与 WM_USER 区间撞车。
 inline constexpr wchar_t kSearchBandActivateMessageName[] = L"WhaleDesK.Search.Band.Activate";
+inline constexpr wchar_t kSearchBandWallpaperChangedMessageName[] =
+    L"WhaleDesK.Search.Band.WallpaperChanged";
 
 // 类名精确匹配。逐字符比较,不 import <cwchar>/<cwctype>,大小写敏感 ——
 // 类名是 Win32 注册表意义上的精确契约,不是前缀,也不是模糊匹配。

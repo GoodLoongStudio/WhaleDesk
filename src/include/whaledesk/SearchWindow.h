@@ -18,6 +18,7 @@
 #include <dxgi.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,7 @@ private:
     // mode 1:直接画到带内子窗,不要 NOREDIRECTIONBITMAP 空洞。
     bool EnsureCompositionSurface(UINT width, UINT height);
     void ApplySearchWindowRegion();
+    void InvalidateWallpaperBackdrop();
     // mode 1 桌面带子窗口是 IGNORE 不透明 swapchain(窗口 alpha 在本机架构下
     // 会穿透 WS_EX_TRANSPARENT 的鲸鱼壁纸落到原生桌面)。用壁纸包的背景图
     // 按屏幕位置采样后画成玻璃底,视觉上得到"只透鲸鱼壁纸"的毛玻璃。
@@ -181,9 +183,12 @@ private:
     Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> targetBitmap_;
 
-    // 毛玻璃背景采样:鲸鱼壁纸包的静态背景图 + 按屏幕位置采样的 bitmap。
+    // 毛玻璃背景采样:按当前显示器的实际壁纸类型解析底图或场景底色。
     Microsoft::WRL::ComPtr<ID2D1Bitmap> wallpaperGlassBitmap_;
     std::wstring wallpaperGlassPath_;
+    std::wstring wallpaperGlassCacheKey_;
+    D2D1_COLOR_F wallpaperGlassFallbackColor_{0.10f, 0.14f, 0.22f, 1.0f};
+    std::uint64_t wallpaperConfigStamp_{0};
 
     Microsoft::WRL::ComPtr<IDWriteFactory> writeFactory_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> inputFormat_;

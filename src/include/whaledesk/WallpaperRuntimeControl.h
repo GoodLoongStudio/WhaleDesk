@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "whaledesk/AppPaths.h"
+#include "whaledesk/WhaleSearchBandPolicy.h"
 
 namespace whaledesk::wallpaper {
 
@@ -10,6 +11,14 @@ inline constexpr wchar_t kWallpaperControlWindowClass[] = L"WhaleDesK.Native.Wal
 inline constexpr wchar_t kWallpaperHostWindowClass[] = L"WhaleDesK.Native.WallpaperHost";
 inline constexpr UINT kWallpaperSetEnabledMessage = WM_APP + 83;
 inline constexpr UINT kWallpaperReloadMessage = WM_APP + 84;
+
+inline void NotifySearchBandWallpaperChanged() {
+    const HWND helper = FindWindowW(search_band::kSearchBandHelperClass, nullptr);
+    if (!helper || !IsWindow(helper)) return;
+    static const UINT message =
+        RegisterWindowMessageW(search_band::kSearchBandWallpaperChangedMessageName);
+    if (message != 0) PostMessageW(helper, message, 0, 0);
+}
 
 inline bool PersistedWallpaperEnabled() {
     const auto path = paths::StateFile(L"wallpaper.ini");
@@ -26,6 +35,7 @@ inline bool NotifyWallpaperRuntimeEnabled(const bool enabled) {
     const HWND control = FindWindowW(kWallpaperControlWindowClass, nullptr);
     if (!control) {
         if (!enabled) EnforceWallpaperHostHidden();
+        NotifySearchBandWallpaperChanged();
         return false;
     }
     SendMessageW(control, kWallpaperSetEnabledMessage, enabled ? TRUE : FALSE, 0);
@@ -33,12 +43,16 @@ inline bool NotifyWallpaperRuntimeEnabled(const bool enabled) {
     // when its cached Enabled value already equals false. Enforce the observable
     // native surface state here so a repeated Stop can never leave the host up.
     if (!enabled) EnforceWallpaperHostHidden();
+    NotifySearchBandWallpaperChanged();
     return true;
 }
 
 inline bool NotifyWallpaperRuntimeReload() {
     const HWND control = FindWindowW(kWallpaperControlWindowClass, nullptr);
-    if (!control) return false;
+    if (!control) {
+        NotifySearchBandWallpaperChanged();
+        return false;
+    }
 
     // Reload must never reinterpret a persisted disabled desktop as an enable
     // request. The legacy engine historically forced Enabled=true while handling
@@ -46,10 +60,12 @@ inline bool NotifyWallpaperRuntimeReload() {
     if (!PersistedWallpaperEnabled()) {
         SendMessageW(control, kWallpaperSetEnabledMessage, FALSE, 0);
         EnforceWallpaperHostHidden();
+        NotifySearchBandWallpaperChanged();
         return true;
     }
 
     SendMessageW(control, kWallpaperReloadMessage, 0, 0);
+    NotifySearchBandWallpaperChanged();
     return true;
 }
 

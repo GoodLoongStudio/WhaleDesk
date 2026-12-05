@@ -8,6 +8,12 @@
 #include "whaledesk/BuiltinWallpaperCatalog.h"
 #include "whaledesk/DesktopControlService.h"
 #include "whaledesk/WallpaperLibrary.h"
+#include "whaledesk/WallpaperMonitorAssignments.h"
+#include "whaledesk/WallpaperMonitorLayout.h"
+#include "whaledesk/WhaleContentDefinitionLoader.h"
+#include "whaledesk/WhaleContentPackage.h"
+#include "whaledesk/WhaleContentPackageManager.h"
+#include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/L3CliWindow.h"
 #include "whaledesk/WhaleFileSearchNotice.h"
 #include "whaledesk/WhaleGozRecovery.h"
@@ -26,6 +32,7 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <climits>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <iterator>
@@ -578,6 +585,15 @@ LRESULT CALLBACK SearchWindow::HelperProc(HWND hwnd, UINT message,
         return 0;
     }
 
+    // 壁纸变化:WallpaperEngine 或控制台切完壁纸后发广播通知搜索条同步重绘。
+    static const UINT wallpaperChangedMessage =
+        RegisterWindowMessageW(search_band::kSearchBandWallpaperChangedMessageName);
+    if (wallpaperChangedMessage != 0 && message == wallpaperChangedMessage) {
+        self->InvalidateWallpaperBackdrop();
+        self->Draw();
+        return 0;
+    }
+
     // 失活折叠:带子窗口收不到 WM_ACTIVATE,顶层 helper 是可达的判定点;
     // edit 的 WM_KILLFOCUS 联动兜底(CollapseOnDeactivate 幂等)。
     if (message == WM_ACTIVATE) {
@@ -777,6 +793,8 @@ void SearchWindow::ApplyExplorerWallpaper(const std::wstring& path) {
         return;
     }
     log::Info(L"ExplorerWallpaper", L"已从资源管理器设为壁纸: " + imported->title);
+    InvalidateWallpaperBackdrop();
+    Draw();
 }
 
 void SearchWindow::ShowAndFocus() {
@@ -1540,12 +1558,30 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             // DecideSearchBandAction 会给 Reattach);健康时不做任何写操作,
             // 不空转,也不每 tick 做全量 snapshot 刷新。
             ++bandProbeTicks_;
-            if (bandAttached_ &&
-                (bandProbeTicks_ % kBandProbeTickInterval) == 0u) {
-                const HWND currentParent = GetParent(hwnd_);
-                if (!currentParent || !IsWindow(currentParent) ||
-                    currentParent != bandParentHwnd_) {
-                    EnsureBandMembership();
+            if ((bandProbeTicks_ % kBandProbeTickInterval) == 0u) {
+                if (bandAttached_) {
+                    const HWND currentParent = GetParent(hwnd_);
+                    if (!currentParent || !IsWindow(currentParent) ||
+                        currentParent != bandParentHwnd_) {
+                        EnsureBandMembership();
+                    }
+                }
+                if (renderMode_ == 1) {
+                    const fs::path state = paths::EnsureStateRoot();
+                    auto mtimeValue = [](const fs::path& p) -> std::uint64_t {
+                        std::error_code ec;
+                        if (p.empty() || !fs::exists(p, ec)) return 0;
+                        const auto ft = fs::last_write_time(p, ec);
+                        return ec ? 0 : static_cast<std::uint64_t>(ft.time_since_epoch().count());
+                    };
+                    const std::uint64_t stamp =
+                        mtimeValue(state / L"wallpaper.ini") ^
+                        (mtimeValue(state / L"WallpaperLibrary" / L"monitor-assignments.ini") << 1);
+                    if (stamp != wallpaperConfigStamp_) {
+                        wallpaperConfigStamp_ = stamp;
+                        InvalidateWallpaperBackdrop();
+                        Draw();
+                    }
                 }
             }
             if (editFocused_) {
@@ -1894,9 +1930,19 @@ void SearchWindow::SetStatus(std::wstring title, std::wstring subtitle) {
 
 void SearchWindow::ApplySearchWindowRegion() {
     if (!hwnd_ || !IsWindow(hwnd_)) return;
-    // 圆角只由 D2D 抗锯齿绘制(半透明圆角药丸 + 壁纸采样底图),窗口区域必须
-    // 清空:硬件裁剪的硬切圆角会盖掉抗锯齿边缘。窗口是矩形 IGNORE swapchain,
-    // 圆角外画的是与桌面对齐的壁纸采样图,视觉上等价于透明,不会露原生桌面。
+    if (renderMode_ == 1) {
+        RECT rc{};
+        if (!GetClientRect(hwnd_, &rc) || rc.right <= rc.left || rc.bottom <= rc.top) return;
+        const int width = rc.right - rc.left;
+        const int height = rc.bottom - rc.top;
+        // 与 Draw() 中的 27.5f 圆角半径匹配:DXGI_ALPHA_MODE_IGNORE 不透明交换链必须通过窗口区域
+        // 裁出圆角胶囊/面板轮廓,否则四角会遮挡背后动态 3D/视频壁纸并露出一块矩形拼接痕。
+        constexpr int kCornerDiameter = 55;
+        HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + 1,
+                                         kCornerDiameter, kCornerDiameter);
+        if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+        return;
+    }
     SetWindowRgn(hwnd_, nullptr, TRUE);
 }
 
@@ -2037,52 +2083,195 @@ bool SearchWindow::EnsureCompositionSurface(UINT width, UINT height) {
     return true;
 }
 
+void SearchWindow::InvalidateWallpaperBackdrop() {
+    wallpaperGlassBitmap_.Reset();
+    wallpaperGlassPath_.clear();
+    wallpaperGlassCacheKey_.clear();
+}
+
 void SearchWindow::EnsureWallpaperGlassBrush(ID2D1RenderTarget* target,
                                               float width, float height) {
     (void)width;
     (void)height;
     if (!target || !d2dFactory_) return;
 
-    // 当前壁纸 id -> 内置包目录。读 monitor-assignments.ini 的 WallpaperId;
-    // 缺省 whale-cloud,与 BuiltinWallpaperCatalog 的默认一致。
     const fs::path state = paths::EnsureStateRoot();
-    std::wstring wallpaperId = L"scene-aurora";
-    if (!state.empty()) {
-        const fs::path assignments = state / L"WallpaperLibrary" / L"monitor-assignments.ini";
-        wchar_t idBuffer[256]{};
-        const DWORD len = GetPrivateProfileStringW(
-            L"Assignment.0000", L"WallpaperId", L"scene-aurora",
-            idBuffer, static_cast<DWORD>(std::size(idBuffer)), assignments.c_str());
-        if (len > 0) wallpaperId = idBuffer;
-    }
-    const auto* def = wallpaper::FindBuiltinWallpaper(wallpaperId);
-    const std::wstring package = def ? std::wstring(def->packageName) : L"WhaleCloud.mdwall";
-    const fs::path root = paths::BuiltInWallpaperPackagesRoot();
-    const fs::path imagePath = root.empty()
+    const fs::path wallpaperIni = state.empty() ? fs::path{} : (state / L"wallpaper.ini");
+    const fs::path assignmentsIni = state.empty()
         ? fs::path{}
-        : root / package / L"assets" / L"background.jpg";
-    if (imagePath.empty()) return;
+        : (state / L"WallpaperLibrary" / L"monitor-assignments.ini");
 
-    const std::wstring path = imagePath.wstring();
-    // 壁纸切换后重新加载。
-    if (wallpaperGlassBitmap_ && path == wallpaperGlassPath_) return;
+    auto fileStamp = [](const fs::path& p) -> std::wstring {
+        std::error_code ec;
+        if (p.empty() || !fs::exists(p, ec)) return L"0";
+        const auto ft = fs::last_write_time(p, ec);
+        return ec ? L"0" : std::to_wstring(ft.time_since_epoch().count());
+    };
 
-    Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(wic.GetAddressOf())))) return;
-    Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
-    if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                    WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return;
-    Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
-    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return;
-    // 转 PBGRA:premultiplied,与 D2D target 一致,避免透明处出现彩边。
-    Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
-    if (FAILED(wic->CreateFormatConverter(converter.GetAddressOf()))) return;
-    if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
-            WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return;
-    if (FAILED(target->CreateBitmapFromWicBitmap(
-            converter.Get(), nullptr, wallpaperGlassBitmap_.ReleaseAndGetAddressOf()))) return;
-    wallpaperGlassPath_ = path;
+    HMONITOR currentMonitor = hwnd_ ? MonitorFromWindow(hwnd_, MONITOR_DEFAULTTOPRIMARY) : nullptr;
+    const std::wstring cacheKey =
+        std::to_wstring(reinterpret_cast<std::uintptr_t>(currentMonitor)) + L"|" +
+        fileStamp(wallpaperIni) + L"|" + fileStamp(assignmentsIni);
+    if (cacheKey == wallpaperGlassCacheKey_) return;
+    wallpaperGlassCacheKey_ = cacheKey;
+
+    auto setFallbackColor = [&](float r, float g, float b) {
+        wallpaperGlassBitmap_.Reset();
+        wallpaperGlassPath_.clear();
+        wallpaperGlassFallbackColor_ = D2D1::ColorF(
+            std::clamp(r, 0.0f, 1.0f),
+            std::clamp(g, 0.0f, 1.0f),
+            std::clamp(b, 0.0f, 1.0f),
+            1.0f);
+    };
+
+    auto loadImageFile = [&](const fs::path& imagePath) -> bool {
+        if (imagePath.empty()) return false;
+        std::error_code ec;
+        if (!fs::exists(imagePath, ec) || !fs::is_regular_file(imagePath, ec)) return false;
+        const std::wstring path = imagePath.wstring();
+        if (wallpaperGlassBitmap_ && path == wallpaperGlassPath_) return true;
+
+        Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                    IID_PPV_ARGS(wic.GetAddressOf())))) return false;
+        Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+        if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                        WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return false;
+        Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+        if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return false;
+        Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+        if (FAILED(wic->CreateFormatConverter(converter.GetAddressOf()))) return false;
+        if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return false;
+        if (FAILED(target->CreateBitmapFromWicBitmap(
+                converter.Get(), nullptr, wallpaperGlassBitmap_.ReleaseAndGetAddressOf()))) return false;
+        wallpaperGlassPath_ = path;
+        return true;
+    };
+
+    auto readProfile = [](const fs::path& ini, const wchar_t* section,
+                          const wchar_t* key, const wchar_t* fallback) -> std::wstring {
+        if (ini.empty()) return fallback ? std::wstring(fallback) : std::wstring{};
+        wchar_t buf[1024]{};
+        GetPrivateProfileStringW(section, key, fallback ? fallback : L"",
+                                 buf, static_cast<DWORD>(std::size(buf)), ini.c_str());
+        return buf;
+    };
+
+    const bool enabled = wallpaperIni.empty()
+        ? true
+        : (GetPrivateProfileIntW(L"Wallpaper", L"Enabled", 1, wallpaperIni.c_str()) != 0);
+    if (!enabled) {
+        setFallbackColor(0.11f, 0.15f, 0.22f);
+        return;
+    }
+
+    const std::wstring layout = readProfile(wallpaperIni, L"Wallpaper", L"Layout", L"span");
+    const std::wstring scene = readProfile(wallpaperIni, L"Wallpaper", L"Scene", L"aurora");
+    const std::wstring globalImage = readProfile(wallpaperIni, L"Wallpaper", L"Image", L"");
+    const std::wstring contentSource = readProfile(wallpaperIni, L"Wallpaper", L"ContentSource", L"");
+
+    std::wstring wallpaperId;
+    if (_wcsicmp(layout.c_str(), L"independent") == 0) {
+        wallpaper::WallpaperMonitorAssignments assignments;
+        if (assignments.Load()) {
+            const auto topology = wallpaper::QueryMonitorTopology();
+            for (const auto& mon : topology.monitors) {
+                if (mon.handle == currentMonitor) {
+                    if (const auto assigned = assignments.WallpaperIdFor(mon)) wallpaperId = *assigned;
+                    break;
+                }
+            }
+            if (wallpaperId.empty() && !assignments.Items().empty()) {
+                wallpaperId = assignments.Items().front().wallpaperId;
+            }
+        }
+        if (wallpaperId.empty()) {
+            setFallbackColor(0.11f, 0.15f, 0.22f);
+            return;
+        }
+    } else {
+        if (_wcsicmp(scene.c_str(), L"image") == 0) {
+            if (!loadImageFile(globalImage)) setFallbackColor(0.11f, 0.15f, 0.22f);
+            return;
+        }
+        if (_wcsicmp(scene.c_str(), L"video") == 0) {
+            setFallbackColor(0.10f, 0.14f, 0.22f);
+            return;
+        }
+        if (_wcsicmp(scene.c_str(), L"web") == 0) {
+            setFallbackColor(0.10f, 0.14f, 0.22f);
+            return;
+        }
+        if (const auto* def = wallpaper::FindBuiltinWallpaper(scene)) {
+            wallpaperId = def->id;
+        } else if (!contentSource.empty()) {
+            wallpaperId = contentSource;
+        }
+    }
+
+    if (const auto* def = wallpaper::FindBuiltinWallpaper(wallpaperId)) {
+        const fs::path root = paths::BuiltInWallpaperPackagesRoot();
+        if (!root.empty() && loadImageFile(root / def->packageName / L"assets" / L"background.jpg")) {
+            return;
+        }
+        setFallbackColor(0.10f, 0.14f, 0.22f);
+        return;
+    }
+
+    content::ManagedContentPackageInfo managed;
+    std::wstring resolveError;
+    if (content::WhaleContentPackageManager::Resolve(
+            content::ContentKind::Wallpaper, wallpaperId, &managed, &resolveError)) {
+        if (managed.runtime == content::ContentRuntimeKind::Web) {
+            setFallbackColor(0.10f, 0.14f, 0.22f);
+            return;
+        }
+        content::LoadedWhaleContentPackage loaded;
+        content::SceneRuntimeDefinition sceneDef;
+        if (content::WhaleContentPackage::Load(managed.packageRoot, &loaded, &resolveError) &&
+            content::WhaleSceneSerializer::DeserializePackage(loaded, &sceneDef, &resolveError)) {
+            if (sceneDef.scene.spatial == content::SceneSpatialMode::ThreeD) {
+                // 3D 动态场景:不回退粉云底图。若配置了深海/天空雾效底色则直接使用该色作为毛玻璃底,
+                // 再由 CreateRoundRectRgn 裁出胶囊轮廓,避免动态星尘/气泡边缘露出一块矩形贴片。
+                if (!sceneDef.fog.empty()) {
+                    const auto& c = sceneDef.fog.front().color;
+                    setFallbackColor(static_cast<float>(c.r), static_cast<float>(c.g), static_cast<float>(c.b));
+                } else {
+                    setFallbackColor(0.06f, 0.14f, 0.30f);
+                }
+                return;
+            }
+            // 2D 自定义 .mdwall:按 background/bg 优先挑第一张场景底图。
+            fs::path fallbackAsset;
+            for (const auto& asset : sceneDef.scene.assets) {
+                if (asset.type != content::AssetType::Image || asset.source.empty()) continue;
+                const fs::path candidate = managed.packageRoot / fs::path(asset.source);
+                const std::wstring lowerName = candidate.filename().wstring();
+                if (lowerName.find(L"background") != std::wstring::npos ||
+                    lowerName.find(L"backdrop") != std::wstring::npos ||
+                    lowerName.find(L"bg") != std::wstring::npos) {
+                    if (loadImageFile(candidate)) return;
+                }
+                if (fallbackAsset.empty()) fallbackAsset = candidate;
+            }
+            if (loadImageFile(fallbackAsset)) return;
+        }
+        setFallbackColor(0.10f, 0.14f, 0.22f);
+        return;
+    }
+
+    wallpaper::WallpaperLibrary library;
+    if (library.Load()) {
+        if (const auto item = library.Find(wallpaperId)) {
+            if (item->kind == wallpaper::LibraryWallpaperKind::Image && loadImageFile(item->source)) {
+                return;
+            }
+        }
+    }
+
+    setFallbackColor(0.10f, 0.14f, 0.22f);
 }
 
 bool SearchWindow::EnsureLayerSurface(UINT width, UINT height) {
@@ -2162,6 +2351,7 @@ void SearchWindow::ReleaseLayerSurface() {
     // 下一帧 EnsureWallpaperGlassBrush 会用新 target 重新加载。
     wallpaperGlassBitmap_.Reset();
     wallpaperGlassPath_.clear();
+    wallpaperGlassCacheKey_.clear();
     deviceContext_.Reset();
     d2dDevice_.Reset();
     swapChain_.Reset();
@@ -2280,17 +2470,18 @@ void SearchWindow::Draw() {
             FAILED(dcTarget->BindDC(layerDc_, &bindRect))) return;
     }
 
+    const float width = static_cast<float>(widthPx);
+    const float height = static_cast<float>(heightPx);
+    if (renderMode_ == 1) {
+        EnsureWallpaperGlassBrush(renderTarget_.Get(), width, height);
+    }
+
     renderTarget_->BeginDraw();
     renderTarget_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     renderTarget_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    // mode 1 是 IGNORE 不透明 swapchain:清成透明黑会是一条黑带,先清浅色
-    // 再用壁纸采样图覆盖整窗。mode 0 分层窗口清透明,靠 D2D 像素 alpha 圆角。
     renderTarget_->Clear(renderMode_ == 1
-                             ? D2D1::ColorF(0.96f, 0.97f, 0.99f, 1.0f)
+                             ? wallpaperGlassFallbackColor_
                              : D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
-
-    const float width = static_cast<float>(widthPx);
-    const float height = static_cast<float>(heightPx);
     const bool active = editFocused_ && !currentQuery_.empty();
 
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> defaultFill;
@@ -2372,7 +2563,6 @@ void SearchWindow::Draw() {
     // 这样透明感来自我们自己画的壁纸采样,与原生桌面完全无关。圆角外的
     // 区域也由这张图覆盖,视觉上等价于桌面壁纸,不会露原生桌面。
     if (renderMode_ == 1) {
-        EnsureWallpaperGlassBrush(renderTarget_.Get(), width, height);
         if (wallpaperGlassBitmap_) {
             const D2D1_SIZE_U bmpSize = wallpaperGlassBitmap_->GetPixelSize();
             RECT wr{};
