@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$Destination,
     [Parameter(Mandatory = $true)][ValidateSet('x64','arm64')][string]$Architecture
 )
@@ -69,6 +69,7 @@ foreach ($relative in @(
     'Wallpapers\NeonCity.mdwall\manifest.json',
     'Wallpapers\MysticMoon.mdwall\manifest.json',
     'skills\README.md',
+    'skills\whaledesk-creator\SKILL.md',
     'skills\content-package-basics\SKILL.md',
     'skills\wallpaper-content\SKILL.md',
     'skills\widget-content\SKILL.md',
@@ -79,7 +80,7 @@ foreach ($relative in @(
 # src/ai/tools/NativeTools.cpp (kContentSkills). A skill that exists in the repo but
 # is neither staged nor allowlisted is unreachable at runtime; one that is staged but
 # not allowlisted is dead weight. Both directions fail the build.
-$expectedSkills = @('content-package-basics', 'wallpaper-content', 'widget-content', 'content-review')
+$expectedSkills = @('whaledesk-creator', 'content-package-basics', 'wallpaper-content', 'widget-content', 'content-review')
 $stagedSkills = @(Get-ChildItem (Join-Path $Destination 'skills') -Directory | Select-Object -ExpandProperty Name)
 $missing = @($expectedSkills | Where-Object { $stagedSkills -notcontains $_ })
 if ($missing.Count -gt 0) { throw "Staged skills are missing: $($missing -join ', ')" }
