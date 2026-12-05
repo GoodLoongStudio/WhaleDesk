@@ -50,13 +50,20 @@ WallpaperServiceResult PersistWallpaperSelection(
     const auto unicodeReady = EnsureWallpaperProfileUnicode(config);
     if (!unicodeReady.success) return unicodeReady;
 
+    wchar_t layoutBuf[64]{};
+    GetPrivateProfileStringW(L"Wallpaper", L"Layout", L"span", layoutBuf, static_cast<DWORD>(std::size(layoutBuf)), config.c_str());
+    const std::wstring currentLayout(layoutBuf);
+
     const std::wstring sceneText(scene);
     const std::wstring imageText = imageOrWebSource.wstring();
     const std::wstring videoText = videoSource.wstring();
     const std::wstring contentText(contentSource);
     bool ok = true;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", config.c_str()) != FALSE && ok;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"span", config.c_str()) != FALSE && ok;
+    if (currentLayout.empty() || _wcsicmp(currentLayout.c_str(), L"independent") == 0 ||
+        _wcsicmp(currentLayout.c_str(), L"per-monitor") == 0) {
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"span", config.c_str()) != FALSE && ok;
+    }
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Scene", sceneText.c_str(), config.c_str()) != FALSE && ok;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Image", imageText.c_str(), config.c_str()) != FALSE && ok;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Video", videoText.c_str(), config.c_str()) != FALSE && ok;

@@ -236,9 +236,13 @@ std::vector<WebWallpaperRequest> MapRequestsToParent(HWND coordinateSpace, HWND 
 
 bool PersistGlobalWeb(const WallpaperLibraryItem& item, std::wstring* error) {
     const fs::path path = WallpaperConfigPath();
+    const std::wstring currentLayout = ReadText(path, L"Wallpaper", L"Layout", L"span");
     bool ok = true;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Enabled", L"1", path.c_str()) != FALSE && ok;
-    ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"span", path.c_str()) != FALSE && ok;
+    if (currentLayout.empty() || _wcsicmp(currentLayout.c_str(), L"independent") == 0 ||
+        _wcsicmp(currentLayout.c_str(), L"per-monitor") == 0) {
+        ok = WritePrivateProfileStringW(L"Wallpaper", L"Layout", L"span", path.c_str()) != FALSE && ok;
+    }
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Scene", L"web", path.c_str()) != FALSE && ok;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Image", item.source.c_str(), path.c_str()) != FALSE && ok;
     ok = WritePrivateProfileStringW(L"Wallpaper", L"Video", L"", path.c_str()) != FALSE && ok;
@@ -320,11 +324,13 @@ struct WallpaperWebRuntimeCoordinator::Impl {
         ULONGLONG healthySince = 0;
         unsigned recoveryAttempts = 0;
         bool stoppedByPerformance = false;
+        std::wstring lastSteadyDiag;
 
         auto resetRecovery = [&] {
             nextRecovery = 0;
             healthySince = 0;
             recoveryAttempts = 0;
+            lastSteadyDiag.clear();
         };
 
         auto repairStack = [&] {
@@ -526,10 +532,15 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                         }
                     } else {
                         if (healthySince == 0) healthySince = now;
+                        const std::wstring diag = surfaces.DiagnosticsText();
+                        if (diag.find(L"HWND 0/") == std::wstring::npos && diag != lastSteadyDiag) {
+                            lastSteadyDiag = diag;
+                            WriteDiagnostics(scope, diag);
+                        }
                         if (recoveryAttempts > 0 && now - healthySince >= kRecoveryStableResetMs) {
                             recoveryAttempts = 0;
                             nextRecovery = 0;
-                            WriteDiagnostics(scope, surfaces.DiagnosticsText() + L" · 已稳定运行，恢复计数已清零");
+                            WriteDiagnostics(scope, diag + L" · 已稳定运行，恢复计数已清零");
                         }
                     }
                 }

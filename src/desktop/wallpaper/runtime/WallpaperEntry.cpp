@@ -498,6 +498,8 @@ int RunScopedWebCoordinator(whaledesk::wallpaper::WallpaperWebRuntimeScope scope
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, int showCommand) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
     // There is one production WebView2 desktop-surface child implementation.
     // The old WebWallpaperChildHost remains compiled only as migration source
     // reference and is no longer routed from the executable entrypoint.

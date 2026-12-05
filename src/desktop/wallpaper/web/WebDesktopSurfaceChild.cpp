@@ -382,7 +382,7 @@ private:
         default:
             break;
         }
-        return DefWindowProcW(hwnd_, message, 0, lParam);
+        return DefWindowProcW(hwnd_, message, wParam, lParam);
     }
 
     void SetReadyProperty(const wchar_t* name, bool ready) {
