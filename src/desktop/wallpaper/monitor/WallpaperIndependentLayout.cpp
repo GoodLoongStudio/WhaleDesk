@@ -18,6 +18,12 @@ namespace fs = std::filesystem;
 namespace whaledesk::wallpaper {
 namespace {
 
+bool IsContentId(std::wstring_view id) noexcept {
+    return id.size() > content::WhaleContentPackageManager::kSourcePrefix.size() &&
+           id.substr(0, content::WhaleContentPackageManager::kSourcePrefix.size()) ==
+               content::WhaleContentPackageManager::kSourcePrefix;
+}
+
 std::wstring ReadIniValue(const fs::path& path, const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
     std::vector<wchar_t> buffer(32768);
     GetPrivateProfileStringW(section, key, fallback, buffer.data(),
@@ -60,7 +66,7 @@ std::wstring ResolveGlobalWallpaperId(const fs::path& wallpaperIniPath) {
         }
         return {};
     }
-    if (const auto* builtin = FindBuiltinWallpaper(scene)) return builtin->id;
+    if (const auto* builtin = FindBuiltinWallpaper(scene)) return std::wstring(builtin->id);
     return L"scene-aurora";
 }
 
@@ -82,12 +88,6 @@ ResolvedMonitorWallpaper MakeFallback(const MonitorInfo& monitor, const RECT& re
 std::wstring SceneKeyForLibraryId(std::wstring_view id) {
     const auto* definition = FindBuiltinWallpaper(id);
     return definition ? std::wstring(definition->runtimeKey) : std::wstring{};
-}
-
-bool IsContentId(std::wstring_view id) noexcept {
-    return id.size() > content::WhaleContentPackageManager::kSourcePrefix.size() &&
-           id.substr(0, content::WhaleContentPackageManager::kSourcePrefix.size()) ==
-               content::WhaleContentPackageManager::kSourcePrefix;
 }
 
 struct ResolvedContentWallpaper {
