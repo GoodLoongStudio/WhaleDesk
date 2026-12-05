@@ -790,18 +790,8 @@ private:
                             RefreshSettings();
                             return libraryError_;
                         }
-                        std::size_t assignedCount = 0;
                         std::wstring assignError;
-                        for (const auto& monitor : topology_.monitors) {
-                            const std::wstring monId = whaledesk::wallpaper::StableMonitorKey(monitor);
-                            const std::wstring friendly = !monitor.friendlyName.empty()
-                                ? monitor.friendlyName
-                                : monitor.deviceName;
-                            if (assignments_.AssignById(monId, item.id, friendly, &assignError)) {
-                                ++assignedCount;
-                            }
-                        }
-                        if (assignedCount == 0) {
+                        if (!assignments_.AssignAll(topology_, item.id, &assignError)) {
                             libraryError_ = assignError.empty() ? L"显示器分配失败。" : assignError;
                             whaledesk::log::Error(L"Wallpaper", libraryError_);
                             RefreshSettings();

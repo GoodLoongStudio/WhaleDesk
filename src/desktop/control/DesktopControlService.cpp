@@ -293,14 +293,24 @@ DesktopControlResult DesktopControlService::ApplyLibraryItem(const wallpaper::Wa
         }
         std::wstring firstFailure{L"分配到显示器失败。"};
         std::size_t assigned = 0;
-        for (const auto& monitor : topology.monitors) {
-            const auto perMonitor = AssignLibraryItemToMonitor(
-                item, wallpaper::StableMonitorKey(monitor), monitor.friendlyName);
-            if (perMonitor.success) {
-                ++assigned;
-            } else if (assigned == 0) {
-                firstFailure = perMonitor.message;
+        const auto& firstMonitor = topology.monitors.front();
+        const auto firstAssign = AssignLibraryItemToMonitor(
+            item, wallpaper::StableMonitorKey(firstMonitor), firstMonitor.friendlyName);
+        if (firstAssign.success) {
+            assigned = 1;
+            if (topology.monitors.size() > 1) {
+                wallpaper::WallpaperMonitorAssignments assignments;
+                std::wstring assignError;
+                if (assignments.Load(&assignError) &&
+                    assignments.AssignAll(topology, item.id, &assignError)) {
+                    assigned = assignments.Items().size();
+                } else {
+                    assigned = 0;
+                    firstFailure = assignError.empty() ? L"多显示器分配失败。" : assignError;
+                }
             }
+        } else {
+            firstFailure = firstAssign.message;
         }
         // The assignments are inert unless the layout is Independent: the engine consumes
         // them only from StartIndependent, and in Span/Clone/PrimaryOnly it renders the

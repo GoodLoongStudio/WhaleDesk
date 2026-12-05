@@ -164,6 +164,41 @@ bool WallpaperMonitorAssignments::AssignById(std::wstring monitorId, std::wstrin
     return Save(error);
 }
 
+bool WallpaperMonitorAssignments::AssignAll(const MonitorTopology& topology,
+                                            std::wstring wallpaperId,
+                                            std::wstring* error) {
+    SetError(error, L"");
+    if (wallpaperId.empty() || !topology.Valid() || topology.monitors.empty()) {
+        SetError(error, L"显示器列表与壁纸 ID 不能为空");
+        return false;
+    }
+
+    const unsigned long long now = NowUnixSeconds();
+    std::vector<MonitorWallpaperAssignment> next;
+    next.reserve(topology.monitors.size());
+    for (const auto& monitor : topology.monitors) {
+        std::wstring key = StableMonitorKey(monitor);
+        if (key.empty()) continue;
+        const bool alreadyAdded = std::any_of(next.begin(), next.end(), [&](const auto& existing) {
+            return SameId(existing.monitorId, key);
+        });
+        if (alreadyAdded) continue;
+
+        MonitorWallpaperAssignment item;
+        item.monitorId = std::move(key);
+        item.wallpaperId = wallpaperId;
+        item.lastFriendlyName = monitor.friendlyName.empty() ? monitor.deviceName : monitor.friendlyName;
+        item.lastSeenUnixSeconds = now;
+        next.push_back(std::move(item));
+    }
+    if (next.empty()) {
+        SetError(error, L"未找到有效的显示器 ID");
+        return false;
+    }
+    items_ = std::move(next);
+    return Save(error);
+}
+
 bool WallpaperMonitorAssignments::Clear(std::wstring_view monitorId, std::wstring* error) {
     SetError(error, L"");
     const auto index = FindIndex(monitorId);
@@ -272,6 +307,20 @@ bool WallpaperMonitorAssignments::SelfTest() {
     ok = ok && reloaded.WallpaperIdFor(L"monitor-B") == std::optional<std::wstring>(L"wallpaper-two");
     ok = ok && reloaded.Clear(L"monitor-B", &error);
     ok = ok && reloaded.Items().empty();
+
+    MonitorTopology multi;
+    multi.virtualBounds = {0, 0, 3840, 1080};
+    multi.primaryBounds = {0, 0, 1920, 1080};
+    multi.monitors = {
+        {nullptr, {0, 0, 1920, 1080}, true, 96, 96, L"DISPLAY-A", L"monitor-A", L"Panel A"},
+        {nullptr, {1920, 0, 3840, 1080}, false, 96, 96, L"DISPLAY-B", L"monitor-B", L"Panel B"},
+    };
+    ok = ok && assignments.AssignAll(multi, L"content:com.deepseek.big-whale-3d", &error);
+    ok = ok && assignments.Items().size() == 2;
+    ok = ok && assignments.WallpaperIdFor(L"monitor-A") ==
+                 std::optional<std::wstring>(L"content:com.deepseek.big-whale-3d");
+    ok = ok && assignments.WallpaperIdFor(L"monitor-B") ==
+                 std::optional<std::wstring>(L"content:com.deepseek.big-whale-3d");
 
     fs::remove_all(root, ec);
     return ok;
