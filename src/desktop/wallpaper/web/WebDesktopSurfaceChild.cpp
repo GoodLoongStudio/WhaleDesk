@@ -274,52 +274,34 @@ public:
         const DWORD exStyle = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT;
         const bool widgetSurface = StartsWithInsensitive(options_.itemId, L"widget-");
         clickThrough_ = !widgetSurface;
-        if (widgetSurface) {
-            // 跨进程 CreateWindowEx(WS_CHILD, 另一个进程的父窗口) 在这台机器上返回 NULL
-            // 且 WM_NCCREATE 都不会发。桌面壳的既有约定是:先建顶层窗口,再让
-            // DesktopShellHost 做唯一一次 SetParent/WS_CHILD 事务。
-            POINT origin{0, 0};
-            if (!ClientToScreen(options_.parent, &origin)) {
-                exitCode_ = 63;
-                return false;
-            }
-            const RECT desktopRect{origin.x + options_.region.left, origin.y + options_.region.top,
-                                   origin.x + options_.region.right, origin.y + options_.region.bottom};
-            hwnd_ = CreateWindowExW(
-                exStyle, kWebSurfaceChildClass, options_.token.c_str(),
-                WS_POPUP | WS_CLIPSIBLINGS,
-                desktopRect.left, desktopRect.top, width, height,
-                nullptr, nullptr, instance_, this);
-            if (!hwnd_) {
-                exitCode_ = 63;
-                return false;
-            }
-            DesktopShellHost shell;
-            std::wstring attachError;
-            const DesktopSurfaceRole role = DesktopSurfaceRole::Widget;
-            if (!shell.EnsureSurface(hwnd_, role, desktopRect, true, &attachError)) {
-                DestroyWindow(hwnd_);
-                hwnd_ = nullptr;
-                exitCode_ = 64;
-                return false;
-            }
-        } else {
-            // 整屏 Web 壁纸保持原有路径:直接作为壁纸宿主的子窗口。
-            hwnd_ = CreateWindowExW(
-                exStyle, kWebSurfaceChildClass, options_.token.c_str(),
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-                options_.region.left, options_.region.top, width, height,
-                options_.parent, nullptr, instance_, this);
-            if (!hwnd_) {
-                exitCode_ = 63;
-                return false;
-            }
-            if (!SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA)) {
-                exitCode_ = 64;
-                DestroyWindow(hwnd_);
-                hwnd_ = nullptr;
-                return false;
-            }
+        // 跨进程 CreateWindowEx(WS_CHILD, 另一个进程的父窗口) 在这台机器上返回 NULL
+        // 且 WM_NCCREATE 都不会发。无论桌面小组件还是整屏 Web 壁纸，桌面壳的既有约定都是:
+        // 先建顶层窗口,再让 DesktopShellHost 做唯一一次 SetParent/WS_CHILD 事务。
+        POINT origin{0, 0};
+        if (!ClientToScreen(options_.parent, &origin)) {
+            exitCode_ = 63;
+            return false;
+        }
+        const RECT desktopRect{origin.x + options_.region.left, origin.y + options_.region.top,
+                               origin.x + options_.region.right, origin.y + options_.region.bottom};
+        hwnd_ = CreateWindowExW(
+            exStyle, kWebSurfaceChildClass, options_.token.c_str(),
+            WS_POPUP | WS_CLIPSIBLINGS,
+            desktopRect.left, desktopRect.top, width, height,
+            nullptr, nullptr, instance_, this);
+        if (!hwnd_) {
+            exitCode_ = 63;
+            return false;
+        }
+        DesktopShellHost shell;
+        std::wstring attachError;
+        const DesktopSurfaceRole role =
+            widgetSurface ? DesktopSurfaceRole::Widget : DesktopSurfaceRole::Wallpaper;
+        if (!shell.EnsureSurface(hwnd_, role, desktopRect, true, &attachError)) {
+            DestroyWindow(hwnd_);
+            hwnd_ = nullptr;
+            exitCode_ = 64;
+            return false;
         }
 
         SetPropW(hwnd_, kWebSurfaceRoleProperty,

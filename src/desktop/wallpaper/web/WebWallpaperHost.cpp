@@ -690,7 +690,10 @@ void WebWallpaperProcessSet::Tick() {
         DWORD exitCode = STILL_ACTIVE;
         if (!GetExitCodeProcess(slot.process.hProcess, &exitCode)) exitCode = 30;
         if (exitCode == STILL_ACTIVE) {
-            if (slot.recoveryAttempts > 0 && now - slot.healthySinceTick >= kStableResetMs) slot.recoveryAttempts = 0;
+            if (slot.recoveryAttempts > 0 && now - slot.healthySinceTick >= kStableResetMs) {
+                slot.recoveryAttempts = 0;
+                lastError_.clear();
+            }
             if (slot.window && paused_) PostMessageW(slot.window, kPauseMessage, 0, 0);
             continue;
         }
@@ -704,6 +707,7 @@ void WebWallpaperProcessSet::Tick() {
             lastError_ = L"Web 壁纸连续崩溃，已停止自动恢复；ExitCode=" + std::to_wstring(exitCode);
             continue;
         }
+        lastError_ = L"Web 壁纸隔离进程退出；ExitCode=" + std::to_wstring(exitCode);
         if (now - slot.lastStartTick < kRestartCooldownMs) continue;
         if (!StartSlot(slot, true)) continue;
         if (paused_) SetPaused(true);

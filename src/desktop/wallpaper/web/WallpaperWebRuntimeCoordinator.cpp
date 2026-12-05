@@ -516,7 +516,10 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                     if (!surfaces.Active()) {
                         healthySince = 0;
                         if (recoveryAttempts >= kMaxRecoveryAttempts) {
-                            WriteDiagnostics(scope, L"Widget runtime 连续恢复 3 次失败，已停止自动恢复：" + surfaces.LastErrorText());
+                            const std::wstring prefix = scope == WallpaperWebRuntimeScope::Widgets
+                                ? L"Widget runtime 连续恢复 3 次失败，已停止自动恢复："
+                                : L"Web runtime 连续恢复 3 次失败，已停止自动恢复：";
+                            WriteDiagnostics(scope, prefix + surfaces.LastErrorText());
                         } else {
                             if (nextRecovery == 0) nextRecovery = now + kRecoveryCooldownMs;
                             if (now >= nextRecovery) startRequests(now, true);
