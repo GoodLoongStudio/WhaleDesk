@@ -1,4 +1,5 @@
 #include "whaledesk/WallpaperLibrary.h"
+#include "whaledesk/WhaleWebSourcePolicy.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -86,21 +87,7 @@ bool SameUrl(std::wstring_view a, std::wstring_view b) {
 } // namespace
 
 bool WallpaperLibrary::IsTrustedWebUrl(std::wstring_view input) noexcept {
-    const std::wstring value = Trim(std::wstring(input));
-    constexpr std::wstring_view prefix = L"https://";
-    if (value.size() <= prefix.size() || !StartsWithInsensitive(value, prefix)) return false;
-
-    const std::size_t hostStart = prefix.size();
-    const std::size_t hostEnd = value.find_first_of(L"/?#", hostStart);
-    const std::size_t authorityEnd = hostEnd == std::wstring::npos ? value.size() : hostEnd;
-    if (authorityEnd <= hostStart) return false;
-
-    const std::wstring_view authority(value.data() + hostStart, authorityEnd - hostStart);
-    if (authority.find(L'@') != std::wstring_view::npos) return false;
-    for (const wchar_t ch : authority) {
-        if (std::iswspace(ch) || std::iswcntrl(ch)) return false;
-    }
-    return true;
+    return web_policy::IsTrustedHttpsUrl(input);
 }
 
 std::optional<WallpaperLibraryItem> WallpaperLibrary::ImportWebUrl(

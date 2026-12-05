@@ -104,7 +104,7 @@ fs::path ManagedPackageRoot(const fs::path& source, const fs::path& packageDirec
     if (fs::is_regular_file(current, ec)) current = current.parent_path();
     ec.clear();
     while (!current.empty() && PathIsInside(current, libraryRoot) && !SamePath(current, libraryRoot)) {
-        if (Lower(current.extension().wstring()) == L".mdwall") return current;
+        if (content::WhaleContentArchive::IsWallpaperExtension(current.extension().wstring())) return current;
         const fs::path parent = current.parent_path();
         if (parent == current) break;
         current = parent;

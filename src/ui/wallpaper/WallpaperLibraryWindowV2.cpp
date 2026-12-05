@@ -24,6 +24,7 @@
 #include "whaledesk/NativeUiScale.h"
 #include "whaledesk/WhaleApplyRestorePlan.h"
 #include "whaledesk/WallpaperRuntimeControl.h"
+#include "whaledesk/WhaleWebSourcePolicy.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -278,7 +279,8 @@ bool MatchesWidgetFilter(const DesktopWidget& widget, int filterIndex) {
 
 bool SourceMissing(const WallpaperLibraryItem& item) {
     if (item.kind == LibraryWallpaperKind::Scene) return false;
-    if (item.kind == LibraryWallpaperKind::Web) return !WallpaperLibrary::IsTrustedWebUrl(item.source.wstring());
+    if (item.kind == LibraryWallpaperKind::Web)
+        return !web_policy::IsWebWallpaperSourceAvailable(item.source);
     if (item.source.empty()) return true;
     std::error_code ec;
     return !fs::exists(item.source, ec) || !fs::is_regular_file(item.source, ec);
