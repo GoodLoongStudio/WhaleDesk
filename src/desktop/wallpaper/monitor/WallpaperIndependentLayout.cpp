@@ -18,6 +18,21 @@ namespace fs = std::filesystem;
 namespace whaledesk::wallpaper {
 namespace {
 
+ResolvedMonitorWallpaper MakeFallback(const MonitorInfo& monitor, const RECT& region,
+                                      const GlobalWallpaperDescriptor& fallback,
+                                      std::wstring reason) {
+    ResolvedMonitorWallpaper result;
+    result.monitorId = StableMonitorKey(monitor);
+    result.monitorName = monitor.friendlyName.empty() ? monitor.deviceName : monitor.friendlyName;
+    result.region = region;
+    result.kind = fallback.kind;
+    result.sceneKey = fallback.sceneKey;
+    result.source = fallback.source;
+    result.fallback = true;
+    result.fallbackReason = std::move(reason);
+    return result;
+}
+
 std::wstring SceneKeyForLibraryId(std::wstring_view id) {
     const auto* definition = FindBuiltinWallpaper(id);
     return definition ? std::wstring(definition->runtimeKey) : std::wstring{};
