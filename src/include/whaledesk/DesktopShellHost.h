@@ -113,6 +113,7 @@ public:
     void RepairKnownWhaleDesKSurfaces() const;
     DesktopSurfaceHealth InspectSurface(HWND surface, DesktopSurfaceRole role) const;
 
+    static bool IsWindowClass(HWND window, const wchar_t* expected) noexcept;
     static DesktopSurfaceRole InferRole(HWND window) noexcept;
     static bool IsWidgetNativeSurface(HWND window) noexcept;
     static const wchar_t* ModeKey(DesktopShellMode mode) noexcept;
@@ -120,7 +121,6 @@ public:
     static bool SelfTest() noexcept;
 
 private:
-    static bool IsWindowClass(HWND window, const wchar_t* expected) noexcept;
     static HWND LastChild(HWND parent) noexcept;
     static bool TrySetParent(HWND child, HWND parent) noexcept;
     static RECT MapDesktopRectToParent(HWND parent, const RECT& desktopBounds) noexcept;

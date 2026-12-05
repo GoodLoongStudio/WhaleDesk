@@ -30,6 +30,7 @@ namespace whaledesk::wallpaper {
 namespace {
 
 constexpr wchar_t kWebHostClass[] = L"WhaleDesK.Native.WebWallpaperHost";
+constexpr wchar_t kWebSurfaceChildClass[] = L"WhaleDesK.Native.WebSurfaceChild";
 constexpr wchar_t kLocalVirtualHost[] = L"whaledesk-wallpaper.local";
 constexpr UINT kPauseMessage = WM_APP + 901;
 constexpr UINT kResumeMessage = WM_APP + 902;
@@ -613,6 +614,8 @@ bool WebWallpaperProcessSet::StartSlot(Slot& slot, bool recovery) {
 
 HWND WebWallpaperProcessSet::FindSlotWindow(const Slot& slot) const {
     if (!parent_ || !IsWindow(parent_)) return nullptr;
+    if (HWND surface = FindWindowExW(parent_, nullptr, kWebSurfaceChildClass, slot.token.c_str()))
+        return surface;
     return FindWindowExW(parent_, nullptr, kWebHostClass, slot.token.c_str());
 }
 

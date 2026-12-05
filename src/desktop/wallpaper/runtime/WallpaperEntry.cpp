@@ -39,6 +39,7 @@ constexpr wchar_t kWallpaperControlClass[] = L"WhaleDesK.Native.WallpaperControl
 constexpr wchar_t kDesktopLibraryClass[] = L"WhaleDesK.Native.DesktopLibrary";
 constexpr wchar_t kWallpaperHostClass[] = L"WhaleDesK.Native.WallpaperHost";
 constexpr wchar_t kWebHostClass[] = L"WhaleDesK.Native.WebWallpaperHost";
+constexpr wchar_t kWebSurfaceChildClass[] = L"WhaleDesK.Native.WebSurfaceChild";
 constexpr wchar_t kWorkbenchSubclassProperty[] = L"WhaleDesK.Settings.Workbench.OriginalProc";
 constexpr int kApiNavId = 6116;
 constexpr int kWorkbenchEntryId = 6180;
@@ -406,7 +407,10 @@ bool IsDesktopSurfaceWindow(HWND window) {
     if (!window || !IsWindow(window)) return false;
     wchar_t className[160]{};
     if (!GetClassNameW(window, className, static_cast<int>(std::size(className)))) return false;
-    if (_wcsicmp(className, kWallpaperHostClass) == 0 || _wcsicmp(className, kWebHostClass) == 0) return true;
+    if (_wcsicmp(className, kWallpaperHostClass) == 0 || _wcsicmp(className, kWebHostClass) == 0 ||
+        _wcsicmp(className, kWebSurfaceChildClass) == 0) {
+        return true;
+    }
     return _wcsicmp(className, whaledesk::wallpaper::kNativeWidgetSurfaceClass) == 0 &&
            whaledesk::wallpaper::DesktopShellHost::InferRole(window) ==
                whaledesk::wallpaper::DesktopSurfaceRole::Widget;

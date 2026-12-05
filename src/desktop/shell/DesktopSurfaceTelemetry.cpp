@@ -14,6 +14,7 @@ constexpr wchar_t kWorkerWClass[] = L"WorkerW";
 constexpr wchar_t kDefViewClass[] = L"SHELLDLL_DefView";
 constexpr wchar_t kWallpaperHostClass[] = L"WhaleDesK.Native.WallpaperHost";
 constexpr wchar_t kWebHostClass[] = L"WhaleDesK.Native.WebWallpaperHost";
+constexpr wchar_t kWebSurfaceChildClass[] = L"WhaleDesK.Native.WebSurfaceChild";
 constexpr wchar_t kNativeWidgetSurfaceClass[] = L"WhaleDesK.Native.WidgetSurface";
 constexpr LONG_PTR kRaisedDesktopFlag = WS_EX_NOREDIRECTIONBITMAP;
 
@@ -31,7 +32,7 @@ bool StartsWith(const wchar_t* value, const wchar_t* prefix) noexcept {
 
 bool IsWidgetSurface(HWND window) noexcept {
     if (IsClass(window, kNativeWidgetSurfaceClass)) return true;
-    if (!IsClass(window, kWebHostClass)) return false;
+    if (!IsClass(window, kWebHostClass) && !IsClass(window, kWebSurfaceChildClass)) return false;
     wchar_t title[320]{};
     GetWindowTextW(window, title, static_cast<int>(std::size(title)));
     return StartsWith(title, L"widget-") || StartsWith(title, L"widget_");
@@ -39,7 +40,7 @@ bool IsWidgetSurface(HWND window) noexcept {
 
 bool IsKnownWhaleDesKSurface(HWND window) noexcept {
     return IsClass(window, kWallpaperHostClass) || IsClass(window, kWebHostClass) ||
-           IsClass(window, kNativeWidgetSurfaceClass);
+           IsClass(window, kWebSurfaceChildClass) || IsClass(window, kNativeWidgetSurfaceClass);
 }
 
 DesktopSurfaceTelemetryRole InferRole(HWND window) noexcept {

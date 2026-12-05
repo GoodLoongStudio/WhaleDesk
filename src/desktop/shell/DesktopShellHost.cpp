@@ -20,6 +20,7 @@ namespace {
 constexpr wchar_t kDefViewClass[] = L"SHELLDLL_DefView";
 constexpr wchar_t kWallpaperHostClass[] = L"WhaleDesK.Native.WallpaperHost";
 constexpr wchar_t kWebHostClass[] = L"WhaleDesK.Native.WebWallpaperHost";
+constexpr wchar_t kWebSurfaceChildClass[] = L"WhaleDesK.Native.WebSurfaceChild";
 constexpr wchar_t kNativeWidgetSurfaceClass[] = L"WhaleDesK.Native.WidgetSurface";
 constexpr LONG_PTR kRaisedDesktopFlag = WS_EX_NOREDIRECTIONBITMAP;
 constexpr UINT kSpawnWorkerMessage = 0x052C;
@@ -84,6 +85,16 @@ bool DesktopShellHost::IsWidgetNativeSurface(HWND window) noexcept {
     return StartsWith(title, L"widget-") || StartsWith(title, L"widget_");
 }
 
+bool IsWebWidgetSurface(HWND window) noexcept {
+    if (!DesktopShellHost::IsWindowClass(window, kWebSurfaceChildClass) &&
+        !DesktopShellHost::IsWindowClass(window, kWebHostClass)) {
+        return false;
+    }
+    wchar_t title[320]{};
+    GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+    return StartsWith(title, L"widget-") || StartsWith(title, L"widget_");
+}
+
 DesktopSurfaceRole DesktopShellHost::InferRole(HWND window) noexcept {
     // T01 起带内成员按 DesktopBandRole 的判定优先级识别:先搜索框、再组件、
     // 再图标层、其余记壁纸。Search 由类名精确匹配(WhaleSearchBandPolicy 纯逻辑),
@@ -94,7 +105,9 @@ DesktopSurfaceRole DesktopShellHost::InferRole(HWND window) noexcept {
         search_band::IsSearchBandSurfaceName(className)) {
         return DesktopSurfaceRole::Search;
     }
-    return IsWidgetNativeSurface(window) ? DesktopSurfaceRole::Widget : DesktopSurfaceRole::Wallpaper;
+    return (IsWidgetNativeSurface(window) || IsWebWidgetSurface(window))
+        ? DesktopSurfaceRole::Widget
+        : DesktopSurfaceRole::Wallpaper;
 }
 
 HWND DesktopShellHost::LastChild(HWND parent) noexcept {
@@ -269,8 +282,11 @@ void DesktopShellHost::RepairRoleOrder(HWND parent) const noexcept {
     for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
         if (!IsWindow(child)) continue;
         const DesktopSurfaceRole role = InferRole(child);
-        const bool knownSurface = IsWindowClass(child, kWallpaperHostClass) || IsWindowClass(child, kWebHostClass) ||
-                                  role == DesktopSurfaceRole::Widget || role == DesktopSurfaceRole::Search;
+        const bool knownSurface = IsWindowClass(child, kWallpaperHostClass) ||
+                                  IsWindowClass(child, kWebHostClass) ||
+                                  IsWindowClass(child, kWebSurfaceChildClass) ||
+                                  role == DesktopSurfaceRole::Widget ||
+                                  role == DesktopSurfaceRole::Search;
         if (!knownSurface) continue;
         // T01 契约:隐藏中的壁纸层与搜索框层都不参与判定 —— 唤出前的隐藏搜索框
         // 不该让整条带被判"需要修",否则每次隐藏/显示都触发全带 z-order 重排。
@@ -329,9 +345,24 @@ void DesktopShellHost::RepairRoleOrder(HWND parent) const noexcept {
         facts.isVisible = IsWindowVisible(surface.window) != FALSE;
         band.push_back(std::move(facts));
     }
-    if (DesktopBandOrderSatisfied(band, raised ? DesktopBandMode::Raised : DesktopBandMode::Legacy)) return;
+    bool webBehindFallback = false;
+    bool seenFallback = false;
+    for (const auto& surface : known) {
+        if (surface.role != DesktopSurfaceRole::Wallpaper) continue;
+        if (IsWindowClass(surface.window, kWallpaperHostClass)) {
+            seenFallback = true;
+        } else if ((IsWindowClass(surface.window, kWebSurfaceChildClass) ||
+                    IsWindowClass(surface.window, kWebHostClass)) && seenFallback) {
+            webBehindFallback = true;
+        }
+    }
+    if (!webBehindFallback &&
+        DesktopBandOrderSatisfied(band, raised ? DesktopBandMode::Raised : DesktopBandMode::Legacy)) {
+        return;
+    }
 
     std::vector<HWND> wallpapers;
+    std::vector<HWND> fallbackWallpapers;
     std::vector<HWND> widgets;
     std::vector<HWND> searches;
     for (const auto& surface : known) {
@@ -344,12 +375,21 @@ void DesktopShellHost::RepairRoleOrder(HWND parent) const noexcept {
             continue;
         }
         PrepareSurface(surface.window, surface.role != DesktopSurfaceRole::Widget, nullptr);
-        (surface.role == DesktopSurfaceRole::Widget ? widgets : wallpapers).push_back(surface.window);
+        if (surface.role == DesktopSurfaceRole::Widget) {
+            widgets.push_back(surface.window);
+        } else if (IsWindowClass(surface.window, kWallpaperHostClass)) {
+            fallbackWallpapers.push_back(surface.window);
+        } else {
+            wallpapers.push_back(surface.window);
+        }
     }
 
     if (raised) {
-        // Top -> bottom: search (topmost) -> widgets (interactive) -> desktop icons -> wallpapers -> WorkerW.
+        // Top -> bottom: search (topmost) -> widgets (interactive) -> desktop icons -> web wallpapers -> fallback host -> WorkerW.
         for (HWND window : wallpapers) {
+            SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+        for (HWND window : fallbackWallpapers) {
             SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
         RepairRaisedDesktopWorkerOrder();
@@ -366,6 +406,10 @@ void DesktopShellHost::RepairRoleOrder(HWND parent) const noexcept {
     } else {
         HWND insertAfter = HWND_BOTTOM;
         for (HWND window : wallpapers) {
+            SetWindowPos(window, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            insertAfter = window;
+        }
+        for (HWND window : fallbackWallpapers) {
             SetWindowPos(window, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             insertAfter = window;
         }

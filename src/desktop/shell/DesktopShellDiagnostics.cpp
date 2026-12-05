@@ -20,7 +20,8 @@ bool IsKnownWallpaperSurface(HWND window) noexcept {
     wchar_t className[160]{};
     if (GetClassNameW(window, className, static_cast<int>(std::size(className))) <= 0) return false;
     return _wcsicmp(className, L"WhaleDesK.Native.WallpaperHost") == 0 ||
-           _wcsicmp(className, L"WhaleDesK.Native.WebWallpaperHost") == 0;
+           _wcsicmp(className, L"WhaleDesK.Native.WebWallpaperHost") == 0 ||
+           _wcsicmp(className, L"WhaleDesK.Native.WebSurfaceChild") == 0;
 }
 
 bool LegacyRoleOrderValid(HWND surface, DesktopSurfaceRole role) noexcept {

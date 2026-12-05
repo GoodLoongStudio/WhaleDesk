@@ -261,6 +261,39 @@ bool PersistMonitorWeb(const WallpaperLibraryItem& item, const std::wstring& tar
     return ok;
 }
 
+HWND FindWallpaperHostWindow(DesktopShellHost& shellHost) {
+    if (const HWND topLevel = FindWindowW(kWallpaperHostClass, nullptr)) return topLevel;
+
+    std::wstring ignored;
+    if (shellHost.EnsureCurrent(&ignored)) {
+        if (const HWND parent = shellHost.SurfaceParent()) {
+            if (const HWND direct = FindWindowExW(parent, nullptr, kWallpaperHostClass, nullptr))
+                return direct;
+        }
+    }
+
+    struct SearchState {
+        HWND found{};
+    } state;
+    EnumWindows([](HWND top, LPARAM raw) -> BOOL {
+        auto* out = reinterpret_cast<SearchState*>(raw);
+        if (DesktopShellHost::IsWindowClass(top, kWallpaperHostClass)) {
+            out->found = top;
+            return FALSE;
+        }
+        EnumChildWindows(top, [](HWND child, LPARAM childRaw) -> BOOL {
+            auto* inner = reinterpret_cast<SearchState*>(childRaw);
+            if (DesktopShellHost::IsWindowClass(child, kWallpaperHostClass)) {
+                inner->found = child;
+                return FALSE;
+            }
+            return TRUE;
+        }, raw);
+        return out->found ? FALSE : TRUE;
+    }, reinterpret_cast<LPARAM>(&state));
+    return state.found;
+}
+
 } // namespace
 
 struct WallpaperWebRuntimeCoordinator::Impl {
@@ -386,7 +419,8 @@ struct WallpaperWebRuntimeCoordinator::Impl {
         };
 
         while (!stopToken.stop_requested()) {
-            const HWND currentHost = FindWindowW(kWallpaperHostClass, nullptr);
+            const HWND currentHost =
+                scope == WallpaperWebRuntimeScope::WebWallpaper ? FindWallpaperHostWindow(shellHost) : nullptr;
             HWND currentSurfaceParent = nullptr;
             std::wstring shellError;
 
