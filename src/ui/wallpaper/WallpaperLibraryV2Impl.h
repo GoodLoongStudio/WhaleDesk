@@ -340,6 +340,7 @@ struct WallpaperLibraryWindow::Impl {
     std::vector<WallpaperLibraryTarget> targets;
     std::vector<std::wstring> targetIds;
     std::vector<WallpaperLibraryItem> visibleWallpapers;
+    std::vector<std::wstring> skippedLibraryRows;
     std::vector<DesktopWidget> visibleWidgets;
     desktop::WidgetRuntimeHealth widgetHealth;
     desktop::DesktopWidgetController widgetController;
