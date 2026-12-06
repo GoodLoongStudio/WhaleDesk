@@ -15,7 +15,9 @@
 #include "whaledesk/SceneWallpaperPainter.h"
 #include "whaledesk/VideoWallpaperPlayer.h"
 #include "whaledesk/VideoWallpaperSet.h"
+#include "whaledesk/AutomationUiAdapter.h"
 #include "whaledesk/WallpaperAutomation.h"
+#define WallpaperAutomationStore AutomationUiAdapter
 #include "whaledesk/WallpaperAutomationWindow.h"
 #include "whaledesk/WallpaperIndependentLayout.h"
 #include "whaledesk/WallpaperLibrary.h"
@@ -383,7 +385,6 @@ void SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode mode, const std
 
 } // namespace whaledesk::wallpaper::legacy
 
-#define WallpaperAutomationStore AutomationUiAdapter
 #define GetPrivateProfileIntW WhaleDesKGetPrivateProfileIntW
 #define GetPrivateProfileStringW WhaleDesKGetPrivateProfileStringW
 #define WritePrivateProfileStringW WhaleDesKWritePrivateProfileStringW
