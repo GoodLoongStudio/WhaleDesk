@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cwchar>
 #include <cwctype>
+#include <initializer_list>
 #include <mutex>
 #include <system_error>
 #include <utility>
@@ -65,7 +66,7 @@ std::wstring WindowTitle(HWND hwnd) {
     return result;
 }
 
-std::wstring WindowExecutable(HWND hwnd) {
+std::wstring WindowFullImagePath(HWND hwnd) {
     DWORD processId = 0;
     GetWindowThreadProcessId(hwnd, &processId);
     if (processId == 0 || processId == GetCurrentProcessId()) return {};
@@ -79,7 +80,44 @@ std::wstring WindowExecutable(HWND hwnd) {
         result.assign(buffer.data(), size);
     }
     CloseHandle(process);
-    return WallpaperApplicationRules::NormalizeExecutable(std::move(result));
+    std::replace(result.begin(), result.end(), L'/', L'\\');
+    return Lower(std::move(result));
+}
+
+bool EndsWith(std::wstring_view text, std::wstring_view suffix) {
+    return text.size() >= suffix.size() &&
+           text.substr(text.size() - suffix.size()) == suffix;
+}
+
+bool ContainsAny(std::wstring_view haystack, std::initializer_list<const wchar_t*> needles) {
+    for (const wchar_t* needle : needles) {
+        if (haystack.find(needle) != std::wstring_view::npos) return true;
+    }
+    return false;
+}
+
+bool IsLikelyRunningGame(std::wstring_view fullPathLower, std::wstring_view exeLower) {
+    if (exeLower.empty()) return false;
+    static constexpr const wchar_t* kKnownGameExes[] = {
+        L"dota2.exe", L"cs2.exe", L"csgo.exe", L"yuanshen.exe", L"genshinimpact.exe",
+        L"starrail.exe", L"zenlesszonezero.exe", L"wutheringwaves.exe", L"naraka_bladepoint.exe",
+        L"tslgame.exe", L"r5apex.exe", L"overwatch.exe", L"leagueoflegends.exe",
+        L"eldenring.exe", L"cyberpunk2077.exe", L"gta5.exe", L"rdr2.exe",
+        L"forzahorizon5.exe", L"helldivers2.exe", L"pathofexile_x64.exe", L"pathofexile2_x64.exe",
+        L"wow.exe", L"ffxiv_dx11.exe", L"minecraft.exe", L"pubg.exe",
+    };
+    for (const wchar_t* known : kKnownGameExes) {
+        if (exeLower == known) return true;
+    }
+    if (EndsWith(exeLower, L"-win64-shipping.exe")) return true;
+
+    if (ContainsAny(exeLower, {L"crash", L"launcher", L"updater", L"redist", L"webhelper",
+                               L"webview", L"uninstall", L"setup", L"overlay", L"bootstrap"})) {
+        return false;
+    }
+    return ContainsAny(fullPathLower, {L"\\steamapps\\common\\", L"\\epic games\\", L"\\riot games\\",
+                                       L"\\wegameapps\\", L"\\ubisoft game launcher\\games\\",
+                                       L"\\ea games\\"});
 }
 
 bool IsFullscreenWindow(HWND hwnd) {
@@ -113,6 +151,7 @@ bool TriggerMatches(ApplicationRuleTrigger trigger, HWND hwnd, HWND foreground) 
 
 struct WindowCandidate {
     HWND hwnd{};
+    std::wstring fullPath;
     std::wstring executable;
     std::wstring title;
 };
@@ -133,9 +172,10 @@ std::vector<WindowCandidate> EnumerateCandidateWindows(HWND wallpaperWindow, HWN
         const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         if ((exStyle & WS_EX_TOOLWINDOW) != 0) return TRUE;
 
-        std::wstring executable = WindowExecutable(hwnd);
+        std::wstring fullPath = WindowFullImagePath(hwnd);
+        std::wstring executable = WallpaperApplicationRules::NormalizeExecutable(fullPath);
         if (executable.empty()) return TRUE;
-        context->windows.push_back(WindowCandidate{hwnd, std::move(executable), WindowTitle(hwnd)});
+        context->windows.push_back(WindowCandidate{hwnd, std::move(fullPath), std::move(executable), WindowTitle(hwnd)});
         return TRUE;
     }, reinterpret_cast<LPARAM>(&context));
     return context.windows;
@@ -271,7 +311,6 @@ const fs::path& WallpaperApplicationRules::StoragePath() const noexcept { return
 
 ApplicationRuleMatch WallpaperApplicationRules::Evaluate(HWND wallpaperWindow, HWND settingsWindow) const {
     ApplicationRuleMatch best;
-    if (items_.empty()) return best;
     const HWND foreground = GetForegroundWindow();
     const auto windows = EnumerateCandidateWindows(wallpaperWindow, settingsWindow);
 
@@ -291,6 +330,24 @@ ApplicationRuleMatch WallpaperApplicationRules::Evaluate(HWND wallpaperWindow, H
             candidate.priority = rule.priority;
             candidate.window = window.hwnd;
             if (BetterMatch(candidate, best)) best = std::move(candidate);
+        }
+    }
+
+    if (!best.matched) {
+        // 内置兜底：即使游戏处于无边框窗口化或后台挂起（非全屏），只要在运行即自动暂停壁纸与组件；
+        // 用户在 rules.ini 里添加任意同进程规则（默认优先级 >= 100）均可覆盖此内置兜底。
+        for (const auto& window : windows) {
+            if (!IsLikelyRunningGame(window.fullPath, window.executable)) continue;
+            best.matched = true;
+            best.ruleId = L"builtin:game-running";
+            best.executable = window.executable;
+            best.displayName = L"游戏运行自动暂停";
+            best.windowTitle = window.title;
+            best.trigger = ApplicationRuleTrigger::Running;
+            best.action = PerformanceAction::Pause;
+            best.priority = 50;
+            best.window = window.hwnd;
+            break;
         }
     }
     return best;
@@ -381,6 +438,10 @@ bool WallpaperApplicationRules::SelfTest() {
          game->trigger == ApplicationRuleTrigger::Fullscreen && game->priority == 250;
     ok = ok && NormalizeExecutable(L"D:\\Apps\\FOO.Exe") == L"foo.exe";
     ok = ok && ParseTrigger(L"MAXIMIZED") == ApplicationRuleTrigger::Maximized;
+    ok = ok && IsLikelyRunningGame(L"d:\\steamlibrary\\steamapps\\common\\dota 2 beta\\game\\bin\\win64\\dota2.exe", L"dota2.exe");
+    ok = ok && IsLikelyRunningGame(L"d:\\games\\palworld-win64-shipping.exe", L"palworld-win64-shipping.exe");
+    ok = ok && !IsLikelyRunningGame(L"c:\\program files (x86)\\steam\\steamwebhelper.exe", L"steamwebhelper.exe");
+    ok = ok && !IsLikelyRunningGame(L"c:\\program files\\google\\chrome\\application\\chrome.exe", L"chrome.exe");
     ok = ok && loaded.Remove(L"paint", &error) && loaded.Items().size() == 1;
 
     fs::remove_all(root, ec);
