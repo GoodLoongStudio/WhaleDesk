@@ -16,6 +16,7 @@
 #include "whaledesk/TimeProviderSnapshot.h"
 #include "whaledesk/WidgetSettings.h"
 #include "whaledesk/WidgetVisualStateRules.h"
+#include "whaledesk/SystemTelemetryFormat.h"
 
 #include <cstdio>
 #include <string>
@@ -647,6 +648,37 @@ int wmain() {
     settingError.clear();
     Check(webUrl && !NormalizeWidgetSettingValue(*webUrl, L"https://example.com", &settingError).empty() &&
               settingError.empty(), "网页设置接受 https://。");
+
+    // 系统监控卡片遥测格式化与环形缓冲不变式:品牌清洗/单位格式化/历史滑窗/CPU 增量计算。
+    Check(telemetry_detail::ShortenHardwareBrand(L"13th Gen Intel(R) Core(TM) i7-13700K CPU @ 3.40GHz") == L"i7-13700K",
+          "Intel CPU 型号清洗去掉冗余前后缀。");
+    Check(telemetry_detail::ShortenHardwareBrand(L"NVIDIA GeForce RTX 4070 SUPER") == L"RTX 4070 SUPER",
+          "GPU 型号清洗保留核心代号。");
+    Check(telemetry_detail::FormatGigabytes(3.24f) == L"3.2" &&
+              telemetry_detail::FormatGigabytes(128.4f) == L"128",
+          "GB 数值按量级选小数位。");
+    Check(telemetry_detail::FormatByteRate(512.0f) == L"512B/s" &&
+              telemetry_detail::FormatByteRate(2048.0f) == L"2.0K/s" &&
+              telemetry_detail::FormatByteRate(5.5f * 1024.0f * 1024.0f) == L"5.5M/s",
+          "网速单位随速率自适应切换 B/K/M。");
+    Check(telemetry_detail::FormatUptimeShort(3661ULL) == L"01:01:01" &&
+              telemetry_detail::FormatUptimeShort(90061ULL) == L"1d 01:01",
+          "运行时长跨天格式化正确。");
+
+    std::array<float, kTelemetryHistoryCapacity> ring{};
+    std::size_t ringCount = 0;
+    for (int i = 0; i < 30; ++i) {
+        telemetry_detail::PushHistorySample(ring, ringCount, static_cast<float>(i * 4));
+    }
+    Check(ringCount == kTelemetryHistoryCapacity && ring[0] == 24.0f && ring[kTelemetryHistoryCapacity - 1] == 100.0f,
+          "遥测历史环形窗按容量滑动并钳位到 100%。");
+
+    float cpuPct = -1.0f;
+    Check(telemetry_detail::ComputeCpuDeltaPercent(100, 200, 300, 150, 250, 350, &cpuPct) &&
+              cpuPct > 49.0f && cpuPct < 51.0f,
+          "CPU 增量占比按 busy/(kernel+user) 计算正确。");
+    Check(!telemetry_detail::ComputeCpuDeltaPercent(200, 200, 200, 100, 200, 200, &cpuPct),
+          "计数器回绕或倒退被安全拒绝。");
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

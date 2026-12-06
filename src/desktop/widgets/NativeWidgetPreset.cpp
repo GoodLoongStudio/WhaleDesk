@@ -38,7 +38,7 @@ constexpr std::array<NativeWidgetDefinition, 11> kDefinitions{{
     {NativeWidgetPreset::WeatherGlass, L"native:weather-glass", L"玻璃天气", 0.28f, 0.28f, 0},
     {NativeWidgetPreset::CalendarMonth, L"native:calendar", L"日历", 0.26f, 0.34f, 60000},
     {NativeWidgetPreset::BatteryStatus, L"native:battery", L"系统电池", 0.22f, 0.20f, 15000},
-    {NativeWidgetPreset::SystemMeter, L"native:system-meter", L"系统监控", 0.26f, 0.22f, 2000},
+    {NativeWidgetPreset::SystemMeter, L"native:system-meter", L"系统监控", 0.26f, 0.24f, 1000},
     {NativeWidgetPreset::DeskPet, L"native:desk-pet", L"桌面宠物", 0.16f, 0.24f, 1000},
     {NativeWidgetPreset::NowPlaying, L"native:now-playing", L"正在播放", 0.28f, 0.18f, 2000},
     {NativeWidgetPreset::StockQuote, L"native:stock-quote", L"股票行情", 0.24f, 0.20f, 60000},

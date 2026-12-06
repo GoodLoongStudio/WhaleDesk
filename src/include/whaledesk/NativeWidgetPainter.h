@@ -22,6 +22,7 @@
 // WPRO-02:painter 的颜色/圆角/字体族一律读主题令牌表,不再写死字面量;
 // 长文本断行走 WidgetTextOverflowPolicy 的 WrapText(见 TextWrapped)。
 #include "whaledesk/NativeWidgetThemeTokens.h"
+#include "whaledesk/SystemTelemetrySampler.h"
 #include "whaledesk/WidgetTextOverflowPolicy.h"
 
 namespace whaledesk::wallpaper {
@@ -42,6 +43,8 @@ struct NativeWidgetPaintContext {
     // 时钟卡片自己的设置。默认值与旧版逐位一致:24 小时、不显示秒。
     bool clock24Hour{true};
     bool clockShowSeconds{};
+    // 系统监控卡片设置:是否将物理内存放在主视图首位(默认 false = CPU 在前)。
+    bool systemPrimaryMemory{false};
     // 常用参数模板。默认值都是“与旧版零差异”,所以未设置时不改变任何像素。
     // cornerRadiusDesign 为负表示用预设自己的圆角基数。
     float cornerRadiusDesign{-1.0f};
@@ -699,65 +702,435 @@ void PaintBatteryStatus(const NativeWidgetPaintContext& ctx) {
          DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 20.0f * s, ctx.height - 36.0f * s, ctx.width - 40.0f * s, 22.0f * s);
 }
 
-float SampleCpuPercent() {
-    static ULONGLONG lastIdle = 0;
-    static ULONGLONG lastKernel = 0;
-    static ULONGLONG lastUser = 0;
-    FILETIME idle{}, kernel{}, user{};
-    if (!GetSystemTimes(&idle, &kernel, &user)) return -1.0f;
-    auto as64 = [](const FILETIME& time) {
-        ULARGE_INTEGER value{};
-        value.LowPart = time.dwLowDateTime;
-        value.HighPart = time.dwHighDateTime;
-        return value.QuadPart;
-    };
-    const ULONGLONG idleNow = as64(idle);
-    const ULONGLONG kernelNow = as64(kernel);
-    const ULONGLONG userNow = as64(user);
-    float percent = -1.0f;
-    if (lastKernel != 0) {
-        const ULONGLONG idleDelta = idleNow - lastIdle;
-        const ULONGLONG total = (kernelNow - lastKernel) + (userNow - lastUser);
-        if (total > 0) percent = static_cast<float>(total - idleDelta) * 100.0f / static_cast<float>(total);
+D2D1_COLOR_F SystemLoadAccent(float percent, D2D1_COLOR_F baseAccent) {
+    if (percent >= 85.0f) return D2D1::ColorF(0.98f, 0.36f, 0.44f, 1.0f);
+    if (percent >= 65.0f) return D2D1::ColorF(0.98f, 0.74f, 0.24f, 1.0f);
+    return baseAccent;
+}
+
+const wchar_t* SystemLoadLabel(bool available, float percent) {
+    if (!available) return L"采样中";
+    if (percent >= 85.0f) return L"高负载";
+    if (percent >= 65.0f) return L"中等";
+    return L"流畅";
+}
+
+void DrawSparklineArea(
+    ID2D1RenderTarget* target,
+    const D2D1_RECT_F& area,
+    const std::array<float, ::whaledesk::desktop::kTelemetryHistoryCapacity>& samples,
+    std::size_t count,
+    D2D1_COLOR_F lineColor,
+    float surfaceOpacity,
+    float s) {
+    if (!target) return;
+    const float w = area.right - area.left;
+    const float h = area.bottom - area.top;
+    if (w <= 4.0f || h <= 4.0f) return;
+
+    auto gridBrush = Brush(target, 0.76f, 0.90f, 1.0f, 0.09f * (0.35f + 0.65f * surfaceOpacity));
+    if (gridBrush) {
+        const float midY = area.top + h * 0.50f;
+        target->DrawLine(D2D1::Point2F(area.left, midY), D2D1::Point2F(area.right, midY),
+                         gridBrush.Get(), (std::max)(0.8f, 0.8f * s));
+        target->DrawLine(D2D1::Point2F(area.left, area.bottom), D2D1::Point2F(area.right, area.bottom),
+                         gridBrush.Get(), (std::max)(0.8f, 0.8f * s));
     }
-    lastIdle = idleNow;
-    lastKernel = kernelNow;
-    lastUser = userNow;
-    return percent;
+
+    if (count < 2) {
+        auto baseBrush = Brush(target, lineColor.r, lineColor.g, lineColor.b, 0.45f);
+        if (baseBrush) {
+            target->DrawLine(D2D1::Point2F(area.left, area.bottom - 1.5f * s),
+                             D2D1::Point2F(area.right, area.bottom - 1.5f * s),
+                             baseBrush.Get(), (std::max)(1.2f, 1.4f * s));
+        }
+        return;
+    }
+
+    ComPtr<ID2D1Factory> factory;
+    target->GetFactory(factory.GetAddressOf());
+    if (!factory) return;
+
+    const std::size_t clampedCount = (std::min)(count, samples.size());
+    const float denom = static_cast<float>(clampedCount - 1);
+    auto pointAt = [&](std::size_t idx) -> D2D1_POINT_2F {
+        const float x = area.left + (static_cast<float>(idx) / denom) * w;
+        const float pct = std::clamp(samples[idx], 0.0f, 100.0f);
+        const float y = area.bottom - (pct / 100.0f) * (h - 3.0f * s) - 1.5f * s;
+        return D2D1::Point2F(x, std::clamp(y, area.top, area.bottom));
+    };
+
+    const D2D1_POINT_2F firstPt = pointAt(0);
+    D2D1_POINT_2F lastPt = firstPt;
+
+    ComPtr<ID2D1PathGeometry> fillGeo;
+    if (SUCCEEDED(factory->CreatePathGeometry(fillGeo.GetAddressOf()))) {
+        ComPtr<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(fillGeo->Open(sink.GetAddressOf()))) {
+            sink->BeginFigure(D2D1::Point2F(firstPt.x, area.bottom), D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(firstPt);
+            for (std::size_t i = 1; i < clampedCount; ++i) {
+                lastPt = pointAt(i);
+                sink->AddLine(lastPt);
+            }
+            sink->AddLine(D2D1::Point2F(lastPt.x, area.bottom));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+        }
+    }
+
+    ComPtr<ID2D1PathGeometry> lineGeo;
+    if (SUCCEEDED(factory->CreatePathGeometry(lineGeo.GetAddressOf()))) {
+        ComPtr<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(lineGeo->Open(sink.GetAddressOf()))) {
+            sink->BeginFigure(firstPt, D2D1_FIGURE_BEGIN_HOLLOW);
+            for (std::size_t i = 1; i < clampedCount; ++i) {
+                sink->AddLine(pointAt(i));
+            }
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink->Close();
+        }
+    }
+
+    const float fillScale = 0.35f + 0.65f * surfaceOpacity;
+    auto areaBrush = LinearBrush(
+        target,
+        D2D1::Point2F(area.left, area.top),
+        D2D1::Point2F(area.left, area.bottom),
+        {{{0.0f, D2D1::ColorF(lineColor.r, lineColor.g, lineColor.b, 0.36f * fillScale)},
+          {0.65f, D2D1::ColorF(lineColor.r, lineColor.g, lineColor.b, 0.14f * fillScale)},
+          {1.0f, D2D1::ColorF(lineColor.r, lineColor.g, lineColor.b, 0.01f)}}});
+    if (fillGeo && areaBrush) target->FillGeometry(fillGeo.Get(), areaBrush.Get());
+
+    auto strokeBrush = Brush(target, lineColor.r, lineColor.g, lineColor.b, 0.96f);
+    if (lineGeo && strokeBrush) {
+        target->DrawGeometry(lineGeo.Get(), strokeBrush.Get(), (std::max)(1.4f, 1.9f * s));
+    }
+
+    auto haloBrush = Brush(target, lineColor.r, lineColor.g, lineColor.b, 0.28f);
+    Circle(target, haloBrush.Get(), lastPt.x, lastPt.y, 4.6f * s);
+    Circle(target, strokeBrush.Get(), lastPt.x, lastPt.y, 2.3f * s);
+}
+
+void DrawSystemHeroCard(
+    const NativeWidgetPaintContext& ctx,
+    const D2D1_RECT_F& rect,
+    const wchar_t* title,
+    bool available,
+    float percent,
+    const std::wstring& subLabel,
+    const std::array<float, ::whaledesk::desktop::kTelemetryHistoryCapacity>& history,
+    std::size_t historyCount,
+    D2D1_COLOR_F baseAccent,
+    bool isPrimary,
+    float opacity,
+    float s) {
+    const D2D1_COLOR_F accent = available ? SystemLoadAccent(percent, baseAccent) : baseAccent;
+    const float cardFillAlpha = (isPrimary ? 0.075f : 0.050f) * opacity;
+    const float cardStrokeAlpha = (isPrimary ? 0.24f : 0.11f) * opacity;
+    auto cardFill = Brush(ctx.target, 0.92f, 0.96f, 1.0f, cardFillAlpha);
+    auto cardBorder = Brush(ctx.target, accent.r, accent.g, accent.b, cardStrokeAlpha);
+    RoundRect(ctx.target, cardFill.Get(), cardBorder.Get(), rect, 12.0f * s,
+              isPrimary ? (std::max)(1.0f, 1.15f * s) : (std::max)(0.8f, 0.9f * s));
+
+    const float padX = 11.0f * s;
+    const float padTop = 8.0f * s;
+    const float cardW = rect.right - rect.left;
+    const float cardH = rect.bottom - rect.top;
+
+    auto titleBrush = Brush(ctx.target, 0.78f, 0.87f, 0.98f, 0.86f);
+    auto whiteBrush = Brush(ctx.target, 0.97f, 0.99f, 1.0f, 0.98f);
+    auto mutedBrush = Brush(ctx.target, 0.66f, 0.77f, 0.92f, 0.82f);
+
+    const float badgeW = (std::min)(50.0f * s, cardW * 0.34f);
+    const float badgeH = 16.0f * s;
+    const D2D1_RECT_F badgeRect{
+        rect.right - padX - badgeW,
+        rect.top + padTop,
+        rect.right - padX,
+        rect.top + padTop + badgeH};
+    auto badgeFill = Brush(ctx.target, accent.r, accent.g, accent.b, 0.18f * (0.4f + 0.6f * opacity));
+    auto badgeTextBrush = Brush(ctx.target, accent.r, accent.g, accent.b, 0.98f);
+    RoundRect(ctx.target, badgeFill.Get(), nullptr, badgeRect, badgeH * 0.5f, 0.0f);
+    Text(ctx.target, ctx.dwrite, SystemLoadLabel(available, percent),
+         NativeWidgetTextSize(9.5f, s, 8.5f, 15.0f), DWRITE_FONT_WEIGHT_SEMI_BOLD,
+         badgeTextBrush.Get(), badgeRect.left, badgeRect.top + 1.0f * s, badgeW, badgeH,
+         DWRITE_TEXT_ALIGNMENT_CENTER);
+
+    Text(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(11.5f, s, 10.0f, 18.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, titleBrush.Get(),
+         rect.left + padX, rect.top + padTop, (std::max)(20.0f, cardW - padX * 2.0f - badgeW - 4.0f * s),
+         18.0f * s);
+
+    wchar_t valueBuf[24]{L"--"};
+    if (available) {
+        swprintf_s(valueBuf, L"%d%%", static_cast<int>(percent + 0.5f));
+    }
+    const float valueSize = NativeWidgetTextSize(26.0f, s, 17.0f, 44.0f);
+    const float valueY = rect.top + padTop + 17.0f * s;
+    Text(ctx.target, ctx.dwrite, valueBuf, valueSize, DWRITE_FONT_WEIGHT_BOLD,
+         available ? whiteBrush.Get() : mutedBrush.Get(),
+         rect.left + padX, valueY, cardW - padX * 2.0f, valueSize + 4.0f * s);
+
+    const float subSize = NativeWidgetTextSize(10.5f, s, 9.0f, 16.0f);
+    const float subY = valueY + valueSize * 1.06f;
+    TextWrapped(ctx.target, ctx.dwrite, subLabel, subSize, DWRITE_FONT_WEIGHT_NORMAL,
+                mutedBrush.Get(), rect.left + padX, subY, cardW - padX * 2.0f, subSize * 1.35f, 1);
+
+    const float chartTop = subY + subSize * 1.35f + 4.0f * s;
+    const float chartBottom = rect.bottom - 8.0f * s;
+    if (chartBottom - chartTop >= 12.0f * s && cardH >= 64.0f * s) {
+        DrawSparklineArea(
+            ctx.target,
+            D2D1::RectF(rect.left + padX, chartTop, rect.right - padX, chartBottom),
+            history, historyCount, accent, opacity, s);
+    }
+}
+
+void DrawTelemetryStripRow(
+    const NativeWidgetPaintContext& ctx,
+    float left,
+    float top,
+    float width,
+    float rowH,
+    const std::wstring& label,
+    const std::wstring& rightText,
+    bool hasValue,
+    float percent,
+    D2D1_COLOR_F accent,
+    float opacity,
+    float s) {
+    if (width <= 40.0f || rowH <= 8.0f) return;
+    const float fontSize = NativeWidgetTextSize(11.0f, s, 9.5f, 17.0f);
+    const float labelW = (std::min)(width * 0.34f, 128.0f * s);
+    const float valueW = (std::min)(width * 0.36f, 136.0f * s);
+    const float trackGap = 8.0f * s;
+    const float trackLeft = left + labelW + trackGap;
+    const float trackRight = left + width - valueW - trackGap;
+
+    auto labelBrush = Brush(ctx.target, 0.78f, 0.87f, 0.98f, 0.88f);
+    auto valueBrush = Brush(ctx.target, 0.95f, 0.98f, 1.0f, hasValue ? 0.95f : 0.58f);
+    const float textY = top + (std::max)(0.0f, (rowH - fontSize * 1.25f) * 0.5f);
+
+    TextWrapped(ctx.target, ctx.dwrite, label, fontSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                labelBrush.Get(), left, textY, labelW, fontSize * 1.35f, 1);
+    TextWrapped(ctx.target, ctx.dwrite, rightText, fontSize, DWRITE_FONT_WEIGHT_NORMAL,
+                valueBrush.Get(), left + width - valueW, textY, valueW, fontSize * 1.35f, 1,
+                DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    if (trackRight - trackLeft >= 24.0f * s) {
+        const float barH = 5.0f * s;
+        const float barTop = top + (rowH - barH) * 0.5f;
+        const D2D1_RECT_F trackRect{trackLeft, barTop, trackRight, barTop + barH};
+        auto trackBrush = Brush(ctx.target, 0.85f, 0.93f, 1.0f, 0.11f * (0.35f + 0.65f * opacity));
+        RoundRect(ctx.target, trackBrush.Get(), nullptr, trackRect, barH * 0.5f, 0.0f);
+        if (hasValue && percent > 0.0f) {
+            const float fillW = (std::max)(barH, (trackRight - trackLeft) * std::clamp(percent, 0.0f, 100.0f) / 100.0f);
+            auto barBrush = LinearBrush(
+                ctx.target,
+                D2D1::Point2F(trackLeft, barTop),
+                D2D1::Point2F(trackLeft + fillW, barTop),
+                {{{0.0f, D2D1::ColorF(accent.r * 0.72f, accent.g * 0.82f, accent.b, 0.90f)},
+                  {0.55f, D2D1::ColorF(accent.r, accent.g, accent.b, 0.96f)},
+                  {1.0f, D2D1::ColorF((std::min)(1.0f, accent.r + 0.18f), (std::min)(1.0f, accent.g + 0.14f), (std::min)(1.0f, accent.b + 0.14f), 1.0f)}}});
+            RoundRect(ctx.target, barBrush.Get(), nullptr,
+                      D2D1::RectF(trackLeft, barTop, (std::min)(trackRight, trackLeft + fillW), barTop + barH),
+                      barH * 0.5f, 0.0f);
+        }
+    }
 }
 
 void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::SystemMeter, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::SystemMeter, ctx.width, ctx.height);
-    DrawGlassCardBase(ctx,
-        D2D1::ColorF(0.18f, 0.16f, 0.36f, 0.96f),
-        D2D1::ColorF(0.28f, 0.20f, 0.52f, 0.94f),
-        D2D1::ColorF(0.10f, 0.08f, 0.22f, 0.97f), radius, s);
-    MEMORYSTATUSEX memory{};
-    memory.dwLength = sizeof(memory);
-    const bool hasMemory = GlobalMemoryStatusEx(&memory) != FALSE;
-    const float cpu = SampleCpuPercent();
-    auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.98f);
-    auto muted = Brush(ctx.target, 0.84f, 0.80f, 1.0f, 0.82f);
-    auto bar = Brush(ctx.target, 0.62f, 0.78f, 1.0f, 0.92f);
-    auto track = Brush(ctx.target, 1.0f, 1.0f, 1.0f, 0.12f);
-    Text(ctx.target, ctx.dwrite, L"系统监控", NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
-         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 18.0f * s, 14.0f * s, ctx.width - 36.0f * s, 24.0f * s);
-    auto drawMeter = [&](const wchar_t* label, float value, float y) {
-        wchar_t text[32]{L"--"};
-        if (value >= 0.0f) swprintf_s(text, L"%s %d%%", label, static_cast<int>(value + 0.5f));
-        else swprintf_s(text, L"%s --", label);
-        Text(ctx.target, ctx.dwrite, text, NativeWidgetTextSize(15.0f, s, 12.0f, 22.0f),
-             DWRITE_FONT_WEIGHT_NORMAL, white.Get(), 18.0f * s, y, ctx.width - 36.0f * s, 22.0f * s);
-        const D2D1_RECT_F back{18.0f * s, y + 24.0f * s, ctx.width - 18.0f * s, y + 32.0f * s};
-        RoundRect(ctx.target, track.Get(), nullptr, back, 4.0f * s);
-        if (value >= 0.0f) {
-            const float width = (back.right - back.left) * std::clamp(value, 0.0f, 100.0f) / 100.0f;
-            RoundRect(ctx.target, bar.Get(), nullptr, D2D1_RECT_F{back.left, back.top, back.left + width, back.bottom}, 4.0f * s);
+    const float opacity = std::clamp(ctx.glassTint, 0.0f, 1.0f);
+    DrawGlassCardBase(
+        ctx,
+        D2D1::ColorF(0.06f, 0.09f, 0.17f, 0.95f),
+        D2D1::ColorF(0.09f, 0.14f, 0.25f, 0.93f),
+        D2D1::ColorF(0.03f, 0.05f, 0.11f, 0.97f),
+        radius,
+        s);
+
+    if (ctx.showGlow && opacity > 0.01f) {
+        auto cyanGlow = RadialBrush(
+            ctx.target,
+            D2D1::Point2F(ctx.width * 0.22f, ctx.height * 0.24f),
+            ctx.width * 0.42f,
+            ctx.height * 0.48f,
+            D2D1::ColorF(0.14f, 0.76f, 0.96f, 0.18f * opacity),
+            D2D1::ColorF(0.05f, 0.22f, 0.42f, 0.0f));
+        if (cyanGlow) {
+            ctx.target->FillRectangle(D2D1::RectF(1.0f, 1.0f, ctx.width - 1.0f, ctx.height - 1.0f), cyanGlow.Get());
         }
-    };
-    drawMeter(L"CPU", cpu, 48.0f * s);
-    drawMeter(L"内存", hasMemory ? static_cast<float>(memory.dwMemoryLoad) : -1.0f, ctx.height * 0.55f);
+        auto violetGlow = RadialBrush(
+            ctx.target,
+            D2D1::Point2F(ctx.width * 0.82f, ctx.height * 0.78f),
+            ctx.width * 0.38f,
+            ctx.height * 0.44f,
+            D2D1::ColorF(0.42f, 0.48f, 0.98f, 0.16f * opacity),
+            D2D1::ColorF(0.16f, 0.18f, 0.45f, 0.0f));
+        if (violetGlow) {
+            ctx.target->FillRectangle(D2D1::RectF(1.0f, 1.0f, ctx.width - 1.0f, ctx.height - 1.0f), violetGlow.Get());
+        }
+    }
+
+    const ::whaledesk::desktop::SystemTelemetrySnapshot snap =
+        ::whaledesk::desktop::CaptureSystemTelemetrySnapshot();
+
+    const float padX = 16.0f * s;
+    const float padTop = 12.0f * s;
+    const float padBottom = 10.0f * s;
+    const float contentW = (std::max)(40.0f, ctx.width - padX * 2.0f);
+
+    // 顶部栏:实时指示灯 + 标题 + 运行时长
+    const float headerH = 22.0f * s;
+    const float dotX = padX + 5.0f * s;
+    const float dotY = padTop + headerH * 0.48f;
+    auto dotHalo = Brush(ctx.target, 0.20f, 0.90f, 0.96f, 0.26f);
+    auto dotCore = Brush(ctx.target, 0.28f, 0.94f, 0.98f, 0.98f);
+    Circle(ctx.target, dotHalo.Get(), dotX, dotY, 6.2f * s);
+    Circle(ctx.target, dotCore.Get(), dotX, dotY, 3.0f * s);
+
+    auto titleBrush = Brush(ctx.target, 0.96f, 0.985f, 1.0f, 0.98f);
+    auto mutedBrush = Brush(ctx.target, 0.68f, 0.80f, 0.95f, 0.80f);
+    const std::wstring uptimeLabel = L"运行 " + ::whaledesk::desktop::telemetry_detail::FormatUptimeShort(snap.uptimeSeconds);
+    const float rightW = (std::min)(contentW * 0.42f, 118.0f * s);
+    Text(ctx.target, ctx.dwrite, L"本机性能",
+         NativeWidgetTextSize(14.0f, s, 11.0f, 22.0f), DWRITE_FONT_WEIGHT_SEMI_BOLD,
+         titleBrush.Get(), padX + 15.0f * s, padTop + 1.0f * s,
+         (std::max)(40.0f, contentW - rightW - 18.0f * s), headerH);
+    TextWrapped(ctx.target, ctx.dwrite, uptimeLabel,
+                NativeWidgetTextSize(11.0f, s, 9.0f, 16.0f), DWRITE_FONT_WEIGHT_NORMAL,
+                mutedBrush.Get(), padX + contentW - rightW, padTop + 3.0f * s,
+                rightW, headerH, 1, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    // 主体两列双峰卡(CPU / 内存,顺序可由 primaryMetric 设置切换)
+    const float heroTop = padTop + headerH + 6.0f * s;
+    const float remainingH = (std::max)(80.0f * s, ctx.height - heroTop - padBottom);
+    const float minStripsReserve = 62.0f * s;
+    const float heroH = std::clamp(remainingH * 0.54f, 70.0f * s, (std::max)(70.0f * s, remainingH - minStripsReserve));
+    const float colGap = 10.0f * s;
+    const float colW = (std::max)(40.0f, (contentW - colGap) * 0.5f);
+
+    std::wstring cpuSub;
+    if (snap.logicalCores > 0 && !snap.cpuModel.empty()) {
+        cpuSub = std::to_wstring(snap.logicalCores) + L"核 · " + snap.cpuModel;
+    } else if (snap.logicalCores > 0) {
+        cpuSub = std::to_wstring(snap.logicalCores) + L" 逻辑核心";
+    } else {
+        cpuSub = L"处理器负载";
+    }
+
+    std::wstring ramSub = L"物理内存";
+    if (snap.hasMemory) {
+        ramSub = ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.memoryUsedGb) + L" / " +
+                 ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.memoryTotalGb) + L" GB";
+    }
+
+    const D2D1_RECT_F leftRect{padX, heroTop, padX + colW, heroTop + heroH};
+    const D2D1_RECT_F rightRect{padX + colW + colGap, heroTop, padX + contentW, heroTop + heroH};
+    const D2D1_COLOR_F cpuCyan = D2D1::ColorF(0.22f, 0.88f, 0.98f, 1.0f);
+    const D2D1_COLOR_F ramIndigo = D2D1::ColorF(0.52f, 0.64f, 1.0f, 1.0f);
+
+    if (ctx.systemPrimaryMemory) {
+        DrawSystemHeroCard(ctx, leftRect, L"物理内存", snap.hasMemory, snap.memoryPercent, ramSub,
+                           snap.memoryHistory, snap.memoryHistoryCount, ramIndigo, true, opacity, s);
+        DrawSystemHeroCard(ctx, rightRect, L"CPU 负载", snap.hasCpu, snap.cpuPercent, cpuSub,
+                           snap.cpuHistory, snap.cpuHistoryCount, cpuCyan, false, opacity, s);
+    } else {
+        DrawSystemHeroCard(ctx, leftRect, L"CPU 负载", snap.hasCpu, snap.cpuPercent, cpuSub,
+                           snap.cpuHistory, snap.cpuHistoryCount, cpuCyan, true, opacity, s);
+        DrawSystemHeroCard(ctx, rightRect, L"物理内存", snap.hasMemory, snap.memoryPercent, ramSub,
+                           snap.memoryHistory, snap.memoryHistoryCount, ramIndigo, false, opacity, s);
+    }
+
+    // 底部实时明细行(GPU 显存 / 系统盘 / 实时网络)
+    const float stripsTop = heroTop + heroH + 8.0f * s;
+    const float stripsAvail = (std::max)(0.0f, ctx.height - stripsTop - padBottom);
+    const int stripCount = stripsAvail >= 52.0f * s ? 3 : (stripsAvail >= 34.0f * s ? 2 : 1);
+    const float rowH = stripsAvail / static_cast<float>(stripCount);
+
+    std::wstring gpuLabel = L"GPU";
+    if (snap.hasGpu && !snap.gpuName.empty()) gpuLabel = L"GPU · " + snap.gpuName;
+    std::wstring gpuRight = L"不可用";
+    if (snap.hasGpu) {
+        gpuRight = ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.vramUsedGb) + L"/" +
+                   ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.vramTotalGb) + L"G · " +
+                   std::to_wstring(static_cast<int>(snap.vramPercent + 0.5f)) + L"%";
+    }
+    DrawTelemetryStripRow(
+        ctx, padX, stripsTop, contentW, rowH,
+        gpuLabel, gpuRight, snap.hasGpu, snap.vramPercent,
+        D2D1::ColorF(0.66f, 0.52f, 1.0f, 1.0f), opacity, s);
+
+    if (stripCount >= 2) {
+        std::wstring diskLabel = L"磁盘 ";
+        diskLabel.push_back(snap.diskLetter);
+        diskLabel.push_back(L':');
+        std::wstring diskRight = L"--";
+        if (snap.hasDisk) {
+            diskRight = std::to_wstring(static_cast<int>(snap.diskPercent + 0.5f)) + L"% · 剩" +
+                        ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.diskFreeGb) + L"G";
+        }
+        DrawTelemetryStripRow(
+            ctx, padX, stripsTop + rowH, contentW, rowH,
+            diskLabel, diskRight, snap.hasDisk, snap.diskPercent,
+            D2D1::ColorF(0.24f, 0.88f, 0.68f, 1.0f), opacity, s);
+    }
+
+    if (stripCount >= 3) {
+        const float netRowTop = stripsTop + rowH * 2.0f;
+        const float fontSize = NativeWidgetTextSize(11.0f, s, 9.5f, 17.0f);
+        const float textY = netRowTop + (std::max)(0.0f, (rowH - fontSize * 1.25f) * 0.5f);
+        auto netLabelBrush = Brush(ctx.target, 0.78f, 0.87f, 0.98f, 0.88f);
+        auto downBrush = Brush(ctx.target, 0.34f, 0.92f, 0.98f, snap.hasNetwork ? 0.98f : 0.60f);
+        auto upBrush = Brush(ctx.target, 0.72f, 0.66f, 1.0f, snap.hasNetwork ? 0.96f : 0.60f);
+
+        const std::wstring downText =
+            snap.hasNetwork ? (L"\x2193 " + ::whaledesk::desktop::telemetry_detail::FormatByteRate(snap.netDownBytesPerSec))
+                            : L"\x2193 --";
+        const std::wstring upText =
+            snap.hasNetwork ? (L"\x2191 " + ::whaledesk::desktop::telemetry_detail::FormatByteRate(snap.netUpBytesPerSec))
+                            : L"\x2191 --";
+
+        const float netLabelW = (std::min)(contentW * 0.22f, 72.0f * s);
+        const float speedColW = (std::min)(contentW * 0.25f, 92.0f * s);
+        const float upLeft = padX + contentW - speedColW;
+        const float downLeft = upLeft - speedColW - 4.0f * s;
+        const float barLeft = padX + netLabelW + 6.0f * s;
+        const float barRight = downLeft - 8.0f * s;
+
+        TextWrapped(ctx.target, ctx.dwrite, L"网络", fontSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    netLabelBrush.Get(), padX, textY, netLabelW, fontSize * 1.35f, 1);
+        if (barRight - barLeft >= 20.0f * s) {
+            const float barH = 5.0f * s;
+            const float barTop = netRowTop + (rowH - barH) * 0.5f;
+            auto trackBrush = Brush(ctx.target, 0.85f, 0.93f, 1.0f, 0.11f * (0.35f + 0.65f * opacity));
+            RoundRect(ctx.target, trackBrush.Get(), nullptr,
+                      D2D1::RectF(barLeft, barTop, barRight, barTop + barH), barH * 0.5f, 0.0f);
+            if (snap.hasNetwork) {
+                // 对数映射 1 KB/s -> 100 MB/s 到 0..100%,让轻量浏览也有细腻呼吸感。
+                const double totalRate = static_cast<double>(snap.netDownBytesPerSec + snap.netUpBytesPerSec);
+                const float netRatio = totalRate > 1.0
+                    ? std::clamp(static_cast<float>(std::log10(totalRate / 1024.0 + 1.0) / 5.0), 0.04f, 1.0f)
+                    : 0.0f;
+                if (netRatio > 0.0f) {
+                    const float fillW = (std::max)(barH, (barRight - barLeft) * netRatio);
+                    auto barBrush = Brush(ctx.target, 0.28f, 0.88f, 0.96f, 0.92f);
+                    RoundRect(ctx.target, barBrush.Get(), nullptr,
+                              D2D1::RectF(barLeft, barTop, (std::min)(barRight, barLeft + fillW), barTop + barH),
+                              barH * 0.5f, 0.0f);
+                }
+            }
+        }
+        TextWrapped(ctx.target, ctx.dwrite, downText, fontSize, DWRITE_FONT_WEIGHT_NORMAL,
+                    downBrush.Get(), downLeft, textY, speedColW, fontSize * 1.35f, 1,
+                    DWRITE_TEXT_ALIGNMENT_TRAILING);
+        TextWrapped(ctx.target, ctx.dwrite, upText, fontSize, DWRITE_FONT_WEIGHT_NORMAL,
+                    upBrush.Get(), upLeft, textY, speedColW, fontSize * 1.35f, 1,
+                    DWRITE_TEXT_ALIGNMENT_TRAILING);
+    }
 }
 
 void PaintDeskPet(const NativeWidgetPaintContext& ctx) {

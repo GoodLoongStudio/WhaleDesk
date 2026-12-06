@@ -855,6 +855,9 @@ struct NativeWidgetHostApp {
             taskModel = ::whaledesk::desktop::BuildTodayTaskCardModel(
                 taskSnapshot, rows, NowUnixMs());
             context.tasks = &taskModel;
+        } else if (slot.preset == NativeWidgetPreset::SystemMeter) {
+            context.systemPrimaryMemory =
+                widgetSettings.GetString(slot.widgetId, NativeWidgetPreset::SystemMeter, L"primaryMetric") == L"memory";
         }
         if (slot.preset == NativeWidgetPreset::VideoPanel) {
             if (EnsureVideoSurface(slot)) {
@@ -1141,6 +1144,7 @@ struct NativeWidgetHostApp {
     }
 
     bool EnsureClasses() {
+        ::whaledesk::desktop::PrimeSystemTelemetryBaseline();
         WNDCLASSEXW surface{};
         surface.cbSize = sizeof(surface);
         surface.hInstance = instance;
