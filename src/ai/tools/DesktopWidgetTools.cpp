@@ -1,8 +1,8 @@
 #include "whaledesk/DesktopWidgetTools.h"
 
 #include "whaledesk/DesktopControlService.h"
+#include "whaledesk/AppPaths.h"
 #include "whaledesk/JsonStringField.h"
-#include "whaledesk/PerformanceService.h"
 #include "whaledesk/SystemTelemetrySampler.h"
 #include "whaledesk/TodayTaskStore.h"
 
@@ -133,6 +133,16 @@ NativeToolResult WidgetList() {
     return {true, text.str()};
 }
 
+std::wstring ReadIniActionLabel(const fs::path& iniPath, const wchar_t* key, const wchar_t* fallback) {
+    if (iniPath.empty()) return fallback;
+    wchar_t buf[32]{};
+    GetPrivateProfileStringW(L"Wallpaper", key, fallback, buf, static_cast<DWORD>(std::size(buf)), iniPath.c_str());
+    if (_wcsicmp(buf, L"stop") == 0) return L"停止";
+    if (_wcsicmp(buf, L"pause") == 0) return L"暂停";
+    if (_wcsicmp(buf, L"throttle") == 0) return L"降频";
+    return L"继续运行";
+}
+
 NativeToolResult SystemStatusGet() {
     desktop::PrimeSystemTelemetryBaseline();
     const desktop::SystemTelemetrySnapshot snap = desktop::CaptureSystemTelemetrySnapshot();
@@ -141,9 +151,11 @@ NativeToolResult SystemStatusGet() {
     desktop::DesktopState desktopState;
     desktopService.GetState(&desktopState);
 
-    desktop::PerformanceService perfService;
-    wallpaper::PerformanceConfig perfConfig;
-    perfService.GetConfig(&perfConfig);
+    const fs::path stateRoot = paths::EnsureStateRoot();
+    const fs::path wallpaperIni = stateRoot.empty() ? fs::path{} : (stateRoot / L"wallpaper.ini");
+    const std::wstring fsAct = ReadIniActionLabel(wallpaperIni, L"FullscreenAction", L"pause");
+    const std::wstring focusAct = ReadIniActionLabel(wallpaperIni, L"FocusedAction", L"normal");
+    const std::wstring gameAct = ReadIniActionLabel(wallpaperIni, L"GameRunningAction", L"pause");
 
     std::wostringstream out;
     out << L"本机实时状态：";
@@ -177,9 +189,9 @@ NativeToolResult SystemStatusGet() {
     out << L"；运行时长=" << desktop::telemetry_detail::FormatUptimeShort(snap.uptimeSeconds)
         << L"；壁纸=" << (desktopState.enabled ? L"开启" : L"关闭")
         << L"（" << desktopState.scene << L", " << desktopState.fpsCap << L"FPS）"
-        << L"；策略=全屏:" << wallpaper::PerformanceActionDisplayName(perfConfig.fullscreenAction)
-        << L"/聚焦:" << wallpaper::PerformanceActionDisplayName(perfConfig.focusedAction)
-        << L"/游戏:" << wallpaper::PerformanceActionDisplayName(perfConfig.gameRunningAction);
+        << L"；策略=全屏:" << fsAct
+        << L"/聚焦:" << focusAct
+        << L"/游戏:" << gameAct;
     return {true, out.str()};
 }
 
