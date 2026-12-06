@@ -83,6 +83,8 @@ bool IsPerformanceKey(LPCWSTR key) {
              L"ThrottleFps",
              L"FullscreenAction",
              L"MaximizedAction",
+             L"FocusedAction",
+             L"GameRunningAction",
              L"RemoteSessionAction",
              L"BatterySaverAction",
              L"LockedSessionAction",
@@ -118,6 +120,8 @@ std::wstring PerformanceValue(const whaledesk::wallpaper::PerformanceConfig& con
     if (_wcsicmp(key, L"ThrottleFps") == 0) return std::to_wstring(config.throttleFps);
     if (_wcsicmp(key, L"FullscreenAction") == 0) return PerformanceActionKey(config.fullscreenAction);
     if (_wcsicmp(key, L"MaximizedAction") == 0) return PerformanceActionKey(config.maximizedAction);
+    if (_wcsicmp(key, L"FocusedAction") == 0) return PerformanceActionKey(config.focusedAction);
+    if (_wcsicmp(key, L"GameRunningAction") == 0) return PerformanceActionKey(config.gameRunningAction);
     if (_wcsicmp(key, L"RemoteSessionAction") == 0) return PerformanceActionKey(config.remoteSessionAction);
     if (_wcsicmp(key, L"BatterySaverAction") == 0) return PerformanceActionKey(config.batterySaverAction);
     if (_wcsicmp(key, L"LockedSessionAction") == 0) return PerformanceActionKey(config.lockedSessionAction);
@@ -149,6 +153,14 @@ bool ApplyPerformanceValue(whaledesk::wallpaper::PerformanceConfig* config, LPCW
     }
     if (_wcsicmp(key, L"MaximizedAction") == 0) {
         config->maximizedAction = ParsePerformanceAction(value);
+        return true;
+    }
+    if (_wcsicmp(key, L"FocusedAction") == 0) {
+        config->focusedAction = ParsePerformanceAction(value);
+        return true;
+    }
+    if (_wcsicmp(key, L"GameRunningAction") == 0) {
+        config->gameRunningAction = ParsePerformanceAction(value);
         return true;
     }
     if (_wcsicmp(key, L"RemoteSessionAction") == 0) {

@@ -84,34 +84,42 @@ PerformanceSnapshot ApplyApplicationOverride(const PerformanceConfig& config,
                                              HWND foreground) {
     if (!match.matched) return base;
 
+    ApplicationRuleMatch effectiveMatch = match;
+    if (effectiveMatch.ruleId == L"builtin:game-running") {
+        if (config.gameRunningAction == PerformanceAction::Normal) return base;
+        effectiveMatch.action = config.gameRunningAction;
+    }
+
     // Foreground/fullscreen/maximized rules are explicit overrides for the generic
     // foreground-window defaults. A background "running" rule may make policy
     // stricter, but a Running+Continue rule must not accidentally neutralize a
     // different foreground application's fullscreen policy.
-    const bool ownsForeground = SameRootWindow(match.window, foreground);
-    const bool replacesWindowDefaults = match.trigger != ApplicationRuleTrigger::Running || ownsForeground;
+    const bool ownsForeground = SameRootWindow(effectiveMatch.window, foreground);
+    const bool replacesWindowDefaults = effectiveMatch.trigger != ApplicationRuleTrigger::Running || ownsForeground;
 
     PerformanceSnapshot result = base;
     if (replacesWindowDefaults) {
         PerformanceConfig protectedConfig = config;
         protectedConfig.fullscreenAction = PerformanceAction::Normal;
         protectedConfig.maximizedAction = PerformanceAction::Normal;
+        protectedConfig.focusedAction = PerformanceAction::Normal;
         result = ResolvePerformanceSnapshot(protectedConfig,
                                             base.fullscreen, base.maximized,
                                             base.remoteSession, base.batterySaver,
-                                            base.sessionLocked, base.idle);
+                                            base.sessionLocked, base.idle,
+                                            base.focused);
     }
 
     const PerformanceAction protectedAction = result.action;
     const std::wstring protectedReason = result.reason;
-    if (match.action != PerformanceAction::Normal &&
-        static_cast<int>(match.action) > static_cast<int>(result.action)) {
-        result.action = match.action;
+    if (effectiveMatch.action != PerformanceAction::Normal &&
+        static_cast<int>(effectiveMatch.action) > static_cast<int>(result.action)) {
+        result.action = effectiveMatch.action;
     }
     result.targetFps = TargetFpsForAction(config, result.action);
 
-    const std::wstring appReason = ApplicationRuleReason(match);
-    if (static_cast<int>(protectedAction) > static_cast<int>(match.action) && !protectedReason.empty()) {
+    const std::wstring appReason = ApplicationRuleReason(effectiveMatch);
+    if (static_cast<int>(protectedAction) > static_cast<int>(effectiveMatch.action) && !protectedReason.empty()) {
         result.reason = appReason + L"；系统保护：" + protectedReason;
     } else {
         result.reason = appReason;
@@ -169,10 +177,12 @@ PerformanceAction StrongerAction(PerformanceAction a, PerformanceAction b) noexc
 PerformanceSnapshot ResolvePerformanceSnapshot(const PerformanceConfig& config,
                                                bool fullscreen, bool maximized,
                                                bool remoteSession, bool batterySaver,
-                                               bool sessionLocked, bool idle) {
+                                               bool sessionLocked, bool idle,
+                                               bool focused) {
     PerformanceSnapshot snapshot;
     snapshot.fullscreen = fullscreen;
     snapshot.maximized = maximized;
+    snapshot.focused = focused;
     snapshot.remoteSession = remoteSession;
     snapshot.batterySaver = batterySaver;
     snapshot.sessionLocked = sessionLocked;
@@ -181,6 +191,7 @@ PerformanceSnapshot ResolvePerformanceSnapshot(const PerformanceConfig& config,
 
     ApplyRule(snapshot, fullscreen, config.fullscreenAction, L"全屏应用");
     ApplyRule(snapshot, maximized, config.maximizedAction, L"最大化应用");
+    ApplyRule(snapshot, focused, config.focusedAction, L"其他应用聚焦");
     ApplyRule(snapshot, remoteSession, config.remoteSessionAction, L"远程桌面会话");
     ApplyRule(snapshot, batterySaver, config.batterySaverAction, L"Windows 节能模式");
     ApplyRule(snapshot, sessionLocked, config.lockedSessionAction, L"Windows 会话已锁定");
@@ -202,8 +213,10 @@ PerformanceSnapshot WallpaperPerformancePolicy::Evaluate(HWND wallpaperWindow, H
                                                          const PerformanceConfig& config) const {
     bool fullscreen = false;
     bool maximized = false;
+    bool focused = false;
     const HWND foreground = GetForegroundWindow();
     if (!IsIgnoredForeground(foreground, wallpaperWindow, settingsWindow)) {
+        focused = true;
         fullscreen = ForegroundCoversMonitor(foreground);
         maximized = !fullscreen && IsZoomed(foreground) != FALSE;
     }
@@ -212,7 +225,7 @@ PerformanceSnapshot WallpaperPerformancePolicy::Evaluate(HWND wallpaperWindow, H
     const bool batterySaver = BatterySaverEnabled();
     const bool idle = UserIdleFor(config.idleThresholdSeconds);
     const auto base = ResolvePerformanceSnapshot(config, fullscreen, maximized, remoteSession,
-                                                 batterySaver, sessionLocked_, idle);
+                                                 batterySaver, sessionLocked_, idle, focused);
     const auto appMatch = EvaluateCachedApplicationRules(wallpaperWindow, settingsWindow);
     return ApplyApplicationOverride(config, base, appMatch, foreground);
 }
@@ -291,12 +304,17 @@ std::vector<MonitorPerformanceSnapshot> WallpaperPerformancePolicy::EvaluatePerM
     const bool batterySaver = BatterySaverEnabled();
     const bool idle = UserIdleFor(config.idleThresholdSeconds);
     const HWND foreground = GetForegroundWindow();
+    const bool hasActiveForeground = !IsIgnoredForeground(foreground, wallpaperWindow, settingsWindow);
+    const HMONITOR foregroundMonitor =
+        hasActiveForeground ? MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL) : nullptr;
     const auto appMatch = EvaluateCachedApplicationRules(wallpaperWindow, settingsWindow);
 
     results.reserve(monitors.size());
     for (std::size_t i = 0; i < monitors.size(); ++i) {
+        const bool focusedOnMonitor =
+            hasActiveForeground && (foregroundMonitor == monitors[i].handle || obs[i].fullscreen || obs[i].maximized);
         const auto base = ResolvePerformanceSnapshot(
-            config, obs[i].fullscreen, obs[i].maximized, remoteSession, batterySaver, sessionLocked_, idle);
+            config, obs[i].fullscreen, obs[i].maximized, remoteSession, batterySaver, sessionLocked_, idle, focusedOnMonitor);
         PerformanceSnapshot finalSnap = base;
         if (appMatch.matched) {
             const bool ruleOnThisMonitor =
@@ -346,6 +364,27 @@ bool WallpaperPerformancePolicy::SelfTest() noexcept {
     const auto protectedResult = ApplyApplicationOverride(config, protectedBase, continueRule, nullptr);
     if (protectedResult.action != PerformanceAction::Stop || protectedResult.targetFps != 0 ||
         protectedResult.reason.find(L"系统保护") == std::wstring::npos) return false;
+
+    // 其他应用聚焦 + 游戏运行默认动作(Pause / Stop / Normal)校验。
+    PerformanceConfig focusCfg = config;
+    focusCfg.focusedAction = PerformanceAction::Throttle;
+    const auto focusedSnap = ResolvePerformanceSnapshot(focusCfg, false, false, false, false, false, false, true);
+    if (!focusedSnap.focused || focusedSnap.action != PerformanceAction::Throttle || focusedSnap.targetFps != 15) return false;
+
+    ApplicationRuleMatch builtinGame;
+    builtinGame.matched = true;
+    builtinGame.ruleId = L"builtin:game-running";
+    builtinGame.executable = L"dota2.exe";
+    builtinGame.displayName = L"游戏运行自动暂停";
+    builtinGame.trigger = ApplicationRuleTrigger::Running;
+    builtinGame.action = PerformanceAction::Pause;
+    PerformanceConfig stopGameCfg = config;
+    stopGameCfg.gameRunningAction = PerformanceAction::Stop;
+    const auto stopGameRes = ApplyApplicationOverride(stopGameCfg, normal, builtinGame, nullptr);
+    if (stopGameRes.action != PerformanceAction::Stop || stopGameRes.targetFps != 0) return false;
+    stopGameCfg.gameRunningAction = PerformanceAction::Normal;
+    const auto ignoreGameRes = ApplyApplicationOverride(stopGameCfg, normal, builtinGame, nullptr);
+    if (ignoreGameRes.action != PerformanceAction::Normal) return false;
 
     // WE-C2 pure per-monitor check: monitor 2 fullscreen only pauses monitor 2.
     {

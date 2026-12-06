@@ -62,6 +62,8 @@ PerformanceServiceResult PerformanceService::GetConfig(wallpaper::PerformanceCon
         static_cast<int>(GetPrivateProfileIntW(L"Wallpaper", L"ThrottleFps", 15, path.c_str())));
     next.fullscreenAction = wallpaper::ParsePerformanceAction(ReadText(path, L"FullscreenAction", L"pause"));
     next.maximizedAction = wallpaper::ParsePerformanceAction(ReadText(path, L"MaximizedAction", L"throttle"));
+    next.focusedAction = wallpaper::ParsePerformanceAction(ReadText(path, L"FocusedAction", L"normal"));
+    next.gameRunningAction = wallpaper::ParsePerformanceAction(ReadText(path, L"GameRunningAction", L"pause"));
     next.remoteSessionAction = wallpaper::ParsePerformanceAction(ReadText(path, L"RemoteSessionAction", L"throttle"));
     next.batterySaverAction = wallpaper::ParsePerformanceAction(ReadText(path, L"BatterySaverAction", L"throttle"));
     next.lockedSessionAction = wallpaper::ParsePerformanceAction(ReadText(path, L"LockedSessionAction", L"stop"));
@@ -88,6 +90,8 @@ PerformanceServiceResult PerformanceService::SaveConfig(const wallpaper::Perform
     ok = WriteText(path, L"ThrottleFps", std::to_wstring(wallpaper::NormalizeFpsCap(config.throttleFps))) && ok;
     ok = WriteAction(path, L"FullscreenAction", config.fullscreenAction) && ok;
     ok = WriteAction(path, L"MaximizedAction", config.maximizedAction) && ok;
+    ok = WriteAction(path, L"FocusedAction", config.focusedAction) && ok;
+    ok = WriteAction(path, L"GameRunningAction", config.gameRunningAction) && ok;
     ok = WriteAction(path, L"RemoteSessionAction", config.remoteSessionAction) && ok;
     ok = WriteAction(path, L"BatterySaverAction", config.batterySaverAction) && ok;
     ok = WriteAction(path, L"LockedSessionAction", config.lockedSessionAction) && ok;

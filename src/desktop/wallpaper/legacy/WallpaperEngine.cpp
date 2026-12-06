@@ -84,6 +84,8 @@ constexpr int kVideoRestartButtonId = 4118;
 constexpr int kVideoBackButtonId = 4119;
 constexpr int kVideoForwardButtonId = 4120;
 constexpr int kAutomationButtonId = 4121;
+constexpr int kFocusedActionComboId = 4122;
+constexpr int kGameRunningActionComboId = 4123;
 constexpr int kTraySettings = 4201;
 constexpr int kTrayToggle = 4202;
 constexpr int kTrayExit = 4203;
@@ -119,6 +121,8 @@ struct Config {
     int throttleFps{15};
     whaledesk::wallpaper::PerformanceAction fullscreenAction{whaledesk::wallpaper::PerformanceAction::Pause};
     whaledesk::wallpaper::PerformanceAction maximizedAction{whaledesk::wallpaper::PerformanceAction::Throttle};
+    whaledesk::wallpaper::PerformanceAction focusedAction{whaledesk::wallpaper::PerformanceAction::Normal};
+    whaledesk::wallpaper::PerformanceAction gameRunningAction{whaledesk::wallpaper::PerformanceAction::Pause};
     whaledesk::wallpaper::PerformanceAction remoteSessionAction{whaledesk::wallpaper::PerformanceAction::Throttle};
     whaledesk::wallpaper::PerformanceAction batterySaverAction{whaledesk::wallpaper::PerformanceAction::Throttle};
     whaledesk::wallpaper::PerformanceAction lockedSessionAction{whaledesk::wallpaper::PerformanceAction::Stop};
@@ -199,6 +203,8 @@ void SaveConfig(const Config& config) {
     WritePrivateProfileStringW(L"Wallpaper", L"ThrottleFps", throttleFps.c_str(), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"FullscreenAction", whaledesk::wallpaper::PerformanceActionKey(config.fullscreenAction), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"MaximizedAction", whaledesk::wallpaper::PerformanceActionKey(config.maximizedAction), path.c_str());
+    WritePrivateProfileStringW(L"Wallpaper", L"FocusedAction", whaledesk::wallpaper::PerformanceActionKey(config.focusedAction), path.c_str());
+    WritePrivateProfileStringW(L"Wallpaper", L"GameRunningAction", whaledesk::wallpaper::PerformanceActionKey(config.gameRunningAction), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"RemoteSessionAction", whaledesk::wallpaper::PerformanceActionKey(config.remoteSessionAction), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"BatterySaverAction", whaledesk::wallpaper::PerformanceActionKey(config.batterySaverAction), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"LockedSessionAction", whaledesk::wallpaper::PerformanceActionKey(config.lockedSessionAction), path.c_str());
@@ -260,6 +266,8 @@ Config LoadConfig() {
     if (version >= 7) {
         config.fullscreenAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"FullscreenAction", L"pause"));
         config.maximizedAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"MaximizedAction", L"throttle"));
+        config.focusedAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"FocusedAction", L"normal"));
+        config.gameRunningAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"GameRunningAction", L"pause"));
         config.remoteSessionAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"RemoteSessionAction", L"throttle"));
         config.batterySaverAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"BatterySaverAction", L"throttle"));
         config.lockedSessionAction = whaledesk::wallpaper::ParsePerformanceAction(ReadProfileText(path, L"LockedSessionAction", L"stop"));
@@ -506,32 +514,37 @@ public:
         label(L"最大化应用", 330, 282, 96, 24);
         maximizedActionCombo_ = CreateActionCombo(438, 278, kMaximizedActionComboId);
 
-        label(L"系统策略", 20, 326, 88, 24);
-        label(L"远程桌面/节能/Idle 默认降频；锁屏默认停止。Independent 同步遵循同一策略。", 116, 326, 600, 42);
+        label(L"其他窗口聚焦", 20, 322, 88, 24);
+        focusedActionCombo_ = CreateActionCombo(116, 318, kFocusedActionComboId);
+        label(L"游戏运行默认", 330, 322, 96, 24);
+        gameRunningActionCombo_ = CreateActionCombo(438, 318, kGameRunningActionComboId);
 
-        label(L"视频播放", 20, 378, 88, 24);
+        label(L"系统策略", 20, 362, 88, 24);
+        label(L"远程桌面/节能/Idle 默认降频；锁屏默认停止。非全屏游戏默认按「游戏运行默认」处理。", 116, 362, 600, 36);
+
+        label(L"视频播放", 20, 408, 88, 24);
         videoLoopCheck_ = CreateWindowExW(0, L"BUTTON", L"循环", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-                                          116, 374, 92, 26, settings_, ControlId(kVideoLoopCheckId), instance_, nullptr);
+                                          116, 404, 92, 26, settings_, ControlId(kVideoLoopCheckId), instance_, nullptr);
         videoMuteCheck_ = CreateWindowExW(0, L"BUTTON", L"静音", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-                                          220, 374, 92, 26, settings_, ControlId(kVideoMuteCheckId), instance_, nullptr);
-        label(L"音量", 326, 378, 48, 24);
+                                          220, 404, 92, 26, settings_, ControlId(kVideoMuteCheckId), instance_, nullptr);
+        label(L"音量", 326, 408, 48, 24);
         videoVolumeCombo_ = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
-                                            378, 374, 108, 150, settings_, ControlId(kVideoVolumeComboId), instance_, nullptr);
+                                            378, 404, 108, 150, settings_, ControlId(kVideoVolumeComboId), instance_, nullptr);
         for (const wchar_t* volume : {L"0%", L"25%", L"50%", L"75%", L"100%"})
             SendMessageW(videoVolumeCombo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(volume));
-        label(L"倍速", 500, 378, 48, 24);
+        label(L"倍速", 500, 408, 48, 24);
         videoRateCombo_ = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
-                                          552, 374, 100, 150, settings_, ControlId(kVideoRateComboId), instance_, nullptr);
+                                          552, 404, 100, 150, settings_, ControlId(kVideoRateComboId), instance_, nullptr);
         for (const wchar_t* rate : {L"0.5×", L"1.0×", L"1.5×", L"2.0×"})
             SendMessageW(videoRateCombo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(rate));
         videoBackButton_ = CreateWindowExW(0, L"BUTTON", L"后退 10 秒", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                            116, 414, 104, 30, settings_, ControlId(kVideoBackButtonId), instance_, nullptr);
+                                            116, 444, 104, 30, settings_, ControlId(kVideoBackButtonId), instance_, nullptr);
         videoRestartButton_ = CreateWindowExW(0, L"BUTTON", L"从头重播", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                               228, 414, 104, 30, settings_, ControlId(kVideoRestartButtonId), instance_, nullptr);
+                                               228, 444, 104, 30, settings_, ControlId(kVideoRestartButtonId), instance_, nullptr);
         videoForwardButton_ = CreateWindowExW(0, L"BUTTON", L"前进 10 秒", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                               340, 414, 104, 30, settings_, ControlId(kVideoForwardButtonId), instance_, nullptr);
+                                               340, 444, 104, 30, settings_, ControlId(kVideoForwardButtonId), instance_, nullptr);
 
-        status_ = label(L"", 20, 462, 716, 190);
+        status_ = label(L"", 20, 488, 716, 176);
         applyButton_ = CreateWindowExW(0, L"BUTTON", L"应用到桌面", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
                                        436, 696, 112, 36, settings_, ControlId(kApplyButtonId), instance_, nullptr);
         toggleButton_ = CreateWindowExW(0, L"BUTTON", L"停止", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
@@ -540,7 +553,8 @@ public:
                                        652, 696, 84, 36, settings_, ControlId(kCloseButtonId), instance_, nullptr);
 
         for (HWND control : {sceneCombo_, libraryButton_, automationButton_, layoutCombo_, scaleCombo_, horizontalCombo_, verticalCombo_,
-                             fpsCombo_, fullscreenActionCombo_, maximizedActionCombo_, videoLoopCheck_, videoMuteCheck_,
+                             fpsCombo_, fullscreenActionCombo_, maximizedActionCombo_, focusedActionCombo_, gameRunningActionCombo_,
+                             videoLoopCheck_, videoMuteCheck_,
                              videoVolumeCombo_, videoRateCombo_, videoBackButton_, videoRestartButton_, videoForwardButton_,
                              applyButton_, toggleButton_, closeButton_}) {
             SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
@@ -1027,6 +1041,8 @@ private:
         result.throttleFps = config_.throttleFps;
         result.fullscreenAction = config_.fullscreenAction;
         result.maximizedAction = config_.maximizedAction;
+        result.focusedAction = config_.focusedAction;
+        result.gameRunningAction = config_.gameRunningAction;
         result.remoteSessionAction = config_.remoteSessionAction;
         result.batterySaverAction = config_.batterySaverAction;
         result.lockedSessionAction = config_.lockedSessionAction;
@@ -1453,6 +1469,8 @@ private:
             self->fpsCombo_ = nullptr;
             self->fullscreenActionCombo_ = nullptr;
             self->maximizedActionCombo_ = nullptr;
+            self->focusedActionCombo_ = nullptr;
+            self->gameRunningActionCombo_ = nullptr;
             self->videoLoopCheck_ = nullptr;
             self->videoMuteCheck_ = nullptr;
             self->videoVolumeCombo_ = nullptr;
@@ -1880,6 +1898,8 @@ private:
         if (selectedFps >= 0 && selectedFps < static_cast<int>(std::size(fpsValues))) next.fpsCap = fpsValues[selectedFps];
         next.fullscreenAction = ActionFromCombo(fullscreenActionCombo_);
         next.maximizedAction = ActionFromCombo(maximizedActionCombo_);
+        next.focusedAction = ActionFromCombo(focusedActionCombo_);
+        next.gameRunningAction = ActionFromCombo(gameRunningActionCombo_);
         next.pauseFullscreen = next.fullscreenAction == whaledesk::wallpaper::PerformanceAction::Pause;
         next.videoLoop = SendMessageW(videoLoopCheck_, BM_GETCHECK, 0, 0) == BST_CHECKED;
         next.videoMuted = SendMessageW(videoMuteCheck_, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -1947,6 +1967,8 @@ private:
         if (fpsCombo_) SendMessageW(fpsCombo_, CB_SETCURSEL, fpsSelected, 0);
         if (fullscreenActionCombo_) SendMessageW(fullscreenActionCombo_, CB_SETCURSEL, ActionIndex(config_.fullscreenAction), 0);
         if (maximizedActionCombo_) SendMessageW(maximizedActionCombo_, CB_SETCURSEL, ActionIndex(config_.maximizedAction), 0);
+        if (focusedActionCombo_) SendMessageW(focusedActionCombo_, CB_SETCURSEL, ActionIndex(config_.focusedAction), 0);
+        if (gameRunningActionCombo_) SendMessageW(gameRunningActionCombo_, CB_SETCURSEL, ActionIndex(config_.gameRunningAction), 0);
 
         if (videoLoopCheck_) SendMessageW(videoLoopCheck_, BM_SETCHECK, config_.videoLoop ? BST_CHECKED : BST_UNCHECKED, 0);
         if (videoMuteCheck_) SendMessageW(videoMuteCheck_, BM_SETCHECK, config_.videoMuted ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -2024,6 +2046,8 @@ private:
     HWND fpsCombo_{};
     HWND fullscreenActionCombo_{};
     HWND maximizedActionCombo_{};
+    HWND focusedActionCombo_{};
+    HWND gameRunningActionCombo_{};
     HWND videoLoopCheck_{};
     HWND videoMuteCheck_{};
     HWND videoVolumeCombo_{};

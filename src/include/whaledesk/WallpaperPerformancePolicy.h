@@ -60,6 +60,8 @@ struct PerformanceConfig {
     int throttleFps{15};
     PerformanceAction fullscreenAction{PerformanceAction::Pause};
     PerformanceAction maximizedAction{PerformanceAction::Throttle};
+    PerformanceAction focusedAction{PerformanceAction::Normal};
+    PerformanceAction gameRunningAction{PerformanceAction::Pause};
     PerformanceAction remoteSessionAction{PerformanceAction::Throttle};
     PerformanceAction batterySaverAction{PerformanceAction::Throttle};
     PerformanceAction lockedSessionAction{PerformanceAction::Stop};
@@ -74,6 +76,7 @@ struct PerformanceConfig {
 struct PerformanceSnapshot {
     bool fullscreen{};
     bool maximized{};
+    bool focused{};
     bool remoteSession{};
     bool batterySaver{};
     bool sessionLocked{};
@@ -97,7 +100,8 @@ PerformanceAction StrongerAction(PerformanceAction a, PerformanceAction b) noexc
 PerformanceSnapshot ResolvePerformanceSnapshot(const PerformanceConfig& config,
                                                bool fullscreen, bool maximized,
                                                bool remoteSession, bool batterySaver,
-                                               bool sessionLocked, bool idle);
+                                               bool sessionLocked, bool idle,
+                                               bool focused = false);
 
 class WallpaperPerformancePolicy {
 public:
