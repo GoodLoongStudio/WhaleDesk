@@ -4,7 +4,7 @@ namespace whaledesk::wallpaper::legacy {
 
 WallpaperApp::WallpaperApp(HINSTANCE instance) : instance_(instance), config_(LoadConfig()) {}
 
-~WallpaperApp() {
+WallpaperApp::~WallpaperApp() {
     if (control_) WTSUnRegisterSessionNotification(control_);
     automationWindow_.Close();
     independentHost_.Stop();

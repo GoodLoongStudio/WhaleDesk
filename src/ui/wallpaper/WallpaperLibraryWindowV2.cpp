@@ -2,7 +2,7 @@
 
 namespace whaledesk::wallpaper {
 
-~Impl() {
+WallpaperLibraryWindow::Impl::~Impl() {
     if (window && IsWindow(window)) DestroyWindow(window);
     for (auto& [_, bitmap] : wallpaperPreviewBitmaps) {
         if (bitmap) DeleteObject(bitmap);
