@@ -1,4 +1,4 @@
-﻿#include "WallpaperLibraryV2Impl.h"
+#include "WallpaperLibraryV2Impl.h"
 
 namespace whaledesk::wallpaper {
 
@@ -10,15 +10,15 @@ std::wstring WallpaperLibraryWindow::Impl::SelectedTargetId() const {
 }
 
 std::wstring WallpaperLibraryWindow::Impl::FriendlyMonitor(std::wstring_view id) const {
-    if (id.empty()) return L"涓绘樉绀哄櫒";
+    if (id.empty()) return L"主显示器";
     for (const auto& target : targets) {
         if (_wcsicmp(target.monitorId.c_str(), std::wstring(id).c_str()) == 0) {
-            std::wstring label = target.primary ? L"涓诲睆 路 " : L"鏄剧ず鍣?路 ";
-            label += target.displayName.empty() ? L"鏈懡鍚嶆樉绀哄櫒" : target.displayName;
+            std::wstring label = target.primary ? L"主屏 · " : L"显示器 · ";
+            label += target.displayName.empty() ? L"未命名显示器" : target.displayName;
             return label;
         }
     }
-    return L"鏄剧ず鍣?;
+    return L"显示器";
 }
 
 void WallpaperLibraryWindow::Impl::RebuildTargets() {
@@ -26,12 +26,12 @@ void WallpaperLibraryWindow::Impl::RebuildTargets() {
     const std::wstring previous = SelectedTargetId();
     SendMessageW(targetCombo, CB_RESETCONTENT, 0, 0);
     targetIds.clear();
-    SendMessageW(targetCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"鍏ㄥ眬 / 褰撳墠甯冨眬"));
+    SendMessageW(targetCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"全局 / 当前布局"));
     targetIds.emplace_back();
     int selectedIndex = 0;
     for (const auto& target : targets) {
-        std::wstring label = target.primary ? L"涓诲睆 路 " : L"鏄剧ず鍣?路 ";
-        label += target.displayName.empty() ? L"鏈懡鍚嶆樉绀哄櫒" : target.displayName;
+        std::wstring label = target.primary ? L"主屏 · " : L"显示器 · ";
+        label += target.displayName.empty() ? L"未命名显示器" : target.displayName;
         SendMessageW(targetCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         targetIds.push_back(target.monitorId);
         if (!previous.empty() && _wcsicmp(previous.c_str(), target.monitorId.c_str()) == 0)
@@ -89,7 +89,7 @@ void WallpaperLibraryWindow::Impl::SetStatus(std::wstring text) const {
 
 void WallpaperLibraryWindow::Impl::SetWallpaperEnabledState(bool enabled) {
     if (!wallpaperToggleButton) return;
-    SetWindowTextW(wallpaperToggleButton, enabled ? L"鍋滄澹佺焊" : L"鎭㈠澹佺焊");
+    SetWindowTextW(wallpaperToggleButton, enabled ? L"停止壁纸" : L"恢复壁纸");
 }
 
 void WallpaperLibraryWindow::Impl::RefreshWallpaperToggle() {
@@ -103,17 +103,17 @@ void WallpaperLibraryWindow::Impl::ToggleWallpaper() {
     desktop::DesktopState state{};
     const bool currentlyEnabled = desktopControl.GetState(&state).success ? state.enabled : true;
     const bool enable = !currentlyEnabled;
-    whaledesk::log::Info(L"UI.Library", L"鐢ㄦ埛鐐瑰嚮鍚仠澹佺焊: 褰撳墠鐘舵€?" + std::wstring(currentlyEnabled ? L"宸插惎鐢?(鍔ㄦ€佸绾告覆鏌撲腑)" : L"宸插仠鐢?(鍘熺敓妗岄潰澹佺焊)") + L" -> 鐩爣鍒囨崲涓?" + std::wstring(enable ? L"鍚敤澹佺焊" : L"鍋滄澹佺焊"));
+    whaledesk::log::Info(L"UI.Library", L"用户点击启停壁纸: 当前状态=" + std::wstring(currentlyEnabled ? L"已启用 (动态壁纸渲染中)" : L"已停用 (原生桌面壁纸)") + L" -> 目标切换为=" + std::wstring(enable ? L"启用壁纸" : L"停止壁纸"));
     const auto result = desktopControl.SetWallpaperEnabled(enable);
-    whaledesk::log::Info(L"UI.Library", L"鍚仠澹佺焊璋冪敤缁撴灉: " + result.message);
+    whaledesk::log::Info(L"UI.Library", L"启停壁纸调用结果: " + result.message);
     RefreshWallpaperToggle();
     SetStatus(result.message.empty()
-                  ? (enable ? L"澹佺焊宸插惎鐢ㄣ€? : L"澹佺焊宸插仠鐢紝灏忕粍浠朵粛鍙樉绀恒€?)
+                  ? (enable ? L"壁纸已启用。" : L"壁纸已停用，小组件仍可显示。")
                   : result.message);
 }
 
 void WallpaperLibraryWindow::Impl::OpenLogs() {
-    whaledesk::log::Info(L"UI.Library", L"鐢ㄦ埛鐐瑰嚮鎵撳紑瀹炴椂杩愯鏃ュ織闈㈡澘");
+    whaledesk::log::Info(L"UI.Library", L"用户点击打开实时运行日志面板");
     whaledesk::log::ShowLiveLogConsole(instance, window);
 }
 
@@ -124,27 +124,27 @@ void WallpaperLibraryWindow::Impl::OpenCreator() {
             whaledesk::creator::ContentCreatorKind::Wallpaper, window, &error)) {
         MessageBoxW(
             window,
-            error.empty() ? L"鏃犳硶鎵撳紑 AI 鍒涗綔绐楀彛銆? : error.c_str(),
-            L"椴搁奔 AI", MB_OK | MB_ICONERROR);
+            error.empty() ? L"无法打开 AI 创作窗口。" : error.c_str(),
+            L"鲸鱼 AI", MB_OK | MB_ICONERROR);
         return;
     }
-    SetStatus(L"宸叉墦寮€ AI 鍒涗綔绐楀彛銆?);
+    SetStatus(L"已打开 AI 创作窗口。");
 }
 
 void WallpaperLibraryWindow::Impl::ReportSkippedLibraryRows() {
     if (skippedLibraryRows.empty()) return;
     std::wstring detail;
     for (const auto& row : skippedLibraryRows) {
-        if (!detail.empty()) detail += L"锛?;
+        if (!detail.empty()) detail += L"；";
         detail += row;
-        // 鐘舵€佽鏄粰浜哄湪绐楀彛搴曢儴鐪嬬殑,鍒楀お澶氬氨璇讳笉鍔ㄤ簡銆傚叏閲忚繘鏃ュ織銆?
-        if (detail.size() > 240) { detail += L"鈥?; break; }
+        // 状态行是给人在窗口底部看的,列太多就读不动了。全量进日志。
+        if (detail.size() > 240) { detail += L"…"; break; }
     }
     whaledesk::log::Warn(L"UI.Library",
-                        L"澹佺焊搴撴湁 " + std::to_wstring(skippedLibraryRows.size()) +
-                            L" 鏉¤褰曟湰鐗堟湰璇讳笉浜?宸茶烦杩?" + detail);
-    SetStatus(L"鏈?" + std::to_wstring(skippedLibraryRows.size()) +
-              L" 鏉″绾歌褰曟湰鐗堟湰璇讳笉浜?宸茶烦杩?瑙佹棩蹇?銆?);
+                        L"壁纸库有 " + std::to_wstring(skippedLibraryRows.size()) +
+                            L" 条记录本版本读不了,已跳过:" + detail);
+    SetStatus(L"有 " + std::to_wstring(skippedLibraryRows.size()) +
+              L" 条壁纸记录本版本读不了,已跳过(见日志)。");
 }
 
 void WallpaperLibraryWindow::Impl::RefreshWallpapers() {
@@ -153,12 +153,12 @@ void WallpaperLibraryWindow::Impl::RefreshWallpapers() {
     if (wallpaperQueryInitialized && query == lastWallpaperQuery) {
         std::wstring error;
         if (!library->Load(&error) && !error.empty())
-            whaledesk::log::Warn(L"UI.Library", L"閲嶆柊鍔犺浇澹佺焊搴撳け璐? " + error);
+            whaledesk::log::Warn(L"UI.Library", L"重新加载壁纸库失败: " + error);
     }
-    // 璺宠繃浜嗕粈涔?姣忔鍒锋柊閮芥姤涓€娆?鈥斺€?**涓嶅彧鎸傚湪閲嶆柊鍔犺浇閭ｆ潯涓?*銆?
-    // 绗竴娆¤繘绐楀彛鏃?Load 鏄皟鐢ㄦ柟鍋氱殑(杩欎釜鍒嗘敮涓?Load),鎵€浠ユ妸鎶ュ憡鏀惧湪
-    // 鍒嗘敮澶栭潰,棣栧睆涔熺湅寰楄;`SkippedRows()` 鎻忚堪鐨勬槸褰撳墠杩欎竴浠藉簱,
-    // 姣忔 Load 閮戒細娓呯┖閲嶅～,鎵€浠ヤ笉浼氱疮璁°€?
+    // 跳过了什么,每次刷新都报一次 —— **不只挂在重新加载那条上**。
+    // 第一次进窗口时 Load 是调用方做的(这个分支不 Load),所以把报告放在
+    // 分支外面,首屏也看得见;`SkippedRows()` 描述的是当前这一份库,
+    // 每次 Load 都会清空重填,所以不会累计。
     skippedLibraryRows = library->SkippedRows();
     if (!skippedLibraryRows.empty()) ReportSkippedLibraryRows();
     wallpaperQueryInitialized = true;
@@ -172,7 +172,7 @@ void WallpaperLibraryWindow::Impl::RefreshWallpapers() {
         }),
         visibleWallpapers.end());
     // Inside the recency view, order by recency. Elsewhere the library's own order is
-    // preserved: changing the default order of 鍏ㄩ儴 would move every wallpaper's
+    // preserved: changing the default order of 全部 would move every wallpaper's
     // position under a user who never asked for a recency view.
     if (wallpaperFilterIndex == 9) {
         std::stable_sort(visibleWallpapers.begin(), visibleWallpapers.end(),
@@ -200,7 +200,7 @@ void WallpaperLibraryWindow::Impl::LoadWidgetList() {
     if (!result.success) {
         visibleWidgets.clear();
         selectedWidgetId.clear();
-        SetStatus(result.message.empty() ? L"鏃犳硶璇诲彇灏忕粍浠躲€? : result.message);
+        SetStatus(result.message.empty() ? L"无法读取小组件。" : result.message);
     } else {
         visibleWidgets = std::move(widgets);
         const std::wstring query = LowerCopy(Trim(WindowText(search)));
@@ -243,50 +243,50 @@ void WallpaperLibraryWindow::Impl::RefreshWidgets() {
 void WallpaperLibraryWindow::Impl::ApplySelected() {
     const auto selected = SelectedWallpaper();
     // Two cases, and only one of them is guarded against at the entry points: the
-    // 搴旂敤鍒版闈?button is disabled and the context-menu entry is greyed when the
+    // 应用到桌面 button is disabled and the context-menu entry is greyed when the
     // source is missing, but double-clicking the card is not. So a user who
-    // double-clicks a card stamped 涓嶅彲鐢?landed here and got nothing at all -- no
+    // double-clicks a card stamped 不可用 landed here and got nothing at all -- no
     // status, no beep, no idea the click had been dropped. The card itself had told
     // them the resource was gone, so the click was the natural next move.
     if (!selected) {
-        whaledesk::log::Warn(L"UI.Library", L"搴旂敤澹佺焊澶辫触锛氭湭閫変腑澹佺焊");
-        SetStatus(L"鍏堥€夋嫨涓€涓闈紝鍐嶇偣搴旂敤鍒版闈€?);
+        whaledesk::log::Warn(L"UI.Library", L"应用壁纸失败：未选中壁纸");
+        SetStatus(L"先选择一个桌面，再点应用到桌面。");
         MessageBeep(MB_ICONERROR);
         return;
     }
     if (SourceMissing(*selected)) {
-        whaledesk::log::Warn(L"UI.Library", L"搴旂敤澹佺焊澶辫触锛氳祫婧愪笉瀛樺湪 (\"" + selected->title + L"\", ID=" + selected->id + L")");
+        whaledesk::log::Warn(L"UI.Library", L"应用壁纸失败：资源不存在 (\"" + selected->title + L"\", ID=" + selected->id + L")");
         // Name the wallpaper and what to do about it: re-importing is the fix, and
-        // "鍒犳帀鍐嶅鍏ヤ竴娆? is not something a user can infer from a beep. Pointing at
-        // 绉婚櫎 is honest -- the stored entry no longer resolves.
-        SetStatus(L"鈥? + selected->title + L"鈥濈殑璧勬簮宸蹭笉瀛樺湪锛屾棤娉曞簲鐢紱绉婚櫎鍚庨噸鏂板鍏ャ€?);
+        // "删掉再导入一次" is not something a user can infer from a beep. Pointing at
+        // 移除 is honest -- the stored entry no longer resolves.
+        SetStatus(L"“" + selected->title + L"”的资源已不存在，无法应用；移除后重新导入。");
         MessageBeep(MB_ICONERROR);
         return;
     }
     const std::wstring targetId = SelectedTargetId();
-    whaledesk::log::Info(L"UI.Library", L"鐢ㄦ埛鐐瑰嚮搴旂敤澹佺焊: \"" + selected->title + L"\" (ID=" + selected->id + L", 绫诲瀷=" + KindLabel(selected->kind) + L"), 鐩爣灞忓箷=" + (targetId.empty() ? L"鍏ㄥ眬 (鎵€鏈夋樉绀哄櫒)" : (L"鎸囧畾鍗曞睆 ID: " + targetId)));
-    // CREATE-08:鍙湁"鎸囧畾鍗曞睆"涓旈潪 callback 鐨勪竴鏀渶瑕佸湪澶辫触鍚庤繕鍘?assignments.ini
-    // 鐨勫墠鎬?applyCallback 涓庡叏灞€ ApplyLibraryItem 鐨勪綔鐢ㄩ潰涓嶅悓,涓嶅湪姝ゅ垪銆?
+    whaledesk::log::Info(L"UI.Library", L"用户点击应用壁纸: \"" + selected->title + L"\" (ID=" + selected->id + L", 类型=" + KindLabel(selected->kind) + L"), 目标屏幕=" + (targetId.empty() ? L"全局 (所有显示器)" : (L"指定单屏 ID: " + targetId)));
+    // CREATE-08:只有"指定单屏"且非 callback 的一支需要在失败后还原 assignments.ini
+    // 的前态;applyCallback 与全局 ApplyLibraryItem 的作用面不同,不在此列。
     std::optional<desktop::MonitorAssignmentSnapshot> monitorBefore;
     bool applied = true;
     std::wstring failure;
     if (applyCallback) {
         // The callback reports its own outcome; an empty return means it happened.
         // This used to be a void call, which left `applied` pinned true no matter
-        // what the engine did -- so a bail-out still got "宸插簲鐢ㄥ埌妗岄潰" and a
+        // what the engine did -- so a bail-out still got "已应用到桌面" and a
         // MarkUsed stamp. The engine's reason went to its own diagnostics text,
         // which lives in the advanced settings window: a different page the user has
         // to walk to, and could not see from here.
         failure = applyCallback(*selected, targetId);
         applied = failure.empty();
     } else {
-        // CREATE-08:assign 鍏堝啓鐩樸€佸悗 EnsureRuntime,鍚庤€呭け璐ユ椂鍒嗛厤宸茬粡钀界洏銆?
-        // 鍓嶆€佸繀椤诲湪 assign 涔嬪墠璇?鍚﹀垯灏辫瑕嗙洊浜嗐€?
+        // CREATE-08:assign 先写盘、后 EnsureRuntime,后者失败时分配已经落盘。
+        // 前态必须在 assign 之前读,否则就被覆盖了。
         if (!targetId.empty()) monitorBefore = desktopControl.ReadMonitorAssignment(targetId);
         const auto result = targetId.empty()
             ? desktopControl.ApplyLibraryItem(*selected)
             : desktopControl.AssignLibraryItemToMonitor(*selected, targetId, FriendlyMonitor(targetId));
-        whaledesk::log::Info(L"UI.Library", L"DesktopControl 搴旂敤缁撴灉: " + result.message);
+        whaledesk::log::Info(L"UI.Library", L"DesktopControl 应用结果: " + result.message);
         applied = result.success;
         failure = result.message;
     }
@@ -298,15 +298,15 @@ void WallpaperLibraryWindow::Impl::ApplySelected() {
     RefreshWallpapers();
     if (!applied) {
         // The result was already being logged and then ignored: a failed apply of
-        // the product's core action told the user "宸插簲鐢ㄥ埌妗岄潰" and left nothing
+        // the product's core action told the user "已应用到桌面" and left nothing
         // in the status line to retry against.
-        whaledesk::log::Error(L"UI.Library", L"搴旂敤澹佺焊澶辫触: " + failure);
-        std::wstring statusText = failure.empty() ? L"搴旂敤澹佺焊澶辫触銆? : failure;
+        whaledesk::log::Error(L"UI.Library", L"应用壁纸失败: " + failure);
+        std::wstring statusText = failure.empty() ? L"应用壁纸失败。" : failure;
         if (monitorBefore) {
             const auto& before = *monitorBefore;
-            // 浠?AssignLibraryItemToMonitor 鐨勮繑鍥為噷鍒嗕笉鍑哄け璐ュ湪"鍐欑洏"杩樻槸"寮曟搸娌¤捣鏉?,
-            // 鑰屽悗鑰呬細璁╁垎閰嶅凡钀界洏銆佹闈㈠嵈娌″彉銆備袱绉嶆儏鍐甸兘杩樺師:鍐欑洏澶辫触鏃跺墠鎬佷笌鐜扮姸
-            // 鐩稿悓,杩樺師鏄竴娆″箓绛夊啓鍏?浠ｄ环杩滃皬浜庢妸涓€涓崐鐘舵€佺暀缁欑敤鎴枫€?
+            // 从 AssignLibraryItemToMonitor 的返回里分不出失败在"写盘"还是"引擎没起来",
+            // 而后者会让分配已落盘、桌面却没变。两种情况都还原:写盘失败时前态与现状
+            // 相同,还原是一次幂等写入,代价远小于把一个半状态留给用户。
             desktop::ApplyRestoreInputs inputs;
             inputs.applied = false;
             inputs.previousReadable = before.readable;
@@ -317,47 +317,47 @@ void WallpaperLibraryWindow::Impl::ApplySelected() {
                 inputs.restoreAttempted = true;
                 restore = desktopControl.RestoreMonitorAssignment(targetId, before.wallpaperId.value_or(L""));
                 inputs.restoreSucceeded = restore.success;
-                // 杩樺師鍐欏洖鐨勬槸 assignments.ini;澹佺焊杩愯鏃惰繕鎻＄潃涓婁竴娆＄殑鍒嗛厤,蹇呴』
-                // 璁╁畠閲嶈浇鎵嶈兘鐪熸鍥炲埌搴旂敤鍓嶉偅寮犲绾搞€傚鐢ㄥ畨瑁呭唴瀹瑰寘閭ｆ潯璺緞鐢ㄧ殑
-                // 鍚屼竴涓?canonical 鍏ュ彛,涓嶆柊閫犲箍鎾?涓?ContentPackageUiBridge 鍚屾瀯)銆?
+                // 还原写回的是 assignments.ini;壁纸运行时还握着上一次的分配,必须
+                // 让它重载才能真正回到应用前那张壁纸。复用安装内容包那条路径用的
+                // 同一个 canonical 入口,不新造广播(与 ContentPackageUiBridge 同构)。
                 if (restore.success) NotifyWallpaperRuntimeReload();
             }
 
             const auto plan = desktop::PlanApplyRestore(inputs);
-            // 鏃ュ織閲岀暀鍏?鏄剧ず鍣ㄣ€佸墠鎬?id銆佸け璐ュ師鍥犮€佽繕鍘熺粨鏋溿€傜敤鎴锋姤"搴旂敤澶辫触鍚?
-            // 妗岄潰涔变簡"鏃?杩欏嚑椤规槸鍞竴鑳借繕鍘熺幇鍦虹殑涓滆タ銆?
+            // 日志里留全:显示器、前态 id、失败原因、还原结果。用户报"应用失败后
+            // 桌面乱了"时,这几项是唯一能还原现场的东西。
             whaledesk::log::Error(
                 L"UI.Library",
-                L"搴旂敤鍒版樉绀哄櫒澶辫触: monitor=" + targetId +
+                L"应用到显示器失败: monitor=" + targetId +
                     L", previous=" + (before.readable ? before.wallpaperId.value_or(L"(none)") : L"(unreadable)") +
                     L", assignError=" + failure +
                     L", restore=" + std::wstring(desktop::ApplyRestoreActionName(plan.action)) +
                     L", restoreOk=" + (inputs.restoreAttempted ? (restore.success ? L"true" : L"false") : L"skipped") +
                     L", restoreError=" + restore.message);
 
-            // 鐢ㄦ埛鐪嬬殑閭ｄ竴鍙?妗岄潰鐜板湪鐨勭姸鎬?鍦ㄥ墠,鏈嶅姟灞傚け璐ュ師鍥犲湪鍚?
-            // inconsistent 涓虹湡鏃朵笉鑳藉亣瑁呭凡鎭㈠,瑕佹妸"鍙兘涓嶄竴鑷?濡傚疄璇村嚭鏉ャ€?
+            // 用户看的那一句(桌面现在的状态)在前,服务层失败原因在后;
+            // inconsistent 为真时不能假装已恢复,要把"可能不一致"如实说出来。
             statusText = plan.message.empty() ? statusText : plan.message;
             if (!failure.empty() && statusText.find(failure) == std::wstring::npos)
-                statusText += L"锛堟妧鏈師鍥狅細" + failure + L"锛?;
-            if (plan.inconsistent && statusText.find(L"涓嶄竴鑷?) == std::wstring::npos)
-                statusText += L"褰撳墠鍒嗛厤鍙兘涓嶄竴鑷达紝璇峰湪澹佺焊搴撻噷閲嶆柊閫夋嫨銆?;
+                statusText += L"（技术原因：" + failure + L"）";
+            if (plan.inconsistent && statusText.find(L"不一致") == std::wstring::npos)
+                statusText += L"当前分配可能不一致，请在壁纸库里重新选择。";
         }
         SetStatus(statusText);
         MessageBeep(MB_ICONERROR);
         return;
     }
-    SetStatus(L"宸插簲鐢ㄥ埌妗岄潰锛? + selected->title);
+    SetStatus(L"已应用到桌面：" + selected->title);
 }
 
 void WallpaperLibraryWindow::Impl::ToggleFavorite() {
     const auto selected = SelectedWallpaper();
     if (!selected || !library) return;
-    whaledesk::log::Info(L"UI.Library", L"鐢ㄦ埛鐐瑰嚮鏀惰棌/鍙栨秷鏀惰棌: \"" + selected->title + L"\", 褰撳墠=" + (selected->favorite ? L"宸叉敹钘? : L"鏈敹钘?));
+    whaledesk::log::Info(L"UI.Library", L"用户点击收藏/取消收藏: \"" + selected->title + L"\", 当前=" + (selected->favorite ? L"已收藏" : L"未收藏"));
     std::wstring error;
     if (!library->SetFavorite(selected->id, !selected->favorite, &error)) {
-        whaledesk::log::Error(L"UI.Library", L"鏀惰棌鎿嶄綔澶辫触: " + error);
-        MessageBoxW(window, error.c_str(), L"椴搁奔", MB_OK | MB_ICONERROR);
+        whaledesk::log::Error(L"UI.Library", L"收藏操作失败: " + error);
+        MessageBoxW(window, error.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
         return;
     }
     selectedWallpaperId = selected->id;
@@ -367,23 +367,23 @@ void WallpaperLibraryWindow::Impl::ToggleFavorite() {
 void WallpaperLibraryWindow::Impl::RemoveSelected() {
     const auto selected = SelectedWallpaper();
     if (!selected || !library || selected->kind == LibraryWallpaperKind::Scene) return;
-    whaledesk::log::Info(L"UI.Library", L"鐢ㄦ埛璇锋眰绉婚櫎澹佺焊: \"" + selected->title + L"\" (id=" + selected->id + L")");
-    if (MessageBoxW(window, (L"浠庢闈㈠簱绉婚櫎鈥? + selected->title + L"鈥濓紵").c_str(), L"椴搁奔",
+    whaledesk::log::Info(L"UI.Library", L"用户请求移除壁纸: \"" + selected->title + L"\" (id=" + selected->id + L")");
+    if (MessageBoxW(window, (L"从桌面库移除“" + selected->title + L"”？").c_str(), L"鲸鱼",
                     MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     std::wstring error;
     if (!library->Remove(selected->id, selected->managedCopy, &error)) {
-        whaledesk::log::Error(L"UI.Library", L"绉婚櫎澹佺焊澶辫触: " + error);
-        MessageBoxW(window, error.c_str(), L"椴搁奔", MB_OK | MB_ICONERROR);
+        whaledesk::log::Error(L"UI.Library", L"移除壁纸失败: " + error);
+        MessageBoxW(window, error.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
         return;
     }
-    whaledesk::log::Info(L"UI.Library", L"鎴愬姛绉婚櫎澹佺焊: " + selected->id);
+    whaledesk::log::Info(L"UI.Library", L"成功移除壁纸: " + selected->id);
     selectedWallpaperId.clear();
     RefreshWallpapers();
 }
 
 void WallpaperLibraryWindow::Impl::ImportPath(const fs::path& path) {
     if (!library) return;
-    whaledesk::log::Info(L"UI.Library", L"鐢ㄦ埛瀵煎叆鏂囦欢: " + path.wstring());
+    whaledesk::log::Info(L"UI.Library", L"用户导入文件: " + path.wstring());
     std::error_code ec;
     const bool isPackageCandidate =
         whaledesk::content::WhaleContentArchive::IsPackageExtension(path.extension().wstring()) ||
@@ -395,9 +395,9 @@ void WallpaperLibraryWindow::Impl::ImportPath(const fs::path& path) {
         options.replaceExisting = true;
         const auto res = control.InstallContentPackage(path, &installed, options);
         if (!res.success) {
-            whaledesk::log::Error(L"UI.Library", L"鍐呭鍖呭鍏ュけ璐? " + res.message);
-            MessageBoxW(window, res.message.empty() ? L"鍐呭鍖呭鍏ュけ璐ャ€? : res.message.c_str(),
-                        L"椴搁奔", MB_OK | MB_ICONERROR);
+            whaledesk::log::Error(L"UI.Library", L"内容包导入失败: " + res.message);
+            MessageBoxW(window, res.message.empty() ? L"内容包导入失败。" : res.message.c_str(),
+                        L"鲸鱼", MB_OK | MB_ICONERROR);
             return;
         }
         std::wstring ignored;
@@ -408,20 +408,20 @@ void WallpaperLibraryWindow::Impl::ImportPath(const fs::path& path) {
         } else {
             RefreshWidgets();
         }
-        SetStatus(L"宸插畨瑁呭唴瀹瑰寘锛? + installed.package.name);
+        SetStatus(L"已安装内容包：" + installed.package.name);
         return;
     }
     std::wstring error;
     auto imported = library->ImportFile(path, {}, &error);
     if (!imported) {
-        whaledesk::log::Error(L"UI.Library", L"瀵煎叆澶辫触: " + error);
-        MessageBoxW(window, error.empty() ? L"瀵煎叆澶辫触銆? : error.c_str(), L"椴搁奔", MB_OK | MB_ICONERROR);
+        whaledesk::log::Error(L"UI.Library", L"导入失败: " + error);
+        MessageBoxW(window, error.empty() ? L"导入失败。" : error.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
         return;
     }
-    whaledesk::log::Info(L"UI.Library", L"瀵煎叆鎴愬姛: \"" + imported->title + L"\" (id=" + imported->id + L")");
+    whaledesk::log::Info(L"UI.Library", L"导入成功: \"" + imported->title + L"\" (id=" + imported->id + L")");
     selectedWallpaperId = imported->id;
     RefreshWallpapers();
-    SetStatus(L"宸插鍏ワ細" + imported->title);
+    SetStatus(L"已导入：" + imported->title);
 }
 
 void WallpaperLibraryWindow::Impl::ImportFile() {
@@ -432,8 +432,8 @@ void WallpaperLibraryWindow::Impl::ImportFile() {
     dialog.lpstrFile = path;
     dialog.nMaxFile = static_cast<DWORD>(std::size(path));
     dialog.lpstrFilter =
-        L"澹佺焊鏂囦欢涓庡绾稿寘\0*.wdwall;*.mdwall;*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.mp4;*.mov;*.wmv;*.m4v;*.avi;*.mkv;*.webm;*.html;*.htm\0"
-        L"鎵€鏈夋枃浠禱0*.*\0";
+        L"壁纸文件与壁纸包\0*.wdwall;*.mdwall;*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.mp4;*.mov;*.wmv;*.m4v;*.avi;*.mkv;*.webm;*.html;*.htm\0"
+        L"所有文件\0*.*\0";
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (GetOpenFileNameW(&dialog)) ImportPath(path);
 }
@@ -460,11 +460,11 @@ void WallpaperLibraryWindow::Impl::ImportWeb() {
     if (!library) return;
     const std::wstring url = Trim(WindowText(webUrl));
     if (url.empty()) {
-        // 娣诲姞 Web is shown enabled next to a cue-banner-only field, and there is no
+        // 添加 Web is shown enabled next to a cue-banner-only field, and there is no
         // text yet to disable it on -- so clicking it with an empty (or whitespace-
         // only, since this is trimmed) box is the first thing anyone does. It used to
         // fall straight through: no status, no beep, no idea the click was dropped.
-        SetStatus(L"鍏堣緭鍏ヨ娣诲姞鐨?HTTPS 鎴栨湰鍦?HTML 鍦板潃锛屽啀鐐规坊鍔?Web銆?);
+        SetStatus(L"先输入要添加的 HTTPS 或本地 HTML 地址，再点添加 Web。");
         MessageBeep(MB_ICONERROR);
         SetFocus(webUrl);
         return;
@@ -472,21 +472,21 @@ void WallpaperLibraryWindow::Impl::ImportWeb() {
     std::wstring error;
     auto imported = library->ImportWebUrl(url, {}, &error);
     if (!imported) {
-        MessageBoxW(window, error.empty() ? L"Web URL 瀵煎叆澶辫触銆? : error.c_str(), L"椴搁奔", MB_OK | MB_ICONERROR);
+        MessageBoxW(window, error.empty() ? L"Web URL 导入失败。" : error.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
         return;
     }
     selectedWallpaperId = imported->id;
     HideWebBar();
     RefreshWallpapers();
-    SetStatus(L"宸插鍏?Web 澹佺焊锛? + imported->title);
+    SetStatus(L"已导入 Web 壁纸：" + imported->title);
 }
 
 void WallpaperLibraryWindow::Impl::ShowAddMenu() {
     RECT rect{};
     GetWindowRect(addButton, &rect);
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, kMenuImportFile, L"浠庢枃浠跺鍏モ€?);
-    AppendMenuW(menu, MF_STRING, kMenuImportWeb, L"娣诲姞 HTTPS Web 鍦板潃鈥?);
+    AppendMenuW(menu, MF_STRING, kMenuImportFile, L"从文件导入…");
+    AppendMenuW(menu, MF_STRING, kMenuImportWeb, L"添加 HTTPS Web 地址…");
     TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, rect.right, rect.bottom, 0, window, nullptr);
     DestroyMenu(menu);
 }
@@ -497,18 +497,18 @@ std::wstring WallpaperLibraryWindow::Impl::PrimaryMonitorId() const {
 }
 
 void WallpaperLibraryWindow::Impl::CreateWidgetPreset(desktop::WidgetFixedPreset preset) {
-    whaledesk::log::Info(L"UI.Widgets", L"鐢ㄦ埛鍒涘缓灏忕粍浠堕璁?..");
+    whaledesk::log::Info(L"UI.Widgets", L"用户创建小组件预设...");
     DesktopWidget created;
     const auto result = widgetController.CreatePreset(preset, PrimaryMonitorId(), &created);
     if (!result.success) {
-        whaledesk::log::Error(L"UI.Widgets", L"鍒涘缓灏忕粍浠堕璁惧け璐? " + result.message);
-        MessageBoxW(window, result.message.empty() ? L"鍒涘缓灏忕粍浠跺け璐ャ€? : result.message.c_str(), L"椴搁奔", MB_OK | MB_ICONERROR);
+        whaledesk::log::Error(L"UI.Widgets", L"创建小组件预设失败: " + result.message);
+        MessageBoxW(window, result.message.empty() ? L"创建小组件失败。" : result.message.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
         return;
     }
-    whaledesk::log::Info(L"UI.Widgets", L"鎴愬姛鍒涘缓灏忕粍浠? \"" + created.title + L"\" (id=" + created.id + L")");
+    whaledesk::log::Info(L"UI.Widgets", L"成功创建小组件: \"" + created.title + L"\" (id=" + created.id + L")");
     selectedWidgetId = created.id;
     RefreshWidgets();
-    SetStatus(L"宸插垱寤烘闈㈠皬缁勪欢锛? + created.title);
+    SetStatus(L"已创建桌面小组件：" + created.title);
 }
 
 void WallpaperLibraryWindow::Impl::ShowWidgetCreateMenu() {
@@ -538,7 +538,7 @@ void WallpaperLibraryWindow::Impl::ShowWidgetCreateMenu() {
     AppendMenuW(menu, MF_STRING, kMenuWidgetVideo,
                 NativePresetTitle(NativeWidgetPreset::VideoPanel));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuWidgetAuto, L"鑷姩杞崲涓嬩竴涓?);
+    AppendMenuW(menu, MF_STRING, kMenuWidgetAuto, L"自动轮换下一个");
     TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, rect.right, rect.bottom, 0, window, nullptr);
     DestroyMenu(menu);
 }
@@ -562,7 +562,7 @@ void WallpaperLibraryWindow::Impl::ConfigureWidget() {
     NativeWidgetPreset preset{};
     if (!ParseNativePreset(current->source.wstring(), &preset) ||
         desktop::WidgetSettingsForPreset(preset).empty()) {
-        SetStatus(L"璇ュ師鐢熷皬缁勪欢鏆傛棤鍙紪杈戠殑璁剧疆銆?);
+        SetStatus(L"该原生小组件暂无可编辑的设置。");
         return;
     }
     std::wstring message;
@@ -587,12 +587,12 @@ void WallpaperLibraryWindow::Impl::ShowWidgetContextMenu(POINT screen) {
                       !desktop::WidgetSettingsForPreset(preset).empty();
     }
     if (hasSettings) {
-        AppendMenuW(menu, MF_STRING, kMenuWidgetSettings, L"璁剧疆鈥?);
+        AppendMenuW(menu, MF_STRING, kMenuWidgetSettings, L"设置…");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     }
-    const wchar_t* toggle = current && current->enabled ? L"鍋滅敤" : L"鍚敤";
+    const wchar_t* toggle = current && current->enabled ? L"停用" : L"启用";
     AppendMenuW(menu, MF_STRING, kMenuWidgetToggle, toggle);
-    AppendMenuW(menu, MF_STRING, kMenuWidgetRemove, L"鍒犻櫎");
+    AppendMenuW(menu, MF_STRING, kMenuWidgetRemove, L"删除");
     TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, screen.x, screen.y, 0, window, nullptr);
     DestroyMenu(menu);
 }
@@ -605,11 +605,11 @@ void WallpaperLibraryWindow::Impl::ToggleWidget() {
     const auto current = SelectedWidget();
     if (!current) return;
     const bool target = !current->enabled;
-    whaledesk::log::Info(L"UI.Widgets", L"鐢ㄦ埛鍒囨崲灏忕粍浠跺惎鍋? \"" + current->title + L"\" -> " + std::wstring(target ? L"鍚敤" : L"鍋滅敤"));
+    whaledesk::log::Info(L"UI.Widgets", L"用户切换小组件启停: \"" + current->title + L"\" -> " + std::wstring(target ? L"启用" : L"停用"));
     const auto result = widgetController.SetEnabled(current->id, target);
-    whaledesk::log::Info(L"UI.Widgets", L"鍒囨崲灏忕粍浠跺惎鍋滅粨鏋? " + result.message);
+    whaledesk::log::Info(L"UI.Widgets", L"切换小组件启停结果: " + result.message);
     if (!result.success) {
-        MessageBoxW(window, result.message.empty() ? L"鏇存柊灏忕粍浠跺け璐ャ€? : result.message.c_str(), L"椴搁奔", MB_OK | MB_ICONERROR);
+        MessageBoxW(window, result.message.empty() ? L"更新小组件失败。" : result.message.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
         return;
     }
     selectedWidgetId = current->id;
@@ -619,13 +619,13 @@ void WallpaperLibraryWindow::Impl::ToggleWidget() {
 void WallpaperLibraryWindow::Impl::RemoveWidget() {
     const auto current = SelectedWidget();
     if (!current) return;
-    whaledesk::log::Info(L"UI.Widgets", L"鐢ㄦ埛璇锋眰鍒犻櫎灏忕粍浠? \"" + current->title + L"\" (id=" + current->id + L")");
-    if (MessageBoxW(window, (L"鍒犻櫎灏忕粍浠垛€? + current->title + L"鈥濓紵").c_str(), L"椴搁奔",
+    whaledesk::log::Info(L"UI.Widgets", L"用户请求删除小组件: \"" + current->title + L"\" (id=" + current->id + L")");
+    if (MessageBoxW(window, (L"删除小组件“" + current->title + L"”？").c_str(), L"鲸鱼",
                     MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     const auto result = widgetController.Remove(current->id);
-    whaledesk::log::Info(L"UI.Widgets", L"鍒犻櫎灏忕粍浠剁粨鏋? " + result.message);
+    whaledesk::log::Info(L"UI.Widgets", L"删除小组件结果: " + result.message);
     if (!result.success) {
-        MessageBoxW(window, result.message.empty() ? L"鍒犻櫎灏忕粍浠跺け璐ャ€? : result.message.c_str(), L"椴搁奔", MB_OK | MB_ICONERROR);
+        MessageBoxW(window, result.message.empty() ? L"删除小组件失败。" : result.message.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
         return;
     }
     selectedWidgetId.clear();
@@ -642,12 +642,12 @@ void WallpaperLibraryWindow::Impl::ShowWallpaperContextMenu(POINT screenPoint) {
     const auto selected = SelectedWallpaper();
     if (!selected) return;
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, SourceMissing(*selected) ? MF_STRING | MF_GRAYED : MF_STRING, kMenuApply, L"搴旂敤鍒版闈?);
-    AppendMenuW(menu, MF_STRING, kMenuFavorite, selected->favorite ? L"鍙栨秷鏀惰棌" : L"鏀惰棌");
+    AppendMenuW(menu, SourceMissing(*selected) ? MF_STRING | MF_GRAYED : MF_STRING, kMenuApply, L"应用到桌面");
+    AppendMenuW(menu, MF_STRING, kMenuFavorite, selected->favorite ? L"取消收藏" : L"收藏");
     if (selected->kind == LibraryWallpaperKind::Web)
-        AppendMenuW(menu, MF_STRING, kMenuWebParameters, L"鍙傛暟璁剧疆...");
+        AppendMenuW(menu, MF_STRING, kMenuWebParameters, L"参数设置...");
     if (selected->kind != LibraryWallpaperKind::Scene)
-        AppendMenuW(menu, MF_STRING, kMenuRemove, L"绉诲嚭搴?);
+        AppendMenuW(menu, MF_STRING, kMenuRemove, L"移出库");
     TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN, screenPoint.x, screenPoint.y, 0, window, nullptr);
     DestroyMenu(menu);
 }

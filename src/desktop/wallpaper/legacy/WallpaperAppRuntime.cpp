@@ -1,4 +1,4 @@
-﻿#include "WallpaperApp.h"
+#include "WallpaperApp.h"
 
 namespace whaledesk::wallpaper::legacy {
 
@@ -71,7 +71,7 @@ int WallpaperApp::Run() {
     // Every control in it is WS_TABSTOP -- the wallpaper search box, the nav and
     // filter buttons, the target combo, and the whole API page -- but the pump had
     // no IsDialogMessageW, so a keyboard-only user could not reach a single one of
-    // those fields. That is LAY-02's "閿洏鍙畬鎴愭悳绱€侀厤缃€侀瑙堝拰搴旂敤" failing
+    // those fields. That is LAY-02's "键盘可完成搜索、配置、预览和应用" failing
     // outright rather than partially.
     //
     // Adding it here is safe for this window specifically, which is why it is not
@@ -110,9 +110,9 @@ int WallpaperApp::Run() {
 }
 
 void WallpaperApp::SetEnabled(bool enabled) {
-    whaledesk::log::Info(L"Wallpaper", L"SetEnabled(" + std::wstring(enabled ? L"true" : L"false") + L") 璇锋眰");
+    whaledesk::log::Info(L"Wallpaper", L"SetEnabled(" + std::wstring(enabled ? L"true" : L"false") + L") 请求");
     if (config_.enabled == enabled) {
-        whaledesk::log::Info(L"Wallpaper", L"褰撳墠鐘舵€佸凡涓庣洰鏍囦竴鑷?(enabled=" + std::wstring(enabled ? L"1" : L"0") + L")锛屽拷鐣ラ噸澶嶈姹?);
+        whaledesk::log::Info(L"Wallpaper", L"当前状态已与目标一致 (enabled=" + std::wstring(enabled ? L"1" : L"0") + L")，忽略重复请求");
         libraryWindow_.SetWallpaperEnabledState(config_.enabled);
         return;
     }
@@ -123,7 +123,7 @@ void WallpaperApp::SetEnabled(bool enabled) {
 
     bool applied = false;
     if (enabled) {
-        whaledesk::log::Info(L"Wallpaper", L"姝ｅ湪鍚姩澹佺焊杩愯鏃讹紝鎸傝浇妗岄潰鍥惧眰...");
+        whaledesk::log::Info(L"Wallpaper", L"正在启动壁纸运行时，挂载桌面图层...");
         performanceStopped_ = false;
         videoSet_.SetPaused(false);
         independentHost_.SetPaused(false);
@@ -140,10 +140,10 @@ void WallpaperApp::SetEnabled(bool enabled) {
             applied = mountOk_;
         }
         if (applied) {
-            whaledesk::log::Info(L"Wallpaper", L"澹佺焊宸叉垚鍔熸寕杞藉苟鏄剧ず鍦ㄦ闈?(Scene=" + config_.scene + L", Layout=" + config_.layout + L")");
+            whaledesk::log::Info(L"Wallpaper", L"壁纸已成功挂载并显示在桌面 (Scene=" + config_.scene + L", Layout=" + config_.layout + L")");
         }
     } else {
-        whaledesk::log::Info(L"Wallpaper", L"姝ｅ湪鍋滄澹佺焊杩愯鏃?(鏆傚仠瑙嗛銆侀攢姣佺嫭绔嬫樉绀哄櫒娓叉煋鍣ㄣ€侀殣钘?host HWND)...");
+        whaledesk::log::Info(L"Wallpaper", L"正在停止壁纸运行时 (暂停视频、销毁独立显示器渲染器、隐藏 host HWND)...");
         videoSet_.SetPaused(true);
         independentHost_.SetPaused(true);
         StopRuntime();
@@ -162,18 +162,18 @@ void WallpaperApp::SetEnabled(bool enabled) {
         }
         SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, nullptr, SPIF_SENDCHANGE);
 
-        whaledesk::log::Info(L"Wallpaper", L"宸查殣钘忓绾稿浘灞傚苟鍚戞闈㈠彂閫侀噸缁樹俊鍙凤紝鎴愬姛鎭㈠鍘熺敓妗岄潰鑳屾櫙");
+        whaledesk::log::Info(L"Wallpaper", L"已隐藏壁纸图层并向桌面发送重绘信号，成功恢复原生桌面背景");
         applied = true;
     }
 
     if (!applied) {
-        whaledesk::log::Error(L"Wallpaper", L"SetEnabled 鎸傝浇澶辫触锛屽洖婊氱姸鎬佷负 disabled");
+        whaledesk::log::Error(L"Wallpaper", L"SetEnabled 挂载失败，回滚状态为 disabled");
         config_.enabled = !targetEnabled;
         SaveConfig(config_);
         StopRuntime();
         if (host_ && IsWindow(host_)) ShowWindow(host_, SW_HIDE);
     } else {
-        whaledesk::log::Info(L"Wallpaper", L"SetEnabled(" + std::wstring(enabled ? L"true" : L"false") + L") 鎴愬姛鐢熸晥");
+        whaledesk::log::Info(L"Wallpaper", L"SetEnabled(" + std::wstring(enabled ? L"true" : L"false") + L") 成功生效");
     }
 
     RefreshSettings();
@@ -224,7 +224,7 @@ std::vector<whaledesk::wallpaper::WallpaperLibraryTarget> WallpaperApp::LibraryT
         whaledesk::wallpaper::WallpaperLibraryTarget target;
         target.monitorId = whaledesk::wallpaper::StableMonitorKey(monitor);
         target.displayName = !monitor.friendlyName.empty() ? monitor.friendlyName :
-                             (!monitor.deviceName.empty() ? monitor.deviceName : L"鏄剧ず鍣?);
+                             (!monitor.deviceName.empty() ? monitor.deviceName : L"显示器");
         target.primary = monitor.primary;
         targets.push_back(std::move(target));
     }
@@ -268,19 +268,19 @@ bool WallpaperApp::ApplyWallpaperItemToConfig(Config& next, const whaledesk::wal
 std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::WallpaperLibraryItem& item, const std::wstring& targetMonitorId) {
     using Kind = whaledesk::wallpaper::LibraryWallpaperKind;
     if (item.kind == Kind::Unknown) {
-        whaledesk::log::Warn(L"Wallpaper", L"ApplyLibraryItem 澶辫触: 鏈煡澹佺焊绫诲瀷");
-        libraryError_ = L"澹佺焊搴撲腑瀛樺湪绫诲瀷鏈煡鐨勯」鐩?;
-        return L"鈥? + item.title + L"鈥濈殑绫诲瀷鏃犳硶璇嗗埆锛屼笉鑳藉簲鐢ㄣ€?;
+        whaledesk::log::Warn(L"Wallpaper", L"ApplyLibraryItem 失败: 未知壁纸类型");
+        libraryError_ = L"壁纸库中存在类型未知的项目";
+        return L"“" + item.title + L"”的类型无法识别，不能应用。";
     }
 
-    whaledesk::log::Info(L"Wallpaper", L"ApplyLibraryItem: id=" + item.id + L", title=\"" + item.title + L"\", target=" + (targetMonitorId.empty() ? L"鍏ㄥ眬" : targetMonitorId));
+    whaledesk::log::Info(L"Wallpaper", L"ApplyLibraryItem: id=" + item.id + L", title=\"" + item.title + L"\", target=" + (targetMonitorId.empty() ? L"全局" : targetMonitorId));
     std::wstring error;
     if (item.kind == Kind::Web) {
         if (!whaledesk::wallpaper::ActivateWebWallpaperItem(item, targetMonitorId, &error)) {
-            libraryError_ = error.empty() ? L"Web 澹佺焊搴旂敤澶辫触" : error;
-            whaledesk::log::Error(L"Wallpaper", L"ActivateWebWallpaperItem 澶辫触: " + libraryError_);
+            libraryError_ = error.empty() ? L"Web 壁纸应用失败" : error;
+            whaledesk::log::Error(L"Wallpaper", L"ActivateWebWallpaperItem 失败: " + libraryError_);
             RefreshSettings();
-            return libraryError_.empty() ? L"Web 澹佺焊搴旂敤澶辫触銆? : libraryError_;
+            return libraryError_.empty() ? L"Web 壁纸应用失败。" : libraryError_;
         }
         config_ = LoadConfig();
         assignments_.Load();
@@ -291,14 +291,14 @@ std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::Wallpape
         libraryWindow_.Refresh();
         automationWindow_.Refresh();
         RefreshSettings();
-        whaledesk::log::Info(L"Wallpaper", L"Web 澹佺焊宸叉垚鍔熷簲鐢?);
+        whaledesk::log::Info(L"Wallpaper", L"Web 壁纸已成功应用");
         return {};
     }
     if (!targetMonitorId.empty()) {
         const auto* monitor = whaledesk::wallpaper::FindMonitorByStableId(topology_, targetMonitorId);
         const std::wstring friendly = monitor ?
             (!monitor->friendlyName.empty() ? monitor->friendlyName : monitor->deviceName) : L"";
-        whaledesk::log::Info(L"Wallpaper", L"[鎸囧畾灞忓箷鍒嗛厤] 灞忓箷 ID=" + targetMonitorId + L" (璁惧鍚?" + (monitor ? monitor->deviceName : L"鏈煡") + L", 鍚嶇О=" + friendly + L") -> 澹佺焊: \"" + item.title + L"\" (id=" + item.id + L")");
+        whaledesk::log::Info(L"Wallpaper", L"[指定屏幕分配] 屏幕 ID=" + targetMonitorId + L" (设备名=" + (monitor ? monitor->deviceName : L"未知") + L", 名称=" + friendly + L") -> 壁纸: \"" + item.title + L"\" (id=" + item.id + L")");
         // Reload latest persisted state before updating one monitor so sibling
         // Web/control-service assignments on disk are preserved instead of clobbered.
         config_ = LoadConfig();
@@ -308,15 +308,15 @@ std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::Wallpape
         }
         if (!assignments_.AssignById(targetMonitorId, item.id, friendly, &error)) {
             libraryError_ = error;
-            whaledesk::log::Error(L"Wallpaper", L"鏄剧ず鍣ㄥ垎閰嶅け璐? " + error);
+            whaledesk::log::Error(L"Wallpaper", L"显示器分配失败: " + error);
             RefreshSettings();
-            return error.empty() ? L"鏄剧ず鍣ㄥ垎閰嶅け璐ャ€? : error;
+            return error.empty() ? L"显示器分配失败。" : error;
         }
         config_.layout = L"independent";
         config_.enabled = true;
         SaveConfig(config_);
         ApplyConfig(config_, false);
-        whaledesk::log::Info(L"Wallpaper", L"鎴愬姛灏嗗绾?\"" + item.title + L"\" 鍒嗛厤鑷虫樉绀哄櫒 ID=" + targetMonitorId);
+        whaledesk::log::Info(L"Wallpaper", L"成功将壁纸 \"" + item.title + L"\" 分配至显示器 ID=" + targetMonitorId);
     } else {
         Config next = config_;
         next.enabled = true;
@@ -328,7 +328,7 @@ std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::Wallpape
                                    (item.kind == Kind::Video ? L"Video" :
                                    (item.kind == Kind::Web ? L"Web" :
                                    (item.kind == Kind::Image ? L"Image" : L"Unknown"))));
-        whaledesk::log::Info(L"Wallpaper", L"[鍏ㄥ眬搴旂敤澹佺焊] 瑕嗙洊鎵€鏈夊睆骞?(Span 妯″紡) -> 澹佺焊: \"" + item.title + L"\" (id=" + item.id + L", kind=" + std::wstring(kindText) + L")");
+        whaledesk::log::Info(L"Wallpaper", L"[全局应用壁纸] 覆盖所有屏幕 (Span 模式) -> 壁纸: \"" + item.title + L"\" (id=" + item.id + L", kind=" + std::wstring(kindText) + L")");
         if (!ApplyWallpaperItemToConfig(next, item)) {
             if (item.kind == Kind::Scene) {
                 whaledesk::content::ManagedContentPackageInfo managed;
@@ -340,15 +340,15 @@ std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::Wallpape
                 if (whaledesk::content::WhaleContentPackageManager::Resolve(
                         whaledesk::content::ContentKind::Wallpaper, item.id, &managed, &resolveError)) {
                     if (managed.runtime != whaledesk::content::ContentRuntimeKind::Scene) {
-                        resolveError = L"鍐呭鍖呭０鏄庣殑杩愯鏃朵笉鏄?Scene锛屾棤娉曢€氳繃 Scene 寮曟搸鍚姩銆?;
+                        resolveError = L"内容包声明的运行时不是 Scene，无法通过 Scene 引擎启动。";
                     } else if (whaledesk::content::WhaleContentPackage::Load(
                                    managed.packageRoot, &loadedPackage, &resolveError) &&
                                whaledesk::content::WhaleContentDefinitionLoader::FromPackage(
                                    loadedPackage, &contentDef, &resolveError)) {
                         if (contentDef.kind != whaledesk::content::ContentKind::Wallpaper) {
-                            resolveError = L"璇ュ唴瀹瑰寘涓嶆槸澹佺焊鍖咃紙manifest kind != wallpaper锛夈€?;
+                            resolveError = L"该内容包不是壁纸包（manifest kind != wallpaper）。";
                         } else if (contentDef.runtime != whaledesk::content::ContentRuntimeKind::Scene) {
-                            resolveError = L"鍐呭鍖呰繍琛屾€佸畾涔変笉鏄?Scene銆?;
+                            resolveError = L"内容包运行态定义不是 Scene。";
                         } else if (whaledesk::content::WhaleSceneSerializer::DeserializePackage(
                                        loadedPackage, &sceneDef, &resolveError)) {
                             validContentScene = true;
@@ -358,14 +358,14 @@ std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::Wallpape
                 if (validContentScene) {
                     topology_ = whaledesk::wallpaper::QueryMonitorTopology();
                     if (!topology_.Valid() || topology_.monitors.empty()) {
-                        libraryError_ = L"娌℃湁鍙敤浜庡垎閰嶇殑鏄剧ず鍣ㄣ€?;
+                        libraryError_ = L"没有可用于分配的显示器。";
                         whaledesk::log::Error(L"Wallpaper", libraryError_);
                         RefreshSettings();
                         return libraryError_;
                     }
                     std::wstring assignError;
                     if (!assignments_.AssignAll(topology_, item.id, &assignError)) {
-                        libraryError_ = assignError.empty() ? L"鏄剧ず鍣ㄥ垎閰嶅け璐ャ€? : assignError;
+                        libraryError_ = assignError.empty() ? L"显示器分配失败。" : assignError;
                         whaledesk::log::Error(L"Wallpaper", libraryError_);
                         RefreshSettings();
                         return libraryError_;
@@ -376,27 +376,27 @@ std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::Wallpape
                     ApplyConfig(config_, false);
                     whaledesk::log::Info(
                         L"Wallpaper",
-                        L"Content Scene 宸茶嚜鍔ㄥ垎閰嶅埌鎵€鏈夋樉绀哄櫒骞跺垏涓虹嫭绔嬪竷灞€: id=" + item.id);
+                        L"Content Scene 已自动分配到所有显示器并切为独立布局: id=" + item.id);
                 } else {
                     const std::wstring why = !resolveError.empty()
                         ? resolveError
-                        : L"鈥? + item.title + L"鈥濆皻娌℃湁鍙敤鐨勮繍琛屾椂锛屾湭淇敼褰撳墠妗岄潰銆?;
+                        : L"“" + item.title + L"”尚没有可用的运行时，未修改当前桌面。";
                     libraryError_ = why;
-                    whaledesk::log::Error(L"Wallpaper", L"ApplyWallpaperItemToConfig 澶辫触: " + why);
+                    whaledesk::log::Error(L"Wallpaper", L"ApplyWallpaperItemToConfig 失败: " + why);
                     RefreshSettings();
                     return why;
                 }
             } else {
-                const std::wstring why = L"鈥? + item.title + L"鈥濊繖涓被鍨嬪綋鍓嶄笉鍙繍琛岋紝鏈慨鏀瑰綋鍓嶆闈€?;
+                const std::wstring why = L"“" + item.title + L"”这个类型当前不可运行，未修改当前桌面。";
                 libraryError_ = why;
-                whaledesk::log::Error(L"Wallpaper", L"ApplyWallpaperItemToConfig 澶辫触: " + why);
+                whaledesk::log::Error(L"Wallpaper", L"ApplyWallpaperItemToConfig 失败: " + why);
                 RefreshSettings();
                 return why;
             }
         } else {
             assignments_.ClearAll();
             ApplyConfig(next);
-            whaledesk::log::Info(L"Wallpaper", L"宸叉垚鍔熷叏灞€搴旂敤澹佺焊 \"" + item.title + L"\" (scene=" + next.scene + L")");
+            whaledesk::log::Info(L"Wallpaper", L"已成功全局应用壁纸 \"" + item.title + L"\" (scene=" + next.scene + L")");
         }
     }
 
@@ -460,12 +460,12 @@ void WallpaperApp::ApplyAutomationDecision(const whaledesk::wallpaper::Automatio
     if (decision.kind == DecisionKind::ApplyWallpaper) {
         const auto item = library_.Find(decision.targetId);
         if (!item || !ApplyWallpaperItemToConfig(config_, *item)) {
-            automationError_ = L"鑷姩鍖栧紩鐢ㄧ殑澹佺焊涓嶅彲鐢細" + decision.targetId;
+            automationError_ = L"自动化引用的壁纸不可用：" + decision.targetId;
             RefreshSettings();
             return;
         }
         config_.enabled = true;
-        lastAutomationNote_ = decision.reason + L" 路 " + (item->title.empty() ? item->id : item->title);
+        lastAutomationNote_ = decision.reason + L" · " + (item->title.empty() ? item->id : item->title);
         ApplyConfig(config_);
         std::wstring markError;
         library_.MarkUsed(item->id, &markError);
@@ -473,13 +473,13 @@ void WallpaperApp::ApplyAutomationDecision(const whaledesk::wallpaper::Automatio
     } else if (decision.kind == DecisionKind::ApplyProfile) {
         const auto profile = automation_.FindProfile(decision.targetId);
         if (!profile) {
-            automationError_ = L"鑷姩鍖栧紩鐢ㄧ殑 Profile 涓嶅瓨鍦細" + decision.targetId;
+            automationError_ = L"自动化引用的 Profile 不存在：" + decision.targetId;
             RefreshSettings();
             return;
         }
         const auto item = library_.Find(profile->wallpaperId);
         if (!item) {
-            automationError_ = L"Profile 寮曠敤鐨勫绾镐笉瀛樺湪锛? + profile->wallpaperId;
+            automationError_ = L"Profile 引用的壁纸不存在：" + profile->wallpaperId;
             RefreshSettings();
             return;
         }
@@ -504,11 +504,11 @@ void WallpaperApp::ApplyAutomationDecision(const whaledesk::wallpaper::Automatio
         next.videoRate = profile->videoRate;
         next.pauseFullscreen = next.fullscreenAction == whaledesk::wallpaper::PerformanceAction::Pause;
         if (!ApplyWallpaperItemToConfig(next, *item)) {
-            automationError_ = L"Profile 褰撳墠寮曠敤鐨勫绾哥被鍨嬪皻涓嶅彲杩愯銆?;
+            automationError_ = L"Profile 当前引用的壁纸类型尚不可运行。";
             RefreshSettings();
             return;
         }
-        lastAutomationNote_ = decision.reason + L" 路 Profile " + profile->name;
+        lastAutomationNote_ = decision.reason + L" · Profile " + profile->name;
         ApplyConfig(next);
         std::wstring markError;
         library_.MarkUsed(item->id, &markError);
@@ -602,7 +602,7 @@ bool WallpaperApp::StartIndependent(bool recovery = false) {
         topology_, assignments_, library_, GlobalFallbackDescriptor());
     if (resolved.empty()) {
         independentHost_.Stop();
-        lastMediaError_ = L"Independent 妯″紡娌℃湁鍙敤鏄剧ず鍣?;
+        lastMediaError_ = L"Independent 模式没有可用显示器";
         return false;
     }
     if (recovery) independentHost_.Stop();
@@ -611,7 +611,7 @@ bool WallpaperApp::StartIndependent(bool recovery = false) {
                                 config_.focalX, config_.focalY,
                                 CurrentIndependentVideoSettings())) {
         lastMediaError_ = independentHost_.LastErrorText();
-        if (lastMediaError_.empty()) lastMediaError_ = L"Independent Surface 鍚姩澶辫触";
+        if (lastMediaError_.empty()) lastMediaError_ = L"Independent Surface 启动失败";
         return false;
     }
     lastMediaError_.clear();
@@ -622,7 +622,7 @@ bool WallpaperApp::StartGlobalVideo(bool recovery = false) {
     if (!recovery) ResetRecoveryState();
     videoSet_.Stop();
     if (config_.video.empty() || !fs::exists(config_.video)) {
-        lastMediaError_ = L"瑙嗛鏂囦欢涓嶅瓨鍦?;
+        lastMediaError_ = L"视频文件不存在";
         return false;
     }
     videoSet_.SetLooping(config_.videoLoop);
@@ -635,7 +635,7 @@ bool WallpaperApp::StartGlobalVideo(bool recovery = false) {
                          whaledesk::wallpaper::ParseScaleMode(config_.scale),
                          config_.focalX, config_.focalY)) {
         lastMediaError_ = videoSet_.LastErrorText();
-        if (lastMediaError_.empty()) lastMediaError_ = L"Media Foundation 鏃犳硶鍚姩璇ヨ棰?;
+        if (lastMediaError_.empty()) lastMediaError_ = L"Media Foundation 无法启动该视频";
         return false;
     }
     videoSet_.SetPaused(false);
@@ -715,17 +715,17 @@ void WallpaperApp::ApplyPerformanceSnapshot(const whaledesk::wallpaper::Performa
                     : whaledesk::wallpaper::PerformanceAction::Normal;
                 effective.targetFps = std::max(1, maxActiveFps);
             }
-            if (!firstReason.empty()) effective.reason = firstReason + L"锛堟寜灞忕嫭绔嬶級";
+            if (!firstReason.empty()) effective.reason = firstReason + L"（按屏独立）";
         }
     }
 
     if (effective.action != lastLoggedAction_) {
-        const wchar_t* actionName = effective.action == whaledesk::wallpaper::PerformanceAction::Normal ? L"姝ｅ父娓叉煋" :
-                                    (effective.action == whaledesk::wallpaper::PerformanceAction::Throttle ? L"闄嶅抚鑺傝兘" :
-                                    (effective.action == whaledesk::wallpaper::PerformanceAction::Pause ? L"鏆傚仠娓叉煋" : L"鍋滄/鍗歌浇璧勬簮"));
-        whaledesk::log::Info(L"Wallpaper", L"鎬ц兘绛栫暐鍔ㄦ€佽皟鏁? 鍔ㄤ綔=" + std::wstring(actionName) +
-            L", 鐩爣FPS=" + std::to_wstring(effective.targetFps) +
-            (effective.reason.empty() ? L"" : (L", 鍘熷洜=" + effective.reason)));
+        const wchar_t* actionName = effective.action == whaledesk::wallpaper::PerformanceAction::Normal ? L"正常渲染" :
+                                    (effective.action == whaledesk::wallpaper::PerformanceAction::Throttle ? L"降帧节能" :
+                                    (effective.action == whaledesk::wallpaper::PerformanceAction::Pause ? L"暂停渲染" : L"停止/卸载资源"));
+        whaledesk::log::Info(L"Wallpaper", L"性能策略动态调整: 动作=" + std::wstring(actionName) +
+            L", 目标FPS=" + std::to_wstring(effective.targetFps) +
+            (effective.reason.empty() ? L"" : (L", 原因=" + effective.reason)));
         lastLoggedAction_ = effective.action;
     }
 
@@ -740,7 +740,7 @@ void WallpaperApp::ApplyPerformanceSnapshot(const whaledesk::wallpaper::Performa
 
     if (stop) {
         if (!performanceStopped_) {
-            // WE-C1: True resource release on Stop 鈥?tear down D3D11/D2D/video/audioTap
+            // WE-C1: True resource release on Stop — tear down D3D11/D2D/video/audioTap
             // instead of merely hiding the window while VRAM stays allocated.
             StopRuntime();
             imageBitmap_.Reset();
@@ -840,7 +840,7 @@ void WallpaperApp::HandleMediaHealth() {
     healthySinceMs_ = 0;
     lastMediaError_ = mediaError;
     if (recoveryAttempts_ >= kMaxMediaRecoveryAttempts) {
-        recoveryNote_ = L"鑷姩鎭㈠宸茶揪鍒?3 娆′笂闄愶紱褰撳墠 Surface 淇濇寔瀹夊叏 fallback銆?;
+        recoveryNote_ = L"自动恢复已达到 3 次上限；当前 Surface 保持安全 fallback。";
         return;
     }
     if (lastRecoveryAttemptMs_ != 0 && now - lastRecoveryAttemptMs_ < kMediaRecoveryCooldownMs) return;
@@ -849,8 +849,8 @@ void WallpaperApp::HandleMediaHealth() {
     lastRecoveryAttemptMs_ = now;
     const bool ok = IsIndependent() ? StartIndependent(true) : StartGlobalVideo(true);
     recoveryNote_ = ok
-        ? (L"宸茶嚜鍔ㄩ噸寤哄绾哥绾匡紙绗?" + std::to_wstring(recoveryAttempts_) + L"/3 娆★級銆?)
-        : (L"鑷姩閲嶅缓澶辫触锛堢 " + std::to_wstring(recoveryAttempts_) + L"/3 娆★級锛? + lastMediaError_);
+        ? (L"已自动重建壁纸管线（第 " + std::to_wstring(recoveryAttempts_) + L"/3 次）。")
+        : (L"自动重建失败（第 " + std::to_wstring(recoveryAttempts_) + L"/3 次）：" + lastMediaError_);
     RefreshSettings();
 }
 
@@ -886,15 +886,15 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
 
     switch (message) {
     case kShowSettings:
-        whaledesk::log::Info(L"Wallpaper", L"鏀跺埌 IPC 娑堟伅 kShowSettings锛屾樉绀鸿缃腑蹇?);
+        whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kShowSettings，显示设置中心");
         ShowSettings();
         return 0;
     case kSetEnabled:
-        whaledesk::log::Info(L"Wallpaper", L"鏀跺埌 IPC 娑堟伅 kSetEnabled: " + std::wstring(wParam != 0 ? L"鍚敤" : L"鍋滅敤"));
+        whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kSetEnabled: " + std::wstring(wParam != 0 ? L"启用" : L"停用"));
         SetEnabled(wParam != 0);
         return 0;
     case kReloadConfig:
-        whaledesk::log::Info(L"Wallpaper", L"鏀跺埌 IPC 娑堟伅 kReloadConfig锛岄噸杞介厤缃苟鍒锋柊娓叉煋");
+        whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kReloadConfig，重载配置并刷新渲染");
         config_ = LoadConfig();
         config_.enabled = true;
         assignments_.Load();
@@ -1003,7 +1003,7 @@ bool WallpaperApp::AttachToDesktop() {
     lastMountError_.clear();
     const auto layoutMode = whaledesk::wallpaper::ParseLayoutMode(config_.layout);
     if (!host_ || !IsWindow(host_)) {
-        lastMountError_ = L"Wallpaper host window 涓嶅瓨鍦?;
+        lastMountError_ = L"Wallpaper host window 不存在";
         SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode::None, lastMountError_, &topology_, layoutMode);
         return false;
     }
@@ -1011,7 +1011,7 @@ bool WallpaperApp::AttachToDesktop() {
     topology_ = whaledesk::wallpaper::QueryMonitorTopology();
     if (!topology_.Valid()) {
         attachedParent_ = nullptr;
-        lastMountError_ = L"娌℃湁妫€娴嬪埌鏈夋晥鐨?Windows 鏄剧ず鍣ㄦ嫇鎵?;
+        lastMountError_ = L"没有检测到有效的 Windows 显示器拓扑";
         SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode::None, lastMountError_, &topology_, layoutMode);
         return false;
     }
@@ -1021,7 +1021,7 @@ bool WallpaperApp::AttachToDesktop() {
     std::wstring shellError;
     if (!shellHost_.EnsureCurrent(&shellError)) {
         attachedParent_ = nullptr;
-        lastMountError_ = shellError.empty() ? L"DesktopShellHost 鏃犳硶瑙ｆ瀽 Windows 妗岄潰灞? : shellError;
+        lastMountError_ = shellError.empty() ? L"DesktopShellHost 无法解析 Windows 桌面层" : shellError;
         SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode::None, lastMountError_, &topology_, layoutMode);
         return false;
     }
@@ -1031,7 +1031,7 @@ bool WallpaperApp::AttachToDesktop() {
     if (!shellHost_.EnsureSurface(host_, whaledesk::wallpaper::DesktopSurfaceRole::Wallpaper,
                                   desktopBounds, visible, &shellError)) {
         attachedParent_ = shellHost_.SurfaceParent();
-        lastMountError_ = shellError.empty() ? L"DesktopShellHost 鏃犳硶鎸傝浇 Wallpaper surface" : shellError;
+        lastMountError_ = shellError.empty() ? L"DesktopShellHost 无法挂载 Wallpaper surface" : shellError;
         SaveMountDiagnostics(shellHost_.Snapshot().mode, lastMountError_, &topology_, layoutMode);
         return false;
     }
@@ -1041,24 +1041,24 @@ bool WallpaperApp::AttachToDesktop() {
 
     const auto health = shellHost_.InspectSurface(host_, whaledesk::wallpaper::DesktopSurfaceRole::Wallpaper);
     if (!health.parent || !health.childStyle || !health.layered || !health.geometry) {
-        lastMountError_ = health.detail.empty() ? L"DesktopShellHost surface health 鏍￠獙澶辫触" : health.detail;
+        lastMountError_ = health.detail.empty() ? L"DesktopShellHost surface health 校验失败" : health.detail;
         SaveMountDiagnostics(shellHost_.Snapshot().mode, lastMountError_, &topology_, layoutMode);
         return false;
     }
 
     RECT hostRect{};
     if (!GetClientRect(host_, &hostRect) || hostRect.right <= hostRect.left || hostRect.bottom <= hostRect.top) {
-        lastMountError_ = L"Wallpaper HWND 娌℃湁鍙粯鍒跺尯鍩?;
+        lastMountError_ = L"Wallpaper HWND 没有可绘制区域";
         SaveMountDiagnostics(shellHost_.Snapshot().mode, lastMountError_, &topology_, layoutMode);
         return false;
     }
 
     mountOk_ = true;
     SaveMountDiagnostics(shellHost_.Snapshot().mode, L"", &topology_, layoutMode);
-    whaledesk::log::Info(L"Wallpaper", L"AttachToDesktop 鎴愬姛鎸傝浇! 鎸傝浇妯″紡=" + std::wstring(whaledesk::wallpaper::DesktopShellHost::ModeKey(shellHost_.Snapshot().mode)) +
-        L", 妗岄潰鐖剁獥鍙?HWND(decimal)=" + std::to_wstring(reinterpret_cast<std::uintptr_t>(attachedParent_)) +
-        L", 澹佺焊 Host HWND(decimal)=" + std::to_wstring(reinterpret_cast<std::uintptr_t>(host_)) +
-        L"\r\n[妫€娴嬪埌鐨勭郴缁熸樉绀哄櫒鎷撴墤]\r\n" + whaledesk::wallpaper::DescribeMonitorTopology(topology_));
+    whaledesk::log::Info(L"Wallpaper", L"AttachToDesktop 成功挂载! 挂载模式=" + std::wstring(whaledesk::wallpaper::DesktopShellHost::ModeKey(shellHost_.Snapshot().mode)) +
+        L", 桌面父窗口 HWND(decimal)=" + std::to_wstring(reinterpret_cast<std::uintptr_t>(attachedParent_)) +
+        L", 壁纸 Host HWND(decimal)=" + std::to_wstring(reinterpret_cast<std::uintptr_t>(host_)) +
+        L"\r\n[检测到的系统显示器拓扑]\r\n" + whaledesk::wallpaper::DescribeMonitorTopology(topology_));
     return true;
 }
 

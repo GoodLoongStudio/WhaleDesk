@@ -1,4 +1,4 @@
-﻿#include "WallpaperLegacyCompat.h"
+#include "WallpaperLegacyCompat.h"
 
 namespace whaledesk::wallpaper::legacy {
 

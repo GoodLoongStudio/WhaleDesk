@@ -1,4 +1,4 @@
-﻿#include "DesktopAiProfileStore.h"
+#include "DesktopAiProfileStore.h"
 #include "whaledesk/DesktopAiSettingsPage.h"
 #include "whaledesk/ApiProfileNotifications.h"
 #include "whaledesk/ApiUrlSecretPolicy.h"
@@ -128,7 +128,7 @@ struct PageState {
     std::size_t selected{};
     bool revealingKey{};
     bool statusOk{true};
-    std::wstring statusMessage{L"鏂板涓€涓?API 閰嶇疆锛屾垨浠庡乏渚ч€夋嫨宸叉湁閰嶇疆銆?};
+    std::wstring statusMessage{L"新增一个 API 配置，或从左侧选择已有配置。"};
     std::vector<std::wstring> probedModels;
     std::wstring probedModelsProfileId;
     int scrollX{};
@@ -364,7 +364,7 @@ struct PageState {
             SetWindowTextW(imageBaseUrl, L"");
             SetWindowTextW(imageModel, L"");
             SetWindowTextW(imageApiKey, L"");
-            SetStatus(L"杩樻病鏈?API 閰嶇疆锛岀偣鍑烩€滄柊澧為厤缃€濆紑濮嬨€?, true);
+            SetStatus(L"还没有 API 配置，点击“新增配置”开始。", true);
             return;
         }
 
@@ -403,11 +403,11 @@ struct PageState {
         }
 
         revealingKey = false;
-        SendMessageW(apiKey, EM_SETPASSWORDCHAR, L'鈼?, 0);
+        SendMessageW(apiKey, EM_SETPASSWORDCHAR, L'●', 0);
         const std::wstring stored = store.Key(profile);
         SetWindowTextW(apiKey, stored.empty() ? L"" : kStoredKeyMask);
         if (!stored.empty() && !HeaderSafeSecret(stored)) {
-            SetStatus(L"杩欎釜閰嶇疆鐨?API Key 鏉ヨ嚜鏃х増鏈笖鏍煎紡寮傚父锛岃閲嶆柊绮樿创 API Key 鍚庝繚瀛樸€?, false);
+            SetStatus(L"这个配置的 API Key 来自旧版本且格式异常，请重新粘贴 API Key 后保存。", false);
         } else {
             const auto firstConfigured = std::find_if(
                 profiles.begin(), profiles.end(), [&](const ApiProfile& item) {
@@ -416,8 +416,8 @@ struct PageState {
             const bool fallbackDefault =
                 firstConfigured != profiles.end() &&
                 static_cast<std::size_t>(std::distance(profiles.begin(), firstConfigured)) == selected;
-            SetStatus(fallbackDefault ? L"榛樿 API锛堝垪琛ㄤ腑鐨勭涓€涓凡閰嶇疆椤癸級" :
-                      (profile.lastMessage.empty() ? L"閰嶇疆宸插姞杞姐€? : profile.lastMessage),
+            SetStatus(fallbackDefault ? L"默认 API（列表中的第一个已配置项）" :
+                      (profile.lastMessage.empty() ? L"配置已加载。" : profile.lastMessage),
                       profile.lastMessage.empty() || profile.lastOk);
         }
     }
@@ -445,45 +445,45 @@ struct PageState {
     }
 
     bool ValidateDraft(ApiProfile& profile, std::wstring& key) {
-        if (profile.name.empty()) profile.name = L"API 閰嶇疆";
+        if (profile.name.empty()) profile.name = L"API 配置";
         const bool duplicateName = std::any_of(
             profiles.begin(), profiles.end(), [&](const ApiProfile& item) {
                 return _wcsicmp(item.id.c_str(), profile.id.c_str()) != 0 &&
                        _wcsicmp(item.name.c_str(), profile.name.c_str()) == 0;
             });
         if (duplicateName) {
-            SetStatus(L"閰嶇疆鍚嶇О涓嶈兘閲嶅锛汚I 绐楀彛浼氭寜杩欎釜鍚嶇О閫夋嫨 API銆?, false);
+            SetStatus(L"配置名称不能重复；AI 窗口会按这个名称选择 API。", false);
             SetFocus(name);
             return false;
         }
         if (profile.baseUrl.empty()) {
-            SetStatus(L"璇疯緭鍏?Base URL銆?, false);
+            SetStatus(L"请输入 Base URL。", false);
             SetFocus(apiUrl);
             return false;
         }
         if (profile.model.empty()) {
-            SetStatus(L"璇疯緭鍏?Model锛屾垨鐐瑰嚮鈥滄帰娴嬫ā鍨嬧€濄€?, false);
+            SetStatus(L"请输入 Model，或点击“探测模型”。", false);
             SetFocus(model);
             return false;
         }
         key = FormKey();
         if (profile.NeedsKey() && key.empty()) {
-            SetStatus(L"璇疯緭鍏?API Key銆?, false);
+            SetStatus(L"请输入 API Key。", false);
             SetFocus(apiKey);
             return false;
         }
         if (!key.empty() && !HeaderSafeSecret(key)) {
-            SetStatus(L"API Key 鍖呭惈闈?HTTP Header 瀹夊叏瀛楃锛岃閲嶆柊绮樿创姝ｇ‘鐨?Key銆?, false);
+            SetStatus(L"API Key 包含非 HTTP Header 安全字符，请重新粘贴正确的 Key。", false);
             SetFocus(apiKey);
             return false;
         }
         if (UrlCarriesSecret(profile.baseUrl)) {
-            SetStatus(L"Base URL 閲屽惈鐤戜技瀵嗛挜鍙傛暟锛汯ey 璇峰～鍒?API Key 瀛楁锛屼笉瑕佸啓鍦ㄥ湴鍧€閲屻€?, false);
+            SetStatus(L"Base URL 里含疑似密钥参数；Key 请填到 API Key 字段，不要写在地址里。", false);
             SetFocus(apiUrl);
             return false;
         }
         if (UrlCarriesSecret(profile.imageBaseUrl)) {
-            SetStatus(L"Image Base URL 閲屽惈鐤戜技瀵嗛挜鍙傛暟锛涜濉啓鍒?Image API Key 瀛楁銆?, false);
+            SetStatus(L"Image Base URL 里含疑似密钥参数；请填写到 Image API Key 字段。", false);
             SetFocus(imageBaseUrl);
             return false;
         }
@@ -499,8 +499,8 @@ struct PageState {
         const std::wstring field = Trim(WindowText(apiKey));
         if (!field.empty() && field != kStoredKeyMask) {
             if (!store.SaveKey(profile, field)) {
-                SetStatus(L"API Key 淇濆瓨鍒?Windows Credential Manager 澶辫触锛學in32=" +
-                          std::to_wstring(GetLastError()) + L"銆?, false);
+                SetStatus(L"API Key 保存到 Windows Credential Manager 失败，Win32=" +
+                          std::to_wstring(GetLastError()) + L"。", false);
                 return false;
             }
         }
@@ -508,7 +508,7 @@ struct PageState {
         const std::wstring imageField = Trim(WindowText(imageApiKey));
         if (!imageField.empty() && imageField != kStoredKeyMask) {
             if (!HeaderSafeSecret(imageField) || !store.SaveImageKey(profile, imageField)) {
-                SetStatus(L"Image API Key 淇濆瓨澶辫触鎴栧寘鍚潪娉?HTTP Header 瀛楃銆?, false);
+                SetStatus(L"Image API Key 保存失败或包含非法 HTTP Header 字符。", false);
                 return false;
             }
         } else if (imageField.empty()) {
@@ -524,7 +524,7 @@ struct PageState {
         agent.ReloadConfig();
         api_profile_notifications::NotifyRuntimeConsumers();
         LoadForm();
-        if (!quiet) SetStatus(L"閰嶇疆宸蹭繚瀛樸€傛柊 AI 绐楀彛榛樿浣跨敤鍒楄〃涓殑绗竴涓凡閰嶇疆 API銆?, true);
+        if (!quiet) SetStatus(L"配置已保存。新 AI 窗口默认使用列表中的第一个已配置 API。", true);
         return true;
     }
 
@@ -546,7 +546,7 @@ struct PageState {
     void NewProfile() {
         ApiProfile profile;
         profile.id = L"custom-" + std::to_wstring(GetTickCount64());
-        std::wstring baseName = L"鏂?API 閰嶇疆";
+        std::wstring baseName = L"新 API 配置";
         profile.name = baseName;
         for (int suffix = 2;; ++suffix) {
             const bool used = std::any_of(profiles.begin(), profiles.end(), [&](const ApiProfile& item) {
@@ -555,7 +555,7 @@ struct PageState {
             if (!used) break;
             profile.name = baseName + L" " + std::to_wstring(suffix);
         }
-        profile.lastMessage = L"濉啓 Base URL銆丄PI Key锛岀劧鍚庢帰娴嬫垨濉啓 Model銆?;
+        profile.lastMessage = L"填写 Base URL、API Key，然后探测或填写 Model。";
         profiles.push_back(std::move(profile));
         selected = profiles.size() - 1;
         probedModels.clear();
@@ -570,29 +570,29 @@ struct PageState {
         ApiProfile profile = FormProfile();
         const std::wstring key = FormKey();
         if (profile.baseUrl.empty()) {
-            SetStatus(L"璇峰厛濉啓 Base URL銆?, false);
+            SetStatus(L"请先填写 Base URL。", false);
             SetFocus(apiUrl);
             return;
         }
         if (profile.NeedsKey() && key.empty()) {
-            SetStatus(L"璇峰厛濉啓 API Key銆?, false);
+            SetStatus(L"请先填写 API Key。", false);
             SetFocus(apiKey);
             return;
         }
         if (!key.empty() && !HeaderSafeSecret(key)) {
-            SetStatus(L"API Key 鏍煎紡寮傚父锛岃閲嶆柊绮樿创姝ｇ‘鐨?Key銆?, false);
+            SetStatus(L"API Key 格式异常，请重新粘贴正确的 Key。", false);
             SetFocus(apiKey);
             return;
         }
 
         EnableWindow(probeModelsButton, FALSE);
-        SetStatus(L"姝ｅ湪鎺㈡祴鍙敤妯″瀷鈥?, true);
+        SetStatus(L"正在探测可用模型…", true);
         UpdateWindow(panel);
         const ModelProbeResult probe = agent.ProbeModels(profile.baseUrl, key, false);
         EnableWindow(probeModelsButton, TRUE);
 
         if (!probe.ok) {
-            SetStatus(probe.message.empty() ? L"妯″瀷鎺㈡祴澶辫触锛岃妫€鏌ュ湴鍧€銆佸瘑閽ュ拰缃戠粶銆? : probe.message, false);
+            SetStatus(probe.message.empty() ? L"模型探测失败，请检查地址、密钥和网络。" : probe.message, false);
             return;
         }
 
@@ -600,7 +600,7 @@ struct PageState {
         if (selectedModel.empty()) selectedModel = Trim(probe.recommendedModel);
         if (selectedModel.empty() && !probe.models.empty()) selectedModel = Trim(probe.models.front());
         if (selectedModel.empty() && probe.models.empty()) {
-            SetStatus(L"杩炴帴鎴愬姛锛屼絾鏈嶅姟娌℃湁杩斿洖妯″瀷鍒楄〃锛汳odel 鍙互鎵嬪姩濉啓銆?, true);
+            SetStatus(L"连接成功，但服务没有返回模型列表；Model 可以手动填写。", true);
             return;
         }
 
@@ -612,8 +612,8 @@ struct PageState {
         SendMessageW(model, CB_SHOWDROPDOWN, TRUE, 0);
         SetFocus(model);
         const std::size_t count = probedModels.size();
-        SetStatus(L"鎺㈡祴鍒?" + std::to_wstring(count) +
-                  L" 涓ā鍨嬶紝璇蜂粠 Model 涓嬫媺妗嗛€夋嫨锛涗篃鍙互鐩存帴杈撳叆鑷畾涔夋ā鍨嬨€?, true);
+        SetStatus(L"探测到 " + std::to_wstring(count) +
+                  L" 个模型，请从 Model 下拉框选择；也可以直接输入自定义模型。", true);
     }
 
     void TestConnection() {
@@ -621,27 +621,27 @@ struct PageState {
         ApiProfile profile = FormProfile();
         std::wstring key = FormKey();
         if (profile.baseUrl.empty()) {
-            SetStatus(L"璇峰厛濉啓 Base URL銆?, false);
+            SetStatus(L"请先填写 Base URL。", false);
             return;
         }
         if (profile.NeedsKey() && key.empty()) {
-            SetStatus(L"璇峰厛濉啓 API Key銆?, false);
+            SetStatus(L"请先填写 API Key。", false);
             return;
         }
         if (!key.empty() && !HeaderSafeSecret(key)) {
-            SetStatus(L"API Key 鏍煎紡寮傚父锛岃閲嶆柊绮樿创姝ｇ‘鐨?Key銆?, false);
+            SetStatus(L"API Key 格式异常，请重新粘贴正确的 Key。", false);
             return;
         }
 
         EnableWindow(testButton, FALSE);
-        SetStatus(L"姝ｅ湪娴嬭瘯杩炴帴鈥?, true);
+        SetStatus(L"正在测试连接…", true);
         UpdateWindow(panel);
         const ModelProbeResult probe = agent.ProbeModels(profile.baseUrl, key, false);
         EnableWindow(testButton, TRUE);
 
         profile.lastOk = probe.ok;
-        profile.lastMessage = probe.ok ? L"杩炴帴姝ｅ父" :
-            (probe.message.empty() ? L"杩炴帴娴嬭瘯澶辫触銆? : probe.message);
+        profile.lastMessage = probe.ok ? L"连接正常" :
+            (probe.message.empty() ? L"连接测试失败。" : probe.message);
         if (probe.ok) {
             if (profile.model.empty()) {
                 profile.model = probe.recommendedModel;
@@ -673,13 +673,13 @@ struct PageState {
             selected = 0;
             RebuildList();
             EnableForm(false);
-            SetStatus(L"閰嶇疆宸插垹闄ゃ€?, true);
+            SetStatus(L"配置已删除。", true);
             return;
         }
         if (selected >= profiles.size()) selected = profiles.size() - 1;
         RebuildList();
         LoadForm();
-        SetStatus(L"閰嶇疆宸插垹闄ゃ€傛柊 AI 绐楀彛浼氱户缁娇鐢ㄥ垪琛ㄤ腑鐨勭涓€涓凡閰嶇疆 API銆?, true);
+        SetStatus(L"配置已删除。新 AI 窗口会继续使用列表中的第一个已配置 API。", true);
     }
 
     void ToggleReveal() {
@@ -687,7 +687,7 @@ struct PageState {
         const std::wstring stored = store.Key(Current());
         if (WindowText(apiKey) == kStoredKeyMask && !stored.empty()) SetWindowTextW(apiKey, stored.c_str());
         revealingKey = !revealingKey;
-        SendMessageW(apiKey, EM_SETPASSWORDCHAR, revealingKey ? 0 : L'鈼?, 0);
+        SendMessageW(apiKey, EM_SETPASSWORDCHAR, revealingKey ? 0 : L'●', 0);
         InvalidateRect(apiKey, nullptr, TRUE);
     }
 
@@ -695,7 +695,7 @@ struct PageState {
         if (!HasSelection()) return;
         const std::wstring key = FormKey();
         if (key.empty()) {
-            SetStatus(L"褰撳墠閰嶇疆娌℃湁 API Key銆?, false);
+            SetStatus(L"当前配置没有 API Key。", false);
             return;
         }
         if (!OpenClipboard(panel)) return;
@@ -713,7 +713,7 @@ struct PageState {
         }
         if (memory) GlobalFree(memory);
         CloseClipboard();
-        SetStatus(L"API Key 宸插鍒躲€?, true);
+        SetStatus(L"API Key 已复制。", true);
     }
 
     void Layout() {
@@ -837,7 +837,7 @@ struct PageState {
         RECT titleRect{rect.left + S(16), rect.top + S(8), rect.right - S(90), rect.top + S(34)};
         DrawTextSimple(draw.hDC, headingFont, RGB(24, 47, 86), profile.name, titleRect);
         std::wstring subtitle = profile.model.empty() ? profile.baseUrl : profile.model;
-        if (subtitle.empty()) subtitle = L"鏈畬鎴愰厤缃?;
+        if (subtitle.empty()) subtitle = L"未完成配置";
         RECT subRect{rect.left + S(16), rect.top + S(34), rect.right - S(16), rect.bottom - S(7)};
         DrawTextSimple(draw.hDC, smallFont, RGB(92, 112, 145), subtitle, subRect);
 
@@ -851,12 +851,12 @@ struct PageState {
         if (isFallbackDefault) {
             RECT badge{rect.right - S(78), rect.top + S(16), rect.right - S(14), rect.top + S(42)};
             RoundFill(draw.hDC, badge, S(8), RGB(231, 240, 255));
-            DrawTextSimple(draw.hDC, smallFont, RGB(49, 105, 220), L"榛樿", badge,
+            DrawTextSimple(draw.hDC, smallFont, RGB(49, 105, 220), L"默认", badge,
                            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else if (configured) {
             RECT badge{rect.right - S(78), rect.top + S(16), rect.right - S(14), rect.top + S(42)};
             RoundFill(draw.hDC, badge, S(8), RGB(229, 249, 238));
-            DrawTextSimple(draw.hDC, smallFont, RGB(28, 160, 92), L"宸查厤缃?, badge,
+            DrawTextSimple(draw.hDC, smallFont, RGB(28, 160, 92), L"已配置", badge,
                            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         // The list is a tab stop and the selected row is the item the dialog manager
@@ -890,10 +890,10 @@ struct PageState {
         const int rightW = std::max(S(360), contentW - leftW - gap);
 
         RECT title{margin, margin - S(2), margin + contentW - S(160), margin + S(34)};
-        DrawTextSimple(dc, titleFont, RGB(18, 39, 75), L"API 閰嶇疆涓績", title);
+        DrawTextSimple(dc, titleFont, RGB(18, 39, 75), L"API 配置中心", title);
         RECT subtitle{margin, margin + S(34), margin + contentW - S(160), margin + S(60)};
         DrawTextSimple(dc, smallFont, RGB(91, 110, 142),
-                       L"闆嗕腑绠＄悊澶氫釜 API锛涘悇 AI 绐楀彛鍙€夋嫨閰嶇疆鍚嶇О锛屾柊绐楀彛榛樿浣跨敤绗竴涓凡閰嶇疆 API", subtitle);
+                       L"集中管理多个 API；各 AI 窗口只选择配置名称，新窗口默认使用第一个已配置 API", subtitle);
 
         RECT leftPanel{margin, bodyTop, margin + leftW, bodyTop + bodyH};
         RECT rightPanel{rightX, bodyTop, rightX + rightW, bodyTop + bodyH};
@@ -901,13 +901,13 @@ struct PageState {
         RoundFill(dc, rightPanel, S(18), RGB(253, 254, 255), RGB(231, 237, 247));
 
         RECT leftHeading{leftPanel.left + S(16), leftPanel.top + S(12), leftPanel.right - S(16), leftPanel.top + S(40)};
-        DrawTextSimple(dc, headingFont, RGB(28, 49, 83), L"宸蹭繚瀛橀厤缃?, leftHeading);
+        DrawTextSimple(dc, headingFont, RGB(28, 49, 83), L"已保存配置", leftHeading);
         RECT rightHeading{rightPanel.left + S(18), rightPanel.top + S(12), rightPanel.right - S(18), rightPanel.top + S(40)};
-        DrawTextSimple(dc, headingFont, RGB(28, 49, 83), L"鍩烘湰閰嶇疆", rightHeading);
+        DrawTextSimple(dc, headingFont, RGB(28, 49, 83), L"基本配置", rightHeading);
 
         const int labelW = S(112);
         int y = bodyTop + S(58);
-        for (const auto& label : {L"閰嶇疆鍚嶇О", L"鎺ュ彛绫诲瀷", L"Base URL", L"API Key", L"Model",
+        for (const auto& label : {L"配置名称", L"接口类型", L"Base URL", L"API Key", L"Model",
                                   L"Image Base URL", L"Image Model", L"Image API Key"}) {
             RECT labelRect{rightX + S(18), y, rightX + S(18) + labelW - S(10), y + S(36)};
             DrawTextSimple(dc, bodyFont, RGB(68, 88, 124), label, labelRect);
@@ -918,11 +918,11 @@ struct PageState {
         RECT status{rightX + S(18), actionY - S(48), rightX + rightW - S(18), actionY - S(12)};
         RoundFill(dc, status, S(10), statusOk ? RGB(239, 251, 244) : RGB(255, 241, 242));
         DrawTextSimple(dc, smallFont, statusOk ? RGB(34, 161, 96) : RGB(210, 62, 68),
-                       std::wstring(L"鈼? ") + statusMessage, status);
+                       std::wstring(L"●  ") + statusMessage, status);
 
         if (profiles.empty()) {
             RECT empty{leftPanel.left + S(24), leftPanel.top + S(72), leftPanel.right - S(24), leftPanel.bottom - S(24)};
-            DrawTextSimple(dc, bodyFont, RGB(117, 133, 158), L"杩樻病鏈夐厤缃甛n鐐瑰嚮鍙充笂瑙掆€滄柊澧為厤缃€濆紑濮?,
+            DrawTextSimple(dc, bodyFont, RGB(117, 133, 158), L"还没有配置\n点击右上角“新增配置”开始",
                            empty, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
         }
         SetViewportOrgEx(dc, oldOrigin.x, oldOrigin.y, nullptr);
@@ -968,7 +968,7 @@ LRESULT CALLBACK PageProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
                 wchar_t value[512]{};
                 SendMessageW(state->model, CB_GETLBTEXT, index, reinterpret_cast<LPARAM>(value));
                 SetWindowTextW(state->model, value);
-                state->SetStatus(std::wstring(L"宸查€夋嫨妯″瀷锛?) + value + L"銆傜偣鍑烩€滀繚瀛樷€濆悗鐢熸晥銆?, true);
+                state->SetStatus(std::wstring(L"已选择模型：") + value + L"。点击“保存”后生效。", true);
             }
             return 0;
         }
@@ -1071,7 +1071,7 @@ bool CreatePage(PageState& state) {
                                0, 0, 10, 10, state.panel, ControlId(id), wc.hInstance, nullptr);
     };
 
-    state.addButton = button(L"锛?鏂板閰嶇疆", kNewId);
+    state.addButton = button(L"＋ 新增配置", kNewId);
     state.profileList = CreateWindowExW(0, L"LISTBOX", L"",
                                         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
                                         LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT,
@@ -1084,19 +1084,19 @@ bool CreatePage(PageState& state) {
         SendMessageW(state.serviceType, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(type));
     state.apiUrl = edit(kApiUrlId);
     state.apiKey = edit(kApiKeyId, ES_PASSWORD);
-    state.revealButton = button(L"鈼?, kRevealId);
-    state.copyButton = button(L"澶嶅埗", kCopyId);
+    state.revealButton = button(L"◉", kRevealId);
+    state.copyButton = button(L"复制", kCopyId);
     state.model = CreateWindowExW(WS_EX_CLIENTEDGE, L"COMBOBOX", L"",
                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWN |
                                   CBS_AUTOHSCROLL | WS_VSCROLL,
                                   0, 0, 10, 280, state.panel, ControlId(kModelId), wc.hInstance, nullptr);
-    state.probeModelsButton = button(L"鎺㈡祴妯″瀷", kProbeModelsId);
+    state.probeModelsButton = button(L"探测模型", kProbeModelsId);
     state.imageBaseUrl = edit(kImageBaseUrlId);
     state.imageModel = edit(kImageModelId);
     state.imageApiKey = edit(kImageApiKeyId, ES_PASSWORD);
-    state.testButton = button(L"娴嬭瘯杩炴帴", kTestId);
-    state.saveButton = button(L"淇濆瓨", kSaveId);
-    state.deleteButton = button(L"鍒犻櫎", kDeleteId);
+    state.testButton = button(L"测试连接", kTestId);
+    state.saveButton = button(L"保存", kSaveId);
+    state.deleteButton = button(L"删除", kDeleteId);
 
     if (!state.profileList || !state.name || !state.serviceType || !state.apiUrl || !state.apiKey ||
         !state.model || !state.imageBaseUrl || !state.imageModel || !state.imageApiKey || !state.addButton ||
@@ -1105,16 +1105,16 @@ bool CreatePage(PageState& state) {
         !state.probeModelsButton)
         return false;
 
-    SendMessageW(state.name, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"渚嬪 鍏徃 DeepSeek"));
+    SendMessageW(state.name, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"例如 公司 DeepSeek"));
     SendMessageW(state.apiUrl, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"https://api.example.com/v1"));
-    SendMessageW(state.apiKey, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"绮樿创 API Key"));
-    SendMessageW(state.model, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"鎺㈡祴鍚庨€夋嫨锛屾垨鎵嬪姩杈撳叆妯″瀷"));
+    SendMessageW(state.apiKey, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"粘贴 API Key"));
+    SendMessageW(state.model, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"探测后选择，或手动输入模型"));
     SendMessageW(state.imageBaseUrl, EM_SETCUEBANNER, TRUE,
-                 reinterpret_cast<LPARAM>(L"鍙€夛紝渚嬪 http://127.0.0.1:8188/v1"));
+                 reinterpret_cast<LPARAM>(L"可选，例如 http://127.0.0.1:8188/v1"));
     SendMessageW(state.imageModel, EM_SETCUEBANNER, TRUE,
-                 reinterpret_cast<LPARAM>(L"鍙€夛紝渚嬪 Z-Image-Turbo"));
+                 reinterpret_cast<LPARAM>(L"可选，例如 Z-Image-Turbo"));
     SendMessageW(state.imageApiKey, EM_SETCUEBANNER, TRUE,
-                 reinterpret_cast<LPARAM>(L"鍙€夛紱鏈湴绔偣鐣欑┖"));
+                 reinterpret_cast<LPARAM>(L"可选；本地端点留空"));
     state.RebuildFonts();
     state.LoadProfiles();
     return true;
@@ -1152,3 +1152,4 @@ bool DesktopAiSettingsPageVisible(HWND desktopSettingsWindow) {
 }
 
 } // namespace whaledesk::wallpaper
+

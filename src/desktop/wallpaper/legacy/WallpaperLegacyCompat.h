@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <windows.h>
 #include <shellapi.h>
@@ -95,7 +95,7 @@ inline void PaintMysticMoonProduction(const ScenePaintContext& context, const D2
 namespace legacy_compat {
 
 inline BOOL WINAPI WhaleDesKWallpaperShellNotifyIconW(DWORD, PNOTIFYICONDATAW) {
-    // Production has exactly one tray owner: the main 椴搁奔 process.
+    // Production has exactly one tray owner: the main 鲸鱼 process.
     // Historical wallpaper-host tray calls become successful no-ops.
     return TRUE;
 }
@@ -270,7 +270,7 @@ inline int WINAPI WhaleDesKMessageBoxW(HWND owner, LPCWSTR text, LPCWSTR caption
     // The V2 shell still emits this one historical placeholder callback for its
     // AI navigation item. Convert only that placeholder into the real in-place
     // API/Harness page; all other product dialogs retain normal MessageBoxW behavior.
-    if (text && std::wstring_view(text).find(L"AI 妯″瀷閰嶇疆浣嶄簬 WhaleDesK 璁剧疆涓績") != std::wstring_view::npos) {
+    if (text && std::wstring_view(text).find(L"AI 模型配置位于 WhaleDesK 设置中心") != std::wstring_view::npos) {
         return whaledesk::wallpaper::ShowDesktopAiSettingsPage(owner) ? IDOK : IDCANCEL;
     }
     return ::MessageBoxW(owner, text, caption, type);
@@ -379,8 +379,7 @@ void SaveConfig(const Config& config);
 Config LoadConfig();
 void SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode mode, const std::wstring& error, int monitorCount);
 
-} // namespace legacy_compat
-using namespace legacy_compat; whaledesk::wallpaper::legacy
+} // namespace whaledesk::wallpaper::legacy
 
 #define WallpaperAutomationStore AutomationUiAdapter
 #define GetPrivateProfileIntW WhaleDesKGetPrivateProfileIntW

@@ -1,4 +1,4 @@
-﻿#include "WallpaperLibraryV2Impl.h"
+#include "WallpaperLibraryV2Impl.h"
 
 namespace whaledesk::wallpaper {
 
@@ -88,38 +88,38 @@ void WallpaperLibraryWindow::Impl::UpdateFooter() {
         EnableWindow(applyButton, usable ? TRUE : FALSE);
         EnableWindow(favoriteButton, selected ? TRUE : FALSE);
         EnableWindow(removeButton, selected && selected->kind != LibraryWallpaperKind::Scene ? TRUE : FALSE);
-        if (!selected) SetStatus(L"閫夋嫨涓€涓闈紱鍙屽嚮鍗＄墖鍙洿鎺ュ簲鐢ㄣ€?);
+        if (!selected) SetStatus(L"选择一个桌面；双击卡片可直接应用。");
         else {
-            std::wstring text = selected->title + L" 路 " + KindLabel(selected->kind);
-            if (SourceMissing(*selected)) text += L" 路 璧勬簮涓嶅彲鐢?;
+            std::wstring text = selected->title + L" · " + KindLabel(selected->kind);
+            if (SourceMissing(*selected)) text += L" · 资源不可用";
             SetStatus(std::move(text));
-            SetWindowTextW(favoriteButton, selected->favorite ? L"鍙栨秷鏀惰棌" : L"鏀惰棌");
+            SetWindowTextW(favoriteButton, selected->favorite ? L"取消收藏" : L"收藏");
         }
     } else if (widgets) {
         const auto widget = SelectedWidget();
         EnableWindow(widgetToggleButton, widget ? TRUE : FALSE);
         EnableWindow(widgetRemoveButton, widget ? TRUE : FALSE);
         if (!widget) {
-            SetStatus(L"鍦ㄦ闈㈡寜浣忓皬缁勪欢鍗冲彲鎷栧姩浣嶇疆锛汣ontent 缁勪欢鍙弻鍑绘垨鍙抽敭杩涘叆璁剧疆銆?);
+            SetStatus(L"在桌面按住小组件即可拖动位置；Content 组件可双击或右键进入设置。");
         } else {
             const auto* health = HealthFor(widget->id);
             std::wostringstream text;
-            text << widget->title << L" 路 " << (widget->enabled ? L"宸插惎鐢? : L"宸插仠鐢?)
-                 << L" 路 " << FriendlyMonitor(widget->monitorId);
-            if (widget->kind == DesktopWidgetKind::Content) text << L" 路 鍙屽嚮鍙缃?;
+            text << widget->title << L" · " << (widget->enabled ? L"已启用" : L"已停用")
+                 << L" · " << FriendlyMonitor(widget->monitorId);
+            if (widget->kind == DesktopWidgetKind::Content) text << L" · 双击可设置";
             desktop::UiRegionPresentation region;
             if (widget->enabled && WidgetRegionFor(*widget, &region)) {
-                text << L" 路 " << region.title;
-                if (!region.detail.empty()) text << L"锛? << region.detail << L"锛?;
-                // 鍙湁 Error/Offline 缁欓噸璇曞叆鍙?绌烘€佹寜浜嗚繕鏄┖,鎾ら攢鎬佹寜浜嗕篃涓嶄細鎭㈠銆?
-                if (region.offersRetry) text << L" 路 鐐广€屽埛鏂般€? << region.retryLabel;
+                text << L" · " << region.title;
+                if (!region.detail.empty()) text << L"（" << region.detail << L"）";
+                // 只有 Error/Offline 给重试入口:空态按了还是空,撤销态按了也不会恢复。
+                if (region.offersRetry) text << L" · 点「刷新」" << region.retryLabel;
             } else if (widget->enabled && health) {
-                if (health->renderingHealthy) text << L" 路 杩愯姝ｅ父";
-                else if (!health->detail.empty()) text << L" 路 " << health->detail;
-                if (!health->recommendedAction.empty()) text << L" 路 " << health->recommendedAction;
+                if (health->renderingHealthy) text << L" · 运行正常";
+                else if (!health->detail.empty()) text << L" · " << health->detail;
+                if (!health->recommendedAction.empty()) text << L" · " << health->recommendedAction;
             }
             SetStatus(text.str());
-            SetWindowTextW(widgetToggleButton, widget->enabled ? L"鍋滅敤" : L"鍚敤");
+            SetWindowTextW(widgetToggleButton, widget->enabled ? L"停用" : L"启用");
         }
     }
 }
@@ -129,9 +129,9 @@ void WallpaperLibraryWindow::Impl::SetPage(Page next) {
     const bool installed = page == Page::Installed;
     const bool widgets = page == Page::Widgets;
     const bool ai = page == Page::AI;
-    whaledesk::log::Info(L"UI.Library", L"鍒囨崲閫夐」鍗? " + std::wstring(installed ? L"澹佺焊搴? : widgets ? L"缁勪欢" : L"API 閰嶇疆"));
+    whaledesk::log::Info(L"UI.Library", L"切换选项卡: " + std::wstring(installed ? L"壁纸库" : widgets ? L"组件" : L"API 配置"));
     activeNavId = installed ? kNavInstalledId : widgets ? kNavWidgetsId : kNavAiId;
-    SetWindowTextW(sectionTitle, installed ? L"澹佺焊搴? : widgets ? L"缁勪欢" : L"API 閰嶇疆");
+    SetWindowTextW(sectionTitle, installed ? L"壁纸库" : widgets ? L"组件" : L"API 配置");
     ShowWindow(wallpaperGrid, installed ? SW_SHOW : SW_HIDE);
     ShowWindow(widgetGrid, widgets ? SW_SHOW : SW_HIDE);
     const bool contentPage = installed || widgets;
@@ -143,7 +143,7 @@ void WallpaperLibraryWindow::Impl::SetPage(Page next) {
     if (search) {
         SendMessageW(
             search, EM_SETCUEBANNER, TRUE,
-            reinterpret_cast<LPARAM>(widgets ? L"鎼滅储缁勪欢" : L"鎼滅储澹佺焊"));
+            reinterpret_cast<LPARAM>(widgets ? L"搜索组件" : L"搜索壁纸"));
     }
     if (!installed && webBarVisible) HideWebBar();
     if (ai) ShowDesktopAiSettingsPage(window);
@@ -153,7 +153,7 @@ void WallpaperLibraryWindow::Impl::SetPage(Page next) {
     InvalidateRect(window, nullptr, FALSE);
     for (HWND button : nav) InvalidateRect(button, nullptr, FALSE);
     if (widgets) {
-        SetStatus(L"姝ｅ湪璇诲彇灏忕粍浠垛€?);
+        SetStatus(L"正在读取小组件…");
         UpdateWindow(window);
         PostMessageW(window, kDeferredWidgetRefresh, 0, 0);
     }
@@ -182,12 +182,12 @@ void WallpaperLibraryWindow::Impl::Layout() {
     // The chip band grows by one row per wrap, and the content below is pushed down by
     // exactly that much. It used to be a fixed S(48) and the row never wrapped, which
     // is why the last chip ran off the right edge at the window's own minimum width.
-    // Each row states its own chip widths, so adding a chip (鏀惰棌, 鏈€杩戜娇鐢? is a
+    // Each row states its own chip widths, so adding a chip (收藏, 最近使用) is a
     // change to one array here and nothing else. The geometry itself lives in
     // LibraryFilterChipLayout.h, which is pure and therefore testable by compiling
     // and running it -- see tests/library-filter-chip-layout.mjs.
-    // Widths are stated per row: the first chip is narrower (鍏ㄩ儴), and the widget row's
-    // last chip is wider (灏忕粍浠?. Filling past `count` is harmless because the layout
+    // Widths are stated per row: the first chip is narrower (全部), and the widget row's
+    // last chip is wider (小组件). Filling past `count` is harmless because the layout
     // only reads the first `count` entries.
     auto chipWidths = [](int count, bool lastChipWide) {
         std::array<std::int32_t, library_ui::kMaxFilterChips> widths{};
@@ -362,8 +362,8 @@ LRESULT CALLBACK WallpaperLibraryWindow::Impl::WndProc(HWND hwnd, UINT message, 
         }
         whaledesk::log::Info(
             L"UI.Library",
-            L"鏄剧ず鍣ㄧ缉鏀惧彂鐢熷彉鍖? 绯荤粺 DPI=" + std::to_wstring(self->Dpi()) +
-            L", 瀛椾綋鏈夋晥 DPI=" + std::to_wstring(ui::EffectiveFontDpi(hwnd)));
+            L"显示器缩放发生变化: 系统 DPI=" + std::to_wstring(self->Dpi()) +
+            L", 字体有效 DPI=" + std::to_wstring(ui::EffectiveFontDpi(hwnd)));
         self->RebuildFonts();
         self->ApplyFonts();
         self->Layout();
@@ -379,9 +379,9 @@ LRESULT CALLBACK WallpaperLibraryWindow::Impl::WndProc(HWND hwnd, UINT message, 
     case WM_SIZE: {
         const int width = LOWORD(lParam);
         const int height = HIWORD(lParam);
-        const wchar_t* stateStr = wParam == SIZE_MAXIMIZED ? L"鏈€澶у寲" : (wParam == SIZE_MINIMIZED ? L"鏈€灏忓寲" : L"姝ｅ父鑷敱缂╂斁");
-        whaledesk::log::Info(L"UI.Library", L"璁剧疆椤甸潰绐楀彛灏哄鍙樻洿: 瀹?" + std::to_wstring(width) +
-                              L", 楂?" + std::to_wstring(height) + L", 鐘舵€?" + stateStr);
+        const wchar_t* stateStr = wParam == SIZE_MAXIMIZED ? L"最大化" : (wParam == SIZE_MINIMIZED ? L"最小化" : L"正常自由缩放");
+        whaledesk::log::Info(L"UI.Library", L"设置页面窗口尺寸变更: 宽=" + std::to_wstring(width) +
+                              L", 高=" + std::to_wstring(height) + L", 状态=" + stateStr);
         self->Layout();
         return 0;
     }
@@ -459,11 +459,11 @@ LRESULT CALLBACK WallpaperLibraryWindow::Impl::WndProc(HWND hwnd, UINT message, 
             DesktopWidget created;
             const auto result = self->widgetController.CreateClock(self->PrimaryMonitorId(), &created);
             if (!result.success) {
-                MessageBoxW(self->window, result.message.empty() ? L"鍒涘缓灏忕粍浠跺け璐ャ€? : result.message.c_str(), L"椴搁奔", MB_OK | MB_ICONERROR);
+                MessageBoxW(self->window, result.message.empty() ? L"创建小组件失败。" : result.message.c_str(), L"鲸鱼", MB_OK | MB_ICONERROR);
             } else {
                 self->selectedWidgetId = created.id;
                 self->RefreshWidgets();
-                self->SetStatus(L"宸插垱寤烘闈㈠皬缁勪欢锛? + created.title);
+                self->SetStatus(L"已创建桌面小组件：" + created.title);
             }
         }
         else if (id == kMenuWidgetSettings) self->ConfigureWidget();
@@ -543,7 +543,7 @@ bool WallpaperLibraryWindow::Impl::CreateWindowUi() {
     gridClass.style = CS_DBLCLKS;
     if (!RegisterClassExW(&gridClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
-    window = CreateWindowExW(WS_EX_APPWINDOW, kLibraryWindowClass, L"椴搁奔",
+    window = CreateWindowExW(WS_EX_APPWINDOW, kLibraryWindowClass, L"鲸鱼",
                              WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                              CW_USEDEFAULT, CW_USEDEFAULT, S(1160), S(790),
                              nullptr, nullptr, instance, this);
@@ -565,14 +565,14 @@ bool WallpaperLibraryWindow::Impl::CreateWindowUi() {
                                     window, ControlId(id), instance, nullptr), bodyFont);
     };
 
-    title = label(L"椴搁奔", brandFont);
-    sectionTitle = label(L"澹佺焊搴?, titleFont);
+    title = label(L"鲸鱼", brandFont);
+    sectionTitle = label(L"壁纸库", titleFont);
     search = font(CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                                  0, 0, 10, 10, window, ControlId(kSearchId), instance, nullptr), bodyFont);
-    SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"鎼滅储澹佺焊"));
-    addButton = button(L"锛?娣诲姞", kAddId);
+    SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"搜索壁纸"));
+    addButton = button(L"＋ 添加", kAddId);
 
-    const std::array<const wchar_t*, 3> navLabels{L"澹佺焊", L"缁勪欢", L"API 閰嶇疆"};
+    const std::array<const wchar_t*, 3> navLabels{L"壁纸", L"组件", L"API 配置"};
     const std::array<int, 3> navIds{kNavInstalledId, kNavWidgetsId, kNavAiId};
     for (std::size_t i = 0; i < nav.size(); ++i)
         nav[i] = button(navLabels[i], navIds[i], BS_OWNERDRAW);
@@ -590,26 +590,26 @@ bool WallpaperLibraryWindow::Impl::CreateWindowUi() {
     widgetGrid = CreateWindowExW(0, kGridClass, L"", WS_CHILD | WS_VSCROLL | WS_CLIPCHILDREN,
                                  0, 0, 10, 10, window, ControlId(kWidgetGridId), instance, this);
 
-    status = label(L"閫夋嫨涓€涓闈紱鍙屽嚮鍗＄墖鍙洿鎺ュ簲鐢ㄣ€?, smallFont);
+    status = label(L"选择一个桌面；双击卡片可直接应用。", smallFont);
     targetCombo = font(CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
                                        0, 0, 10, 10, window, ControlId(kTargetComboId), instance, nullptr), bodyFont);
-    applyButton = button(L"搴旂敤鍒版闈?, kApplyId, BS_OWNERDRAW);
-    favoriteButton = button(L"鏀惰棌", kFavoriteId);
-    removeButton = button(L"绉诲嚭搴?, kRemoveId);
+    applyButton = button(L"应用到桌面", kApplyId, BS_OWNERDRAW);
+    favoriteButton = button(L"收藏", kFavoriteId);
+    removeButton = button(L"移出库", kRemoveId);
 
-    widgetCreateButton = button(L"锛?鏂板缓灏忕粍浠?, kWidgetCreateId, 0, false);
-    widgetToggleButton = button(L"鍚敤 / 鍋滅敤", kWidgetToggleId, 0, false);
-    widgetRemoveButton = button(L"鍒犻櫎", kWidgetRemoveId, 0, false);
-    widgetRefreshButton = button(L"鍒锋柊", kWidgetRefreshId, 0, false);
+    widgetCreateButton = button(L"＋ 新建小组件", kWidgetCreateId, 0, false);
+    widgetToggleButton = button(L"启用 / 停用", kWidgetToggleId, 0, false);
+    widgetRemoveButton = button(L"删除", kWidgetRemoveId, 0, false);
+    widgetRefreshButton = button(L"刷新", kWidgetRefreshId, 0, false);
 
     webUrl = font(CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL,
                                  0, 0, 10, 10, window, ControlId(kWebUrlId), instance, nullptr), bodyFont);
     SendMessageW(webUrl, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"https://example.com/wallpaper"));
-    webConfirm = button(L"娣诲姞 Web", kWebConfirmId, 0, false);
-    webCancel = button(L"鍙栨秷", kWebCancelId, 0, false);
-    wallpaperToggleButton = button(L"鍋滄澹佺焊", kWallpaperToggleId, 0, false);
-    creatorButton = button(L"鉁?AI 鍒涗綔", kCreatorId, BS_OWNERDRAW, true);
-    logsButton = button(L"瀹炴椂鏃ュ織闈㈡澘 鈫?, kOpenLogsId, 0, true);
+    webConfirm = button(L"添加 Web", kWebConfirmId, 0, false);
+    webCancel = button(L"取消", kWebCancelId, 0, false);
+    wallpaperToggleButton = button(L"停止壁纸", kWallpaperToggleId, 0, false);
+    creatorButton = button(L"✨ AI 创作", kCreatorId, BS_OWNERDRAW, true);
+    logsButton = button(L"实时日志面板 ↗", kOpenLogsId, 0, true);
 
     ApplyFonts();
     RebuildTargets();

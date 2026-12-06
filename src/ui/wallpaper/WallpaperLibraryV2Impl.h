@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "whaledesk/WallpaperLibraryWindow.h"
 #include "whaledesk/BuiltinWallpaperCatalog.h"
@@ -88,16 +88,16 @@ constexpr int kWidgetFilterCount = 8;
 constexpr UINT kDeferredWidgetRefresh = WM_APP + 0x235;
 
 constexpr std::array<const wchar_t*, kWallpaperFilterCount> kWallpaperFilterLabels{{
-    L"鍏ㄩ儴", L"鍔ㄦ€?, L"闈欐€?, L"鐚挭", L"椋庢櫙", L"绉戝够", L"娌绘剤", L"绠€绾?,
+    L"全部", L"动态", L"静态", L"猫咪", L"风景", L"科幻", L"治愈", L"简约",
     // Two views whose data already existed and was maintained on every apply, with no
     // way to read it back: SetFavorite had been callable since the library grew a
-    // star, and lastUsedUnixSeconds is stamped by every apply path. 鏀惰棌 is a filter;
-    // 鏈€杩戜娇鐢?additionally sorts, because a recency view in arbitrary order is not a
+    // star, and lastUsedUnixSeconds is stamped by every apply path. 收藏 is a filter;
+    // 最近使用 additionally sorts, because a recency view in arbitrary order is not a
     // recency view.
-    L"鏀惰棌", L"鏈€杩戜娇鐢?
+    L"收藏", L"最近使用"
 }};
 constexpr std::array<const wchar_t*, kWidgetFilterCount> kWidgetFilterLabels{{
-    L"鍏ㄩ儴", L"鏃堕挓", L"澶╂皵", L"鏁堢巼", L"淇℃伅", L"绯荤粺", L"濞变箰", L"妗岄潰瀹犵墿"
+    L"全部", L"时钟", L"天气", L"效率", L"信息", L"系统", L"娱乐", L"桌面宠物"
 }};
 
 constexpr UINT kMenuImportFile = 6201;
@@ -108,7 +108,7 @@ constexpr UINT kMenuRemove = 6212;
 constexpr UINT kMenuWebParameters = 6213;
 constexpr UINT kMenuWidgetGlassClock = 6220;
 constexpr UINT kMenuWidgetTodayTasks = 6221;
-// D-2:棰勮缂╃暐鍥句笌妗岄潰鍗＄墖鐢ㄥ悓涓€涓鏁颁笂闄?鍚﹀垯涓ゅ浼氭樉绀轰笉鍚岀殑寰呭姙鏉℃暟銆?
+// D-2:预览缩略图与桌面卡片用同一个行数上限,否则两处会显示不同的待办条数。
 constexpr std::size_t kPreviewTaskRows = 4;
 constexpr UINT kMenuWidgetWeatherGlass = 6222;
 constexpr UINT kMenuWidgetCalendar = 6224;
@@ -186,25 +186,25 @@ inline std::wstring WindowText(HWND hwnd) {
 
 const wchar_t* KindLabel(LibraryWallpaperKind kind) {
     switch (kind) {
-    case LibraryWallpaperKind::Image: return L"鍥剧墖";
-    case LibraryWallpaperKind::Video: return L"瑙嗛";
+    case LibraryWallpaperKind::Image: return L"图片";
+    case LibraryWallpaperKind::Video: return L"视频";
     case LibraryWallpaperKind::Web: return L"Web";
     case LibraryWallpaperKind::Scene: return L"Scene";
     case LibraryWallpaperKind::Unknown: break;
     }
-    return L"妗岄潰";
+    return L"桌面";
 }
 
 inline std::wstring DescriptionFor(const WallpaperLibraryItem& item) {
     if (item.kind == LibraryWallpaperKind::Scene) {
         if (const auto* definition = FindBuiltinWallpaper(item.id))
             return std::wstring(definition->description);
-        return L"鍘熺敓 Scene";
+        return L"原生 Scene";
     }
-    if (item.kind == LibraryWallpaperKind::Video) return L"瑙嗛澹佺焊";
-    if (item.kind == LibraryWallpaperKind::Web) return L"Web 澹佺焊";
-    if (item.kind == LibraryWallpaperKind::Image) return L"鍥剧墖澹佺焊";
-    return L"妗岄潰璧勬簮";
+    if (item.kind == LibraryWallpaperKind::Video) return L"视频壁纸";
+    if (item.kind == LibraryWallpaperKind::Web) return L"Web 壁纸";
+    if (item.kind == LibraryWallpaperKind::Image) return L"图片壁纸";
+    return L"桌面资源";
 }
 
 inline std::wstring LowerCopy(std::wstring value) {
@@ -228,26 +228,26 @@ inline bool MatchesWallpaperFilter(const WallpaperLibraryItem& item, int filterI
         item.title + L" " + DescriptionFor(item) + L" " + item.id + L" " + item.source.wstring());
 
     switch (filterIndex) {
-    case 1: // 鍔ㄦ€?
+    case 1: // 动态
         return item.kind == LibraryWallpaperKind::Scene ||
                item.kind == LibraryWallpaperKind::Video ||
                item.kind == LibraryWallpaperKind::Web;
-    case 2: // 闈欐€?
+    case 2: // 静态
         return item.kind == LibraryWallpaperKind::Image;
-    case 3: // 鐚挭
-        return ContainsAny(searchable, {L"鐚?, L"鍠?, L"whale", L"cat"});
-    case 4: // 椋庢櫙
-        return ContainsAny(searchable, {L"椋庢櫙", L"鑷劧", L"灞?, L"婀?, L"娴?, L"鏈?, L"浜?, L"妯?, L"forest", L"lake", L"moon"});
-    case 5: // 绉戝够
-        return ContainsAny(searchable, {L"绉戝够", L"鏈潵", L"闇撹櫣", L"璧涘崥", L"neon", L"cyber", L"future"});
-    case 6: // 娌绘剤
-        return ContainsAny(searchable, {L"娌绘剤", L"浜?, L"鐚?, L"鍠?, L"鑺?, L"鏈?, L"妯?, L"soft", L"healing"});
-    case 7: // 绠€绾?
-        return ContainsAny(searchable, {L"绠€绾?, L"鏋佺畝", L"minimal", L"simple"}) ||
+    case 3: // 猫咪
+        return ContainsAny(searchable, {L"猫", L"喵", L"whale", L"cat"});
+    case 4: // 风景
+        return ContainsAny(searchable, {L"风景", L"自然", L"山", L"湖", L"海", L"月", L"云", L"樱", L"forest", L"lake", L"moon"});
+    case 5: // 科幻
+        return ContainsAny(searchable, {L"科幻", L"未来", L"霓虹", L"赛博", L"neon", L"cyber", L"future"});
+    case 6: // 治愈
+        return ContainsAny(searchable, {L"治愈", L"云", L"猫", L"喵", L"花", L"月", L"樱", L"soft", L"healing"});
+    case 7: // 简约
+        return ContainsAny(searchable, {L"简约", L"极简", L"minimal", L"simple"}) ||
                item.kind == LibraryWallpaperKind::Image;
-    case 8: // 鏀惰棌
+    case 8: // 收藏
         return item.favorite;
-    case 9: // 鏈€杩戜娇鐢?
+    case 9: // 最近使用
         return item.lastUsedUnixSeconds > 0;
     default:
         return true;
@@ -260,19 +260,19 @@ inline bool MatchesWidgetFilter(const DesktopWidget& widget, int filterIndex) {
         widget.title + L" " + widget.source.wstring() + L" " + widget.id);
     switch (filterIndex) {
     case 1:
-        return ContainsAny(searchable, {L"鏃堕挓", L"clock", L"time"});
+        return ContainsAny(searchable, {L"时钟", L"clock", L"time"});
     case 2:
-        return ContainsAny(searchable, {L"澶╂皵", L"weather", L"forecast"});
+        return ContainsAny(searchable, {L"天气", L"weather", L"forecast"});
     case 3:
-        return ContainsAny(searchable, {L"寰呭姙", L"todo", L"task", L"鏁堢巼", L"productivity"});
+        return ContainsAny(searchable, {L"待办", L"todo", L"task", L"效率", L"productivity"});
     case 4:
-        return ContainsAny(searchable, {L"淇℃伅", L"鑲＄エ", L"stock", L"琛屾儏", L"calendar", L"鏃ュ巻"});
+        return ContainsAny(searchable, {L"信息", L"股票", L"stock", L"行情", L"calendar", L"日历"});
     case 5:
-        return ContainsAny(searchable, {L"绯荤粺", L"cpu", L"gpu", L"memory", L"鍐呭瓨", L"鐩戞帶"});
+        return ContainsAny(searchable, {L"系统", L"cpu", L"gpu", L"memory", L"内存", L"监控"});
     case 6:
-        return ContainsAny(searchable, {L"闊充箰", L"music", L"player", L"濞变箰", L"media"});
+        return ContainsAny(searchable, {L"音乐", L"music", L"player", L"娱乐", L"media"});
     case 7:
-        return ContainsAny(searchable, {L"瀹犵墿", L"pet", L"鐚?, L"cat", L"鍠?});
+        return ContainsAny(searchable, {L"宠物", L"pet", L"猫", L"cat", L"喵"});
     default:
         return true;
     }
@@ -346,7 +346,7 @@ struct WallpaperLibraryWindow::Impl {
     desktop::DesktopWidgetController widgetController;
     desktop::DesktopControlService desktopControl;
     NativeWeatherSnapshot widgetWeather;
-    // D-2:鍘熺敓寰呭姙棰勮鐨勮妯″瀷,涓?widgetWeather 鍚屼竴鐢熷懡鍛ㄦ湡銆?
+    // D-2:原生待办预览的行模型,与 widgetWeather 同一生命周期。
     desktop::TodayTaskCardModel previewTaskModel;
     std::wstring selectedWallpaperId;
     std::wstring selectedWidgetId;

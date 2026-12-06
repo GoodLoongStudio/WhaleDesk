@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <filesystem>
 #include <string>
@@ -10,7 +10,6 @@ namespace whaledesk::wallpaper::settings_detail {
 std::filesystem::path ProfilesPath();
 bool HeaderSafeSecret(const std::wstring& value);
 std::wstring Trim(std::wstring value);
-
 struct ApiProfile {
     std::wstring id;
     std::wstring name;

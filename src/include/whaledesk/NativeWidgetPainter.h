@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <windows.h>
 #include <d2d1.h>
@@ -19,8 +19,8 @@
 
 #include "whaledesk/TodayTaskPresentation.h"
 
-// WPRO-02:painter 鐨勯鑹?鍦嗚/瀛椾綋鏃忎竴寰嬭涓婚浠ょ墝琛?涓嶅啀鍐欐瀛楅潰閲?
-// 闀挎枃鏈柇琛岃蛋 WidgetTextOverflowPolicy 鐨?WrapText(瑙?TextWrapped)銆?
+// WPRO-02:painter 的颜色/圆角/字体族一律读主题令牌表,不再写死字面量;
+// 长文本断行走 WidgetTextOverflowPolicy 的 WrapText(见 TextWrapped)。
 #include "whaledesk/NativeWidgetThemeTokens.h"
 #include "whaledesk/SystemTelemetrySampler.h"
 #include "whaledesk/WidgetTextOverflowPolicy.h"
@@ -35,18 +35,18 @@ struct NativeWidgetPaintContext {
     SYSTEMTIME localTime{};
     bool hasTime{};
     const NativeWeatherSnapshot* weather{};
-    // 鍘熺敓寰呭姙鍗＄墖鐢ㄧ殑鐪熷疄鏁版嵁銆備负绌鸿〃绀鸿皟鐢ㄦ柟娌℃湁鎻愪緵蹇収 鈥斺€?閭ｆ椂鍗＄墖鏄剧ず
-    // "浠诲姟鏁版嵁鏆備笉鍙敤",鑰屼笉鏄妸涓夋潯涓嶅瓨鍦ㄧ殑寰呭姙鐢讳笂鍘汇€傝 TodayTaskPresentation.h銆?
+    // 原生待办卡片用的真实数据。为空表示调用方没有提供快照 —— 那时卡片显示
+    // "任务数据暂不可用",而不是把三条不存在的待办画上去。见 TodayTaskPresentation.h。
     const ::whaledesk::desktop::TodayTaskCardModel* tasks{};
     const ::whaledesk::widgets::MusicNowPlaying* music{};
     const ::whaledesk::widgets::StockQuote* stock{};
-    // 鏃堕挓鍗＄墖鑷繁鐨勮缃€傞粯璁ゅ€间笌鏃х増閫愪綅涓€鑷?24 灏忔椂銆佷笉鏄剧ず绉掋€?
+    // 时钟卡片自己的设置。默认值与旧版逐位一致:24 小时、不显示秒。
     bool clock24Hour{true};
     bool clockShowSeconds{};
-    // 绯荤粺鐩戞帶鍗＄墖璁剧疆:鏄惁灏嗙墿鐞嗗唴瀛樻斁鍦ㄤ富瑙嗗浘棣栦綅(榛樿 false = CPU 鍦ㄥ墠)銆?
+    // 系统监控卡片设置:是否将物理内存放在主视图首位(默认 false = CPU 在前)。
     bool systemPrimaryMemory{false};
-    // 甯哥敤鍙傛暟妯℃澘銆傞粯璁ゅ€奸兘鏄€滀笌鏃х増闆跺樊寮傗€?鎵€浠ユ湭璁剧疆鏃朵笉鏀瑰彉浠讳綍鍍忕礌銆?
-    // cornerRadiusDesign 涓鸿礋琛ㄧず鐢ㄩ璁捐嚜宸辩殑鍦嗚鍩烘暟銆?
+    // 常用参数模板。默认值都是“与旧版零差异”,所以未设置时不改变任何像素。
+    // cornerRadiusDesign 为负表示用预设自己的圆角基数。
     float cornerRadiusDesign{-1.0f};
     float glassTint{1.0f};
     bool showBorder{true};
@@ -99,8 +99,8 @@ inline float NativeWidgetCardScale(NativeWidgetPreset preset, float widthDip, fl
 }
 
 inline float NativeWidgetCardRadius(NativeWidgetPreset preset, float widthDip, float heightDip) {
-    // WPRO-02:鍦嗚鍩烘暟璇讳富棰樹护鐗岃〃(鍘熺‖缂栫爜 32.0f,鏁板€奸浂宸紓)銆?
-    // 鏈疆鍗曟繁鑹蹭富棰?鎺ユ祬鑹叉椂杩欓噷鎹㈡垚褰撳墠涓婚 id,鍏紡涓嶅彉銆?
+    // WPRO-02:圆角基数读主题令牌表(原硬编码 32.0f,数值零差异)。
+    // 本轮单深色主题;接浅色时这里换成当前主题 id,公式不变。
     return ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark)
                 .cardRadius *
            NativeWidgetCardScale(preset, widthDip, heightDip);

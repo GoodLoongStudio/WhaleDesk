@@ -1,4 +1,4 @@
-﻿#include "DesktopAiProfileStore.h"
+#include "DesktopAiProfileStore.h"
 #include "whaledesk/AppPaths.h"
 
 #include <windows.h>
@@ -120,7 +120,7 @@ std::vector<ApiProfile> ApiProfileStore::Load() {
         if (wcsncmp(cursor, L"profile:", 8) != 0) continue;
         ApiProfile profile;
         profile.id = cursor + 8;
-        profile.name = ReadIni(path_, cursor, L"name", L"API 閰嶇疆");
+        profile.name = ReadIni(path_, cursor, L"name", L"API 配置");
         profile.serviceType = ReadIni(path_, cursor, L"type", L"OpenAI Compatible");
         profile.baseUrl = ReadIni(path_, cursor, L"baseUrl");
         profile.model = ReadIni(path_, cursor, L"model");
@@ -137,8 +137,8 @@ std::vector<ApiProfile> ApiProfileStore::Load() {
         if (profile.isDefault) {
             profile.isDefault = false;
             WriteIni(path_, cursor, L"default", L"0");
-            if (profile.lastMessage == L"褰撳墠榛樿閰嶇疆")
-                profile.lastMessage = L"閰嶇疆宸插姞杞姐€?;
+            if (profile.lastMessage == L"当前默认配置")
+                profile.lastMessage = L"配置已加载。";
         }
 
         const bool hasKey = !ReadCredential(CredentialTarget(profile.id)).empty();

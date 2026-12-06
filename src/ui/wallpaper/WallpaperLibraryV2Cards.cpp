@@ -1,4 +1,4 @@
-﻿#include "WallpaperLibraryV2Impl.h"
+#include "WallpaperLibraryV2Impl.h"
 
 namespace whaledesk::wallpaper {
 
@@ -268,14 +268,14 @@ void WallpaperLibraryWindow::Impl::DrawWallpaperCard(HDC dc, int index, const RE
     SelectObject(dc, cardSmallFont);
     SetTextColor(dc, RGB(105, 108, 118));
     std::wstring meta = DescriptionFor(item);
-    if (SourceMissing(item)) meta += L" 路 涓嶅彲鐢?;
+    if (SourceMissing(item)) meta += L" · 不可用";
     RECT metaRect{card.left + S(9), card.bottom - S(24), card.right - S(8), card.bottom - S(5)};
     DrawTextW(dc, meta.c_str(), -1, &metaRect, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER);
     if (item.favorite) {
         SelectObject(dc, cardTitleFont);
         SetTextColor(dc, RGB(230, 170, 24));
         RECT star{card.right - S(30), card.bottom - S(46), card.right - S(6), card.bottom - S(20)};
-        DrawTextW(dc, L"鈽?, -1, &star, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(dc, L"★", -1, &star, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     SelectObject(dc, old);
 
@@ -337,11 +337,11 @@ bool WallpaperLibraryWindow::Impl::DrawNativeWidgetPreview(HDC dc, const RECT& b
     context.width = designW;
     context.height = designH;
     context.clearBackground = false;
-    // 蹇呴』娲诲埌 PaintNativeWidgetPreset 璋冪敤涔嬪悗:context.weather 鏄€熺敤鎸囬拡銆?
+    // 必须活到 PaintNativeWidgetPreset 调用之后:context.weather 是借用指针。
     NativeWeatherSnapshot previewWeather;
     if (preset == NativeWidgetPreset::WeatherGlass) {
-        // CAP-05:棰勮涓庢闈㈠崱鐗囧悓婧?鈥斺€?鍚屼竴浠藉叚鎬佸揩鐓с€佸悓涓€鏉?Judge 鍒ゆ嵁銆?
-        // 棰勮鑻ヨ嚜宸卞彧鐪?valid,灏变細鍑虹幇"棰勮鏄剧ず 23掳銆佹闈㈠崱鐗囨樉绀哄凡杩囨湡"銆?
+        // CAP-05:预览与桌面卡片同源 —— 同一份六态快照、同一条 Judge 判据。
+        // 预览若自己只看 valid,就会出现"预览显示 23°、桌面卡片显示已过期"。
         const auto weatherProvider =
             desktop::BuildWeatherProviderSnapshot(widgetWeather, static_cast<std::int64_t>(desktop::NowUnixMsForPresentation()));
         context.weather = &widgetWeather;
@@ -362,9 +362,9 @@ bool WallpaperLibraryWindow::Impl::DrawNativeWidgetPreview(HDC dc, const RECT& b
         context.hasTime = true;
     }
     if (preset == NativeWidgetPreset::TodayTasks) {
-        // D-2/CAP-05:棰勮涓庢闈㈠崱鐗囨秷璐瑰悓涓€浠?ProviderSnapshot(鍚屼竴涓?
-        // CaptureProviderSnapshot 鈫?BuildTodayTaskCardModel 璺緞)銆傞瑙堢湅涓嶅埌
-        // 鍗＄墖鏄剧ず涓嶅嚭鏉ョ殑鐘舵€?涔熶笉浼氳嚜宸辩紪涓€涓姸鎬併€?
+        // D-2/CAP-05:预览与桌面卡片消费同一份 ProviderSnapshot(同一个
+        // CaptureProviderSnapshot → BuildTodayTaskCardModel 路径)。预览看不到
+        // 卡片显示不出来的状态,也不会自己编一个状态。
         desktop::ProviderSnapshot previewSnapshot;
         std::wstring previewTaskError;
         desktop::TodayTaskContentProvider::CaptureProviderSnapshot(&previewSnapshot, &previewTaskError);
@@ -402,7 +402,7 @@ void WallpaperLibraryWindow::Impl::DrawWidgetCard(HDC dc, int index, const RECT&
         SetBkMode(dc, TRANSPARENT);
         HGDIOBJ previewOld = SelectObject(dc, titleFont);
         SetTextColor(dc, RGB(250, 252, 255));
-        DrawTextW(dc, L"缁勪欢", -1, &preview, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(dc, L"组件", -1, &preview, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(dc, previewOld);
     }
 
@@ -421,14 +421,14 @@ void WallpaperLibraryWindow::Impl::DrawWidgetCard(HDC dc, int index, const RECT&
     std::wstring meta;
     desktop::UiRegionPresentation region;
     const bool hasRegion = widget.enabled && WidgetRegionFor(widget, &region);
-    if (!widget.enabled) meta = L"鈼?宸插仠鐢?;
-    // UX-05:鏁版嵁鍨嬬粍浠剁殑绌?鍔犺浇/閿欒/绂荤嚎/鎾ら攢浼樺厛浜庡仴搴烽仴娴?鈥斺€?
-    // 鍗＄墖涓?杩愯姝ｅ父"鑰屽唴瀹瑰叾瀹炴槸"璇讳笉鍒?鏄渶璇浜虹殑涓€绉嶇粍鍚堛€?
-    else if (hasRegion) meta = L"鈼?" + region.title;
-    else if (healthy) meta = L"鈼?杩愯姝ｅ父";
-    else if (health && !health->detail.empty()) meta = L"鈼?" + health->detail;
-    else meta = L"鈼?绛夊緟妗岄潰杩愯鏃?;
-    meta += L" 路 " + FriendlyMonitor(widget.monitorId);
+    if (!widget.enabled) meta = L"○ 已停用";
+    // UX-05:数据型组件的空/加载/错误/离线/撤销优先于健康遥测 ——
+    // 卡片上"运行正常"而内容其实是"读不到"是最误导人的一种组合。
+    else if (hasRegion) meta = L"● " + region.title;
+    else if (healthy) meta = L"● 运行正常";
+    else if (health && !health->detail.empty()) meta = L"● " + health->detail;
+    else meta = L"● 等待桌面运行时";
+    meta += L" · " + FriendlyMonitor(widget.monitorId);
     RECT metaRect{card.left + S(9), card.bottom - S(24), card.right - S(8), card.bottom - S(5)};
     DrawTextW(dc, meta.c_str(), -1, &metaRect, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER);
     SelectObject(dc, old);
@@ -462,22 +462,22 @@ void WallpaperLibraryWindow::Impl::PaintGrid(HWND grid, bool widgets) {
         SetTextColor(dc, RGB(115, 118, 128));
         HGDIOBJ old = SelectObject(dc, bodyFont);
         // An empty grid meant one of two things, and this used to claim the worse one
-        // for both: "妗岄潰搴撲负绌? is false whenever the library has wallpapers and only
+        // for both: "桌面库为空" is false whenever the library has wallpapers and only
         // the search or the chip row matched none of them -- which sends the user off
-        // to import files they already have. With a 鏀惰棌 chip the empty case is the
+        // to import files they already have. With a 收藏 chip the empty case is the
         // first thing a new user sees (nothing is favorited yet), so the distinction
         // stopped being pedantic.
         std::wstring empty;
         if (widgets) {
-            empty = L"杩樻病鏈夊皬缁勪欢銆傜偣鍙充笅瑙掋€屾柊寤烘闈㈠皬缁勪欢銆嶉€夋嫨绫诲瀷銆?;
+            empty = L"还没有小组件。点右下角「新建桌面小组件」选择类型。";
         } else if (!library || library->Items().empty()) {
-            empty = L"妗岄潰搴撲负绌恒€備娇鐢ㄥ彸涓婅鈥滄坊鍔犫€濆鍏ュ绾搞€?;
+            empty = L"桌面库为空。使用右上角“添加”导入壁纸。";
         } else if (WindowText(search).empty()) {
             empty = wallpaperFilterIndex > 0
-                ? L"褰撳墠绛涢€変笅娌℃湁澹佺焊銆傜偣銆屽叏閮ㄣ€嶆煡鐪嬪簱閲岀殑鎵€鏈夊绾搞€?
-                : L"娌℃湁鍙樉绀虹殑澹佺焊銆?;
+                ? L"当前筛选下没有壁纸。点「全部」查看库里的所有壁纸。"
+                : L"没有可显示的壁纸。";
         } else {
-            empty = L"娌℃湁鍖归厤銆? + WindowText(search) + L"銆嶇殑澹佺焊銆傛崲涓叧閿瘝锛屾垨娓呯┖鎼滅储銆?;
+            empty = L"没有匹配「" + WindowText(search) + L"」的壁纸。换个关键词，或清空搜索。";
         }
         DrawTextW(dc, empty.c_str(), -1, &client, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(dc, old);

@@ -1,4 +1,4 @@
-﻿// Entrypoint for the legacy WallpaperEngine host (refactored into modular TUs).
+// Entrypoint for the legacy WallpaperEngine host (refactored into modular TUs).
 #include "WallpaperApp.h"
 
 namespace {
@@ -96,17 +96,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         SendExistingCommand(args);
         CloseHandle(mutex);
-        // 宸茬粡鏈変竴涓疄渚嬪湪銆?*鍒粯璁ゅ畠鏀跺緱鍒板懡浠?*:涓€涓崱浣忕殑瀹炰緥绐楀彛杩樺湪,
-        // FindWindowW 鎵惧緱鍒板畠,PostMessageW 涔?鎴愬姛"鈥斺€?娑堟伅鍙槸杩涗簡閭ｄ釜涓嶅啀
-        // 璺戞秷鎭惊鐜殑闃熷垪,鐢ㄦ埛鐨勭偣鍑诲氨姝ゆ棤澹版秷澶?鑰屾垜浠繑鍥?0 琛ㄧず涓€鍒囬『鍒┿€?
-        // 瑁佸喅鏄函閫昏緫閭ｄ唤(WhaleLockOwnership);杩欓噷鍙寜瀹冩敼閫€鍑虹爜,涓嶆潃浠讳綍杩涚▼銆?
+        // 已经有一个实例在。**别默认它收得到命令**:一个卡住的实例窗口还在,
+        // FindWindowW 找得到它,PostMessageW 也"成功"—— 消息只是进了那个不再
+        // 跑消息循环的队列,用户的点击就此无声消失,而我们返回 0 表示一切顺利。
+        // 裁决是纯逻辑那份(WhaleLockOwnership);这里只按它改退出码,不杀任何进程。
         const bool healthy = whaledesk::lock_host::ExistingOwnerIsHealthy(
             kMutexName,
             static_cast<std::uint64_t>(
                 std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count()),
             whaledesk::lock_host::kDefaultOwnershipLeaseSeconds);
-        // 5 = 宸叉湁瀹炰緥,浣嗗畠鍙兘鏀朵笉鍒板懡浠?鍗′綇鎴栧垽涓嶄簡)銆? = 姝ｅ父杞彂銆?
+        // 5 = 已有实例,但它可能收不到命令(卡住或判不了)。0 = 正常转发。
         return healthy ? 0 : 5;
     }
 
@@ -132,3 +132,4 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     CloseHandle(mutex);
     return result;
 }
+

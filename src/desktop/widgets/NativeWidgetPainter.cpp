@@ -1,4 +1,4 @@
-﻿#include "whaledesk/NativeWidgetPainter.h"
+#include "whaledesk/NativeWidgetPainter.h"
 
 #include <algorithm>
 #include <array>
@@ -14,7 +14,7 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-// WPRO-02:涓婚浠ょ墝 鈫?D2D 棰滆壊銆備护鐗岃〃鏄函閫昏緫(鏃?Windows 澶?,杞崲鍦ㄨ繖閲屽彂鐢熴€?
+// WPRO-02:主题令牌 → D2D 颜色。令牌表是纯逻辑(无 Windows 头),转换在这里发生。
 D2D1_COLOR_F ToColorF(const ::whaledesk::desktop::ThemeColor& c) {
     return D2D1::ColorF(c.r, c.g, c.b, c.a);
 }
@@ -25,7 +25,7 @@ ComPtr<ID2D1SolidColorBrush> Brush(ID2D1RenderTarget* target, float r, float g, 
     return brush;
 }
 
-// 鍏变韩鐢诲埛鐩存帴鍚冧富棰樹护鐗屻€俻ainter 閲屼笉鍐嶅嚭鐜伴鑹茬殑瀛楅潰閲忋€?
+// 共享画刷直接吃主题令牌。painter 里不再出现颜色的字面量。
 ComPtr<ID2D1SolidColorBrush> Brush(ID2D1RenderTarget* target, const ::whaledesk::desktop::ThemeColor& color) {
     return Brush(target, color.r, color.g, color.b, color.a);
 }
@@ -64,8 +64,8 @@ ComPtr<ID2D1RadialGradientBrush> RadialBrush(
 ComPtr<IDWriteTextFormat> Format(IDWriteFactory* dwrite, float size, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL) {
     ComPtr<IDWriteTextFormat> format;
     if (!dwrite) return format;
-    // WPRO-02:瀛椾綋鏃忚涓婚浠ょ墝琛?鍘熺‖缂栫爜 "Segoe UI Variable Text" 鈫?"Segoe UI",
-    // 鏁板€奸浂宸紓)銆傚瓧闈㈤噺淇濊瘉 NUL 缁撳熬,CreateTextFormat 鍙?.data() 瀹夊叏銆?
+    // WPRO-02:字体族读主题令牌表(原硬编码 "Segoe UI Variable Text" → "Segoe UI",
+    // 数值零差异)。字面量保证 NUL 结尾,CreateTextFormat 取 .data() 安全。
     const ::whaledesk::desktop::NativeWidgetTheme& theme =
         ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark);
     dwrite->CreateTextFormat(
@@ -92,41 +92,41 @@ void Text(ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std::wstring&
     target->DrawTextLayout(D2D1::Point2F(x, y), layout.Get(), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
-// WPRO-02:杩戜技瀛楀鍑芥暟,鍠傜粰 WrapText 鍋?鏀句笉鏀惧緱涓?鐨勫垽瀹氥€?
+// WPRO-02:近似字宽函数,喂给 WrapText 做"放不放得下"的判定。
 //
-// 杩欐槸**瀹藉害杩戜技**,涓嶆槸娴嬮噺:CJK 鍏ㄥ瀛楀舰鎸?1.0 鍊嶅瓧鍙?ASCII 涓庡叾浠栧崐瀹藉瓧褰㈡寜
-// 0.5 鍊嶅瓧鍙?鐪佺暐鍙?U+2026)鎸?0.5 鍊嶅瓧鍙枫€傜湡瀹炲瓧褰㈠搴﹂殢瀛椾綋涓庡叿浣撳瓧绗︽诞鍔?
-// 鐪熸満楠屾敹鏃惰鎸?DirectWrite 瀹炴祴瀹藉害鏍″噯杩欎袱妗ｇ郴鏁?鈥斺€?浣?鎸夊搴︽柇琛?杩欎欢浜?
-// 鏈韩涓嶄緷璧栫郴鏁扮簿纭?绯绘暟鍋忓ぇ浼氭棭鏂(鐣欑櫧澶氫竴鐐?,鍋忓皬浼氭櫄鏂(鎸や竴鐐?,
-// 閮戒笉浼氬啀鍙戠敓"鎸夊瓧绗︽暟鎴柇鎴繘浠ｇ悊瀵逛腑闂?鎴?婧㈠嚭鍒板崱鐗囧"銆?
+// 这是**宽度近似**,不是测量:CJK 全宽字形按 1.0 倍字号,ASCII 与其他半宽字形按
+// 0.5 倍字号,省略号(U+2026)按 0.5 倍字号。真实字形宽度随字体与具体字符浮动,
+// 真机验收时要按 DirectWrite 实测宽度校准这两档系数 —— 但"按宽度断行"这件事
+// 本身不依赖系数精确:系数偏大会早断行(留白多一点),偏小会晚断行(挤一点),
+// 都不会再发生"按字符数截断截进代理对中间"或"溢出到卡片外"。
 //
-// 浠ｇ悊瀵?emoji 绛?BMP 澶栧瓧绗?鎸?涓や釜鐮佸厓鍚勭畻鍗婂"鍚堣鍏ㄥ,涓?WrapText 鐨?
-// 閫愮爜鍏冪疮鍔犺涔変竴鑷?瑙?WidgetTextOverflowPolicy.h 绗?2 鏉?銆?
+// 代理对(emoji 等 BMP 外字符)按"两个码元各算半宽"合计全宽,与 WrapText 的
+// 逐码元累加语义一致(见 WidgetTextOverflowPolicy.h 第 2 条)。
 inline float ApproxCharWidth(float size, wchar_t ch) {
     if (static_cast<std::uint32_t>(ch) < 0x80u) return 0.5f * size; // ASCII
-    // 甯歌鍏ㄥ鍖烘:CJK 鏍囩偣銆侀儴棣栬ˉ鍏呫€佹墿灞?A銆佺粺涓€琛ㄦ剰銆佸吋瀹瑰叏瀹藉舰寮忋€?
+    // 常见全宽区段:CJK 标点、部首补充、扩展 A、统一表意、兼容全宽形式。
     if ((ch >= 0x2E80 && ch <= 0x2EFF) || (ch >= 0x3000 && ch <= 0x303F) ||
         (ch >= 0x3400 && ch <= 0x4DBF) || (ch >= 0x4E00 && ch <= 0x9FFF) ||
         (ch >= 0xF900 && ch <= 0xFAFF) || (ch >= 0xFF00 && ch <= 0xFFEF)) {
         return size;
     }
-    // 鍏朵綑(鍚?U+2026 鐪佺暐鍙枫€佹媺涓佹墿灞曘€佹暟瀛楃鍙风瓑)鎸夊崐瀹借繎浼笺€?
+    // 其余(含 U+2026 省略号、拉丁扩展、数字符号等)按半宽近似。
     return 0.5f * size;
 }
 
-// WPRO-02:瀹藉害鏂鐨勬枃瀛楀嚭鍙ｃ€傚厛鐢?WrapText 鎸?娉ㄥ叆鐨勫瓧瀹?鎶婃枃鏈柇鎴?maxLines 琛?
-// (瓒呭嚭琛屾暟鍦ㄦ湯琛屽熬鎵撶渷鐣ュ彿),鍐嶉€愯璧扮幇鏈?Text() 鐨?layout 鏋勫缓 + DrawTextLayout銆?
+// WPRO-02:宽度断行的文字出口。先用 WrapText 按"注入的字宽"把文本断成 maxLines 行
+// (超出行数在末行尾打省略号),再逐行走现有 Text() 的 layout 构建 + DrawTextLayout。
 //
-// 琛岄珮 = 瀛楀彿 * 1.3f銆傝繖鏄?*杩戜技鍊?*:DWrite 鐨勫疄闄呰楂樼敱瀛椾綋搴﹂噺鍐冲畾,杩欓噷鍙?
-// 涓€鏉′笌瀛椾綋鏃犲叧鐨勪繚瀹堜及璁?鐪熸満楠屾敹鏃舵寜瀹炴祴琛岄珮鏍″噯銆傛瘡琛岀殑 layout 楂樺害灏辨槸
-// 杩欎竴鏉¤楂?琛屼笌琛屼簰涓嶉噸鍙犮€?
+// 行高 = 字号 * 1.3f。这是**近似值**:DWrite 的实际行高由字体度量决定,这里取
+// 一条与字体无关的保守估计;真机验收时按实测行高校准。每行的 layout 高度就是
+// 这一条行高,行与行互不重叠。
 //
-// 鍨傜洿棰勭畻:h 鏄繖涓枃瀛楃洅瀛愮殑鍙敤楂樺害銆傜 0 琛屾棤鏉′欢鐢?涓?WrapText 绗?4 鏉?
-// "鏀句笉涓嬩篃鑷崰涓€琛?鍚屾簮 鈥斺€?鏂囨湰瀹屽叏娑堝け姣旀孩鍑烘洿闅炬帓鏌?,绗?1 琛岃捣鍙湁
-// "鍐嶇敾涓€琛岃繕瑁呭緱涓?鎵嶇敾銆傝皟鐢ㄦ柟缁欑殑 maxLines 涓?h 搴斿綋涓€鑷?涓嶄竴鑷存椂浠?h 涓哄噯銆?
+// 垂直预算:h 是这个文字盒子的可用高度。第 0 行无条件画(与 WrapText 第 4 条
+// "放不下也自占一行"同源 —— 文本完全消失比溢出更难排查),第 1 行起只有
+// "再画一行还装得下"才画。调用方给的 maxLines 与 h 应当一致;不一致时以 h 为准。
 //
-// 杩斿洖 WrapText 鐨勭粨鏋?璋冪敤鏂瑰彲鐢?lines.size() / truncated 鍋氬悗缁竷灞€鍐崇瓥
-// (渚嬪鏍囬鍗犱簡绗簩琛屾椂,璁╀笅涓€妲戒綅鐨勫唴瀹硅浣?銆?
+// 返回 WrapText 的结果,调用方可用 lines.size() / truncated 做后续布局决策
+// (例如标题占了第二行时,让下一槽位的内容让位)。
 ::whaledesk::desktop::WrapResult TextWrapped(
     ID2D1RenderTarget* target, IDWriteFactory* dwrite, const std::wstring& text, float size,
     DWRITE_FONT_WEIGHT weight, ID2D1Brush* brush, float x, float y, float w, float h,
@@ -135,8 +135,8 @@ inline float ApproxCharWidth(float size, wchar_t ch) {
     if (!target || !dwrite || !brush || text.empty() || maxLines == 0) {
         return ::whaledesk::desktop::WrapResult{};
     }
-    // 鐩掑闈炴硶灞炰簬璋冪敤鏂圭畻閿欎簡鐩掑瓙:閫€鍥炲崟琛岀洿鐢?涓庢棫琛屼负涓€鑷?,璁╁嚑浣曢棶棰?
-    // 鍦ㄧ湡鏈轰笂浠?鏃ф牱瀛?鏆撮湶,鑰屼笉鏄鏂囧瓧鍑┖娑堝け銆?
+    // 盒宽非法属于调用方算错了盒子:退回单行直画(与旧行为一致),让几何问题
+    // 在真机上以"旧样子"暴露,而不是让文字凭空消失。
     if (!std::isfinite(w) || !(w > 0.0f) || !std::isfinite(h) || !(h > 0.0f) ||
         !std::isfinite(size) || !(size > 0.0f)) {
         Text(target, dwrite, text, size, weight, brush, x, y, w, h, align);
@@ -145,7 +145,7 @@ inline float ApproxCharWidth(float size, wchar_t ch) {
         fallback.truncated = false;
         return fallback;
     }
-    const float lineHeight = size * 1.3f; // 杩戜技琛岄珮,瑙佸嚱鏁版敞閲?
+    const float lineHeight = size * 1.3f; // 近似行高,见函数注释
     const ::whaledesk::desktop::WrapResult wrap = ::whaledesk::desktop::WrapText(
         ::whaledesk::desktop::WrapInput{text, w, maxLines},
         [size](wchar_t ch) { return ApproxCharWidth(size, ch); });
@@ -181,8 +181,8 @@ void DrawCatMark(ID2D1RenderTarget* target, float x, float y, float scale, ID2D1
 }
 
 void DrawGlassCardBase(const NativeWidgetPaintContext& ctx, D2D1_COLOR_F a, D2D1_COLOR_F b, D2D1_COLOR_F c, float radius, float s) {
-    // 甯哥敤鍙傛暟妯℃澘鍦ㄨ繖閲岃惤鍦?涓嶉€忔槑搴︿箻鍒版笎鍙樼殑 alpha 涓?鎻忚竟涓庨珮鍏夊悇鑷彲鍏?
-    // 鍦嗚鍙互鎸夎璁″儚绱犺鍐欍€備笁鑰呴粯璁ゅ€奸兘鏄€滃師鏍封€?鎵€浠ユ湭璁剧疆鏃跺儚绱犱笉鍙樸€?
+    // 常用参数模板在这里落地:不透明度乘到渐变的 alpha 上,描边与高光各自可关,
+    // 圆角可以按设计像素覆写。三者默认值都是“原样”,所以未设置时像素不变。
     const float opacity = std::clamp(ctx.glassTint, 0.0f, 1.0f);
     auto faded = [opacity](D2D1_COLOR_F color) {
         color.a *= opacity;
@@ -218,7 +218,7 @@ void DrawGlassCardBase(const NativeWidgetPaintContext& ctx, D2D1_COLOR_F a, D2D1
 void PaintGlassClock(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::GlassClock, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::GlassClock, ctx.width, ctx.height);
-    // WPRO-02:姣涚幓鐠冩笎鍙樺熀鑹茶涓婚浠ょ墝琛?鍘熷疄鍙傞€愬瓧鐓ф妱,闆惰瑙夊樊寮?銆?
+    // WPRO-02:毛玻璃渐变基色读主题令牌表(原实参逐字照抄,零视觉差异)。
     const ::whaledesk::desktop::NativeWidgetTheme& theme =
         ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark);
     DrawGlassCardBase(ctx,
@@ -243,14 +243,14 @@ void PaintGlassClock(const NativeWidgetPaintContext& ctx) {
     auto white = Brush(ctx.target, theme.clockWhite);
     auto muted = Brush(ctx.target, theme.clockMuted);
     DrawCatMark(ctx.target, 25.0f * s, 25.0f * s, 0.72f * s, muted.Get());
-    Text(ctx.target, ctx.dwrite, L"椴搁奔", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
+    Text(ctx.target, ctx.dwrite, L"鲸鱼", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
          39.0f * s, 16.0f * s, 90.0f * s, 24.0f * s);
 
     wchar_t timeText[32]{L"12:34"};
-    wchar_t dateText[96]{L"8鏈?9鏃?路 鏄熸湡鍏?};
+    wchar_t dateText[96]{L"8月29日 · 星期六"};
     if (ctx.hasTime) {
-        static constexpr std::array<const wchar_t*, 7> weekdays{L"鏄熸湡鏃?, L"鏄熸湡涓€", L"鏄熸湡浜?, L"鏄熸湡涓?, L"鏄熸湡鍥?, L"鏄熸湡浜?, L"鏄熸湡鍏?};
+        static constexpr std::array<const wchar_t*, 7> weekdays{L"星期日", L"星期一", L"星期二", L"星期三", L"星期四", L"星期五", L"星期六"};
         if (ctx.clock24Hour) {
             if (ctx.clockShowSeconds)
                 swprintf_s(timeText, L"%02u:%02u:%02u", ctx.localTime.wHour, ctx.localTime.wMinute, ctx.localTime.wSecond);
@@ -265,7 +265,7 @@ void PaintGlassClock(const NativeWidgetPaintContext& ctx) {
             else
                 swprintf_s(timeText, L"%02u:%02u %s", hour12, ctx.localTime.wMinute, meridiem);
         }
-        swprintf_s(dateText, L"%u鏈?u鏃?路 %s", ctx.localTime.wMonth, ctx.localTime.wDay, weekdays[ctx.localTime.wDayOfWeek]);
+        swprintf_s(dateText, L"%u月%u日 · %s", ctx.localTime.wMonth, ctx.localTime.wDay, weekdays[ctx.localTime.wDayOfWeek]);
     }
     const float timeSize = 86.0f * s;
     Text(ctx.target, ctx.dwrite, timeText, timeSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(),
@@ -287,7 +287,7 @@ void PaintGlassClock(const NativeWidgetPaintContext& ctx) {
 void PaintWeatherGlass(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::WeatherGlass, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::WeatherGlass, ctx.width, ctx.height);
-    // WPRO-02:姣涚幓鐠冩笎鍙樺熀鑹茶涓婚浠ょ墝琛?鍘熷疄鍙傞€愬瓧鐓ф妱,闆惰瑙夊樊寮?銆?
+    // WPRO-02:毛玻璃渐变基色读主题令牌表(原实参逐字照抄,零视觉差异)。
     const ::whaledesk::desktop::NativeWidgetTheme& theme =
         ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark);
     DrawGlassCardBase(ctx,
@@ -313,13 +313,13 @@ void PaintWeatherGlass(const NativeWidgetPaintContext& ctx) {
     // Header owns a dedicated top strip. Keep long city names away from the
     // main weather content and never allow them to wrap into the temperature.
     DrawCatMark(ctx.target, 24.0f * s, 24.0f * s, 0.7f * s, muted.Get());
-    const std::wstring location = weather && !weather->location.empty() ? weather->location : L"鏈湴澶╂皵";
-    const std::wstring header = L"椴搁奔 路 " + location;
+    const std::wstring location = weather && !weather->location.empty() ? weather->location : L"本地天气";
+    const std::wstring header = L"鲸鱼 · " + location;
     const float headerSize = NativeWidgetTextSize(location.size() > 18 ? 11.5f : 13.0f, s, 12.0f, 30.0f);
-    // WPRO-02:鍩庡競鍚嶄笉鍐嶆寜 UTF-16 鍏冪礌鏁版埅鏂?鍘?`location.size() > 24 鈫?resize(23)+鈥
-    // 浼氭妸涓枃浠ｇ悊瀵?涓嫳娣锋帓鎴敊浣嶇疆),鏀逛负鎸夊搴︽柇琛?鏁存潯 header(鍓嶇紑 + 鍩庡競鍚?
-    // 浜ょ粰 TextWrapped,maxLines=1,瓒呭鍦ㄨ灏炬墦鐪佺暐鍙枫€俶axWidth 鍙?header 鏂囨湰妗嗙殑
-    // 瀹為檯 DIP 瀹藉害 鈥斺€?鏂囨湰妗嗕粠 39*s 璧枫€佸 ctx.width*0.62f(瑙佷笅闈?Text 璋冪敤鍑犱綍)銆?
+    // WPRO-02:城市名不再按 UTF-16 元素数截断(原 `location.size() > 24 → resize(23)+…`
+    // 会把中文代理对/中英混排截错位置),改为按宽度断行:整条 header(前缀 + 城市名)
+    // 交给 TextWrapped,maxLines=1,超宽在行尾打省略号。maxWidth 取 header 文本框的
+    // 实际 DIP 宽度 —— 文本框从 39*s 起、宽 ctx.width*0.62f(见下面 Text 调用几何)。
     TextWrapped(ctx.target, ctx.dwrite, header, headerSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
                 39.0f * s, 14.0f * s, ctx.width * 0.62f, 25.0f * s, 1);
 
@@ -355,14 +355,14 @@ void PaintWeatherGlass(const NativeWidgetPaintContext& ctx) {
         }
     }
 
-    const std::wstring tempText = weather ? std::to_wstring(weather->temperatureC) + L"掳" : L"--掳";
+    const std::wstring tempText = weather ? std::to_wstring(weather->temperatureC) + L"°" : L"--°";
     std::wstring conditionText;
     if (weather) conditionText = weather->condition;
     else if (ctx.weather && !ctx.weather->status.empty()) conditionText = ctx.weather->status;
-    else conditionText = L"姝ｅ湪鑾峰彇澶╂皵";
+    else conditionText = L"正在获取天气";
     const std::wstring rangeText = weather
-        ? L"鈫?" + std::to_wstring(weather->highC) + L"掳   鈫?" + std::to_wstring(weather->lowC) + L"掳"
-        : L"鈫?--掳   鈫?--掳";
+        ? L"↑ " + std::to_wstring(weather->highC) + L"°   ↓ " + std::to_wstring(weather->lowC) + L"°"
+        : L"↑ --°   ↓ --°";
 
     // Main information is laid out as four non-overlapping vertical regions:
     // header / temperature / condition+range / hourly forecast.
@@ -399,7 +399,7 @@ void PaintWeatherGlass(const NativeWidgetPaintContext& ctx) {
     auto chipBorder = Brush(ctx.target, 0.9f, 0.98f, 1.0f, 0.14f);
     for (std::size_t i = 0; i < 4; ++i) {
         const std::wstring label = weather && !weather->hours[i].label.empty() ? weather->hours[i].label : L"--:--";
-        const std::wstring value = weather ? std::to_wstring(weather->hours[i].temperatureC) + L"掳" : L"--掳";
+        const std::wstring value = weather ? std::to_wstring(weather->hours[i].temperatureC) + L"°" : L"--°";
         const D2D1_RECT_F chip{x, chipTop, x + chipW, chipBottom};
         RoundRect(ctx.target, chipFill.Get(), chipBorder.Get(), chip, std::min(13.0f * s, chipH * 0.30f), 0.8f * s);
         const float labelSize = NativeWidgetTextSize(12.0f, s, 11.0f, 27.0f);
@@ -415,7 +415,7 @@ void PaintWeatherGlass(const NativeWidgetPaintContext& ctx) {
 void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::TodayTasks, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::TodayTasks, ctx.width, ctx.height);
-    // WPRO-02:姣涚幓鐠冩笎鍙樺熀鑹茶涓婚浠ょ墝琛?鍘熷疄鍙傞€愬瓧鐓ф妱,闆惰瑙夊樊寮?銆?
+    // WPRO-02:毛玻璃渐变基色读主题令牌表(原实参逐字照抄,零视觉差异)。
     const ::whaledesk::desktop::NativeWidgetTheme& theme =
         ::whaledesk::desktop::ResolveNativeWidgetTheme(::whaledesk::desktop::WidgetThemeId::Dark);
     DrawGlassCardBase(ctx,
@@ -432,29 +432,29 @@ void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
     auto teal = Brush(ctx.target, theme.tasksTeal);
     auto amber = Brush(ctx.target, theme.tasksAmber);
     DrawCatMark(ctx.target, 24.0f * s, 24.0f * s, 0.7f * s, muted.Get());
-    Text(ctx.target, ctx.dwrite, L"椴搁奔", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
+    Text(ctx.target, ctx.dwrite, L"鲸鱼", NativeWidgetTextSize(13.0f, s, 12.0f, 30.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(),
          39.0f * s, 15.0f * s, 90.0f * s, 24.0f * s);
-    Text(ctx.target, ctx.dwrite, L"浠婃棩寰呭姙", NativeWidgetTextSize(24.0f, s, 21.0f, 52.0f),
+    Text(ctx.target, ctx.dwrite, L"今日待办", NativeWidgetTextSize(24.0f, s, 21.0f, 52.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(),
          18.0f * s, 42.0f * s, ctx.width * 0.64f, 34.0f * s);
 
-    // 鏁板瓧鏉ヨ嚜鐪熷疄蹇収銆傝涓嶅埌鏃剁粰鐨勬槸璇存槑,涓嶆槸涓€涓湅璧锋潵鍚堢悊鐨?3 鈥斺€?
-    // 鐢ㄦ埛鍦ㄧ鐞嗙晫闈㈢紪杈戠殑寰呭姙蹇呴』鐪熺殑鍑虹幇鍦ㄨ繖閲?鍚﹀垯杩欏紶鍗＄墖鍦ㄨ璋庛€?
-    std::wstring countText = L"鈥?;
-    std::wstring progressText = L"浠诲姟鏁版嵁鏆備笉鍙敤";
+    // 数字来自真实快照。读不到时给的是说明,不是一个看起来合理的 3 ——
+    // 用户在管理界面编辑的待办必须真的出现在这里,否则这张卡片在说谎。
+    std::wstring countText = L"—";
+    std::wstring progressText = L"任务数据暂不可用";
     float progressFill = 0.0f;
     if (ctx.tasks && ctx.tasks->valid) {
         countText = std::to_wstring(ctx.tasks->total);
         progressText = std::to_wstring(ctx.tasks->completed) + L" / " +
-                       std::to_wstring(ctx.tasks->total) + L" 瀹屾垚";
+                       std::to_wstring(ctx.tasks->total) + L" 完成";
         progressFill = ctx.tasks->progress;
     }
 
     const float countSize = 58.0f * s;
     Text(ctx.target, ctx.dwrite, countText.c_str(), countSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(),
          18.0f * s, 70.0f * s, 66.0f * s, countSize + 8.0f * s);
-    Text(ctx.target, ctx.dwrite, L"椤瑰緟鍔?, NativeWidgetTextSize(16.0f, s, 15.0f, 36.0f),
+    Text(ctx.target, ctx.dwrite, L"项待办", NativeWidgetTextSize(16.0f, s, 15.0f, 36.0f),
          DWRITE_FONT_WEIGHT_NORMAL, muted.Get(),
          75.0f * s, 86.0f * s, 82.0f * s, 24.0f * s);
 
@@ -475,8 +475,8 @@ void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
          18.0f * s, progressTop + 12.0f * s, ctx.width - 36.0f * s, 19.0f * s,
          DWRITE_TEXT_ALIGNMENT_TRAILING);
 
-    // 琛屾潵鑷湡瀹炲揩鐓?娌℃湁蹇収鏃朵竴琛屼篃涓嶇敾銆傚師鏉ヨ繖閲屾槸涓夋潯鍐欐鐨勫緟鍔?
-    // 浜庢槸鐢ㄦ埛鍦ㄧ鐞嗙晫闈㈢紪杈戠殑鍐呭浠庝笉鍑虹幇鍦ㄥ父椹绘闈㈢殑鍗＄墖涓娿€?
+    // 行来自真实快照;没有快照时一行也不画。原来这里是三条写死的待办,
+    // 于是用户在管理界面编辑的内容从不出现在常驻桌面的卡片上。
     const std::vector<::whaledesk::desktop::TodayTaskRow> empty;
     const auto& tasks = (ctx.tasks && ctx.tasks->valid) ? ctx.tasks->rows : empty;
     namespace layout = ::whaledesk::desktop::today_task_card_layout;
@@ -484,8 +484,8 @@ void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
     auto rowFill = Brush(ctx.target, 0.95f, 1.0f, 1.0f, 0.075f);
     auto rowBorder = Brush(ctx.target, 0.95f, 1.0f, 1.0f, 0.11f);
     for (std::size_t i = 0; i < tasks.size(); ++i) {
-        // 琛屽嚑浣曚笌鍛戒腑鍒ゅ畾鍚屾簮(TodayTaskPresentation 鐨?today_task_card_layout):
-        // 杩欓噷鏀逛簡璺濈鑰岄偅閲屾病鏀?鐐瑰埌鐨勫氨浼氭槸闅斿閭ｄ竴鏉°€?
+        // 行几何与命中判定同源(TodayTaskPresentation 的 today_task_card_layout):
+        // 这里改了距离而那里没改,点到的就会是隔壁那一条。
         if (y + layout::kRowNeeds * s > ctx.height - layout::kRowBottomGuard * s) break;
         const auto& task = tasks[i];
         const D2D1_RECT_F row{layout::kSideInset * s, y, ctx.width - layout::kSideInset * s,
@@ -497,13 +497,13 @@ void PaintTodayTasks(const NativeWidgetPaintContext& ctx) {
             ctx.target->DrawLine(D2D1::Point2F(row.left + 11.5f * s, row.top + 17.0f * s), D2D1::Point2F(row.left + 14.0f * s, row.top + 19.5f * s), status.Get(), 1.5f * s);
             ctx.target->DrawLine(D2D1::Point2F(row.left + 14.0f * s, row.top + 19.5f * s), D2D1::Point2F(row.left + 19.0f * s, row.top + 13.5f * s), status.Get(), 1.5f * s);
         }
-        // WPRO-02:鏍囬/璇存槑浠?鏃犻檺鎹㈣ + CLIP 鎮勬倓瑁佹帀"鏀逛负鏄惧紡瀹藉害鏂:
-        // 鏍囬鏈€澶?2 琛?璇存槑鏈€澶?1 琛?瓒呭嚭鍦ㄨ灏炬墦鐪佺暐鍙?WrapText 璇箟)銆?
-        // 琛岄珮 = 瀛楀彿 * 1.3f 鏄繎浼煎€?鐪熸満楠屾敹鎸?DWrite 瀹炴祴琛岄珮鏍″噯銆?
-        // maxWidth 鍙栬鍐呮枃鏈鐨勫疄闄呭搴?宸﹀彸鍚勭暀 30*s / 10*s(涓庡師 Text 璋冪敤
-        // 鐨勫嚑浣曚竴鑷?30*s 璧枫€佸 row.right-row.left-40*s)銆?
-        // 鏍囬鍗犳弧 2 琛屾椂鍗犵敤璇存槑鐨勬Ы浣?绗簩琛屽埌 row.top+42.7*s,浠嶅湪 44*s 鐨勮鍐?,
-        // 姝ゆ椂璇存槑璁╀綅 鈥斺€?瀹佸彲灏戜竴鍙ヨ鏄?涔熶笉璁╀袱娈垫枃瀛椾簰鐩稿帇浣忋€?
+        // WPRO-02:标题/说明从"无限换行 + CLIP 悄悄裁掉"改为显式宽度断行:
+        // 标题最多 2 行,说明最多 1 行,超出在行尾打省略号(WrapText 语义)。
+        // 行高 = 字号 * 1.3f 是近似值,真机验收按 DWrite 实测行高校准。
+        // maxWidth 取行内文本框的实际宽度:左右各留 30*s / 10*s(与原 Text 调用
+        // 的几何一致:30*s 起、宽 row.right-row.left-40*s)。
+        // 标题占满 2 行时占用说明的槽位(第二行到 row.top+42.7*s,仍在 44*s 的行内),
+        // 此时说明让位 —— 宁可少一句说明,也不让两段文字互相压住。
         const float titleSize = NativeWidgetTextSize(14.5f, s, 13.0f, 32.0f);
         const float detailSize = NativeWidgetTextSize(11.5f, s, 10.5f, 26.0f);
         const float rowTextW = row.right - row.left - 40.0f * s;
@@ -541,10 +541,10 @@ void PaintCalendarMonth(const NativeWidgetPaintContext& ctx) {
     auto muted = Brush(ctx.target, 0.78f, 0.86f, 1.0f, 0.82f);
     auto today = Brush(ctx.target, 0.45f, 0.78f, 1.0f, 0.95f);
     wchar_t title[64]{};
-    swprintf_s(title, L"%u骞?u鏈?, now.wYear, now.wMonth);
+    swprintf_s(title, L"%u年%u月", now.wYear, now.wMonth);
     Text(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(22.0f, s, 16.0f, 36.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, 14.0f * s, ctx.width - 36.0f * s, 30.0f * s);
-    static constexpr const wchar_t* heads[]{L"鏃?, L"涓€", L"浜?, L"涓?, L"鍥?, L"浜?, L"鍏?};
+    static constexpr const wchar_t* heads[]{L"日", L"一", L"二", L"三", L"四", L"五", L"六"};
     const float left = 16.0f * s;
     const float top = 52.0f * s;
     const float cellW = (ctx.width - 32.0f * s) / 7.0f;
@@ -590,13 +590,13 @@ void PaintBatteryStatus(const NativeWidgetPaintContext& ctx) {
     const bool charging = ok && power.ACLineStatus == 1;
     wchar_t value[32]{L"--"};
     if (percent >= 0) swprintf_s(value, L"%d%%", percent);
-    else if (ok && power.BatteryFlag & 128) wcscpy_s(value, L"鐢垫簮");
-    Text(ctx.target, ctx.dwrite, L"绯荤粺鐢垫睜", NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
+    else if (ok && power.BatteryFlag & 128) wcscpy_s(value, L"电源");
+    Text(ctx.target, ctx.dwrite, L"系统电池", NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 20.0f * s, 16.0f * s, ctx.width - 40.0f * s, 24.0f * s);
     Text(ctx.target, ctx.dwrite, value, NativeWidgetTextSize(42.0f, s, 28.0f, 64.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 20.0f * s, ctx.height * 0.34f, ctx.width - 40.0f * s, 52.0f * s);
-    const wchar_t* state = !ok ? L"璇讳笉鍒扮數婧愮姸鎬? : charging ? L"姝ｅ湪鍏呯數" : L"浣跨敤鐢垫睜";
-    if (ok && percent < 0 && !(power.BatteryFlag & 128)) state = L"娌℃湁鐢垫睜鏁版嵁";
+    const wchar_t* state = !ok ? L"读不到电源状态" : charging ? L"正在充电" : L"使用电池";
+    if (ok && percent < 0 && !(power.BatteryFlag & 128)) state = L"没有电池数据";
     Text(ctx.target, ctx.dwrite, state, NativeWidgetTextSize(14.0f, s, 12.0f, 22.0f),
          DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 20.0f * s, ctx.height - 36.0f * s, ctx.width - 40.0f * s, 22.0f * s);
 }
@@ -608,10 +608,10 @@ D2D1_COLOR_F SystemLoadAccent(float percent, D2D1_COLOR_F baseAccent) {
 }
 
 const wchar_t* SystemLoadLabel(bool available, float percent) {
-    if (!available) return L"閲囨牱涓?;
-    if (percent >= 85.0f) return L"楂樿礋杞?;
-    if (percent >= 65.0f) return L"涓瓑";
-    return L"娴佺晠";
+    if (!available) return L"采样中";
+    if (percent >= 85.0f) return L"高负载";
+    if (percent >= 65.0f) return L"中等";
+    return L"流畅";
 }
 
 void DrawSparklineArea(
@@ -882,7 +882,7 @@ void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
     const float padBottom = 10.0f * s;
     const float contentW = (std::max)(40.0f, ctx.width - padX * 2.0f);
 
-    // 椤堕儴鏍?瀹炴椂鎸囩ず鐏?+ 鏍囬 + 杩愯鏃堕暱
+    // 顶部栏:实时指示灯 + 标题 + 运行时长
     const float headerH = 22.0f * s;
     const float dotX = padX + 5.0f * s;
     const float dotY = padTop + headerH * 0.48f;
@@ -893,9 +893,9 @@ void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
 
     auto titleBrush = Brush(ctx.target, 0.96f, 0.985f, 1.0f, 0.98f);
     auto mutedBrush = Brush(ctx.target, 0.68f, 0.80f, 0.95f, 0.80f);
-    const std::wstring uptimeLabel = L"杩愯 " + ::whaledesk::desktop::telemetry_detail::FormatUptimeShort(snap.uptimeSeconds);
+    const std::wstring uptimeLabel = L"运行 " + ::whaledesk::desktop::telemetry_detail::FormatUptimeShort(snap.uptimeSeconds);
     const float rightW = (std::min)(contentW * 0.42f, 118.0f * s);
-    Text(ctx.target, ctx.dwrite, L"鏈満鎬ц兘",
+    Text(ctx.target, ctx.dwrite, L"本机性能",
          NativeWidgetTextSize(14.0f, s, 11.0f, 22.0f), DWRITE_FONT_WEIGHT_SEMI_BOLD,
          titleBrush.Get(), padX + 15.0f * s, padTop + 1.0f * s,
          (std::max)(40.0f, contentW - rightW - 18.0f * s), headerH);
@@ -904,7 +904,7 @@ void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
                 mutedBrush.Get(), padX + contentW - rightW, padTop + 3.0f * s,
                 rightW, headerH, 1, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
-    // 涓讳綋涓ゅ垪鍙屽嘲鍗?CPU / 鍐呭瓨,椤哄簭鍙敱 primaryMetric 璁剧疆鍒囨崲)
+    // 主体两列双峰卡(CPU / 内存,顺序可由 primaryMetric 设置切换)
     const float heroTop = padTop + headerH + 6.0f * s;
     const float remainingH = (std::max)(80.0f * s, ctx.height - heroTop - padBottom);
     const float minStripsReserve = 62.0f * s;
@@ -914,14 +914,14 @@ void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
 
     std::wstring cpuSub;
     if (snap.logicalCores > 0 && !snap.cpuModel.empty()) {
-        cpuSub = std::to_wstring(snap.logicalCores) + L"鏍?路 " + snap.cpuModel;
+        cpuSub = std::to_wstring(snap.logicalCores) + L"核 · " + snap.cpuModel;
     } else if (snap.logicalCores > 0) {
-        cpuSub = std::to_wstring(snap.logicalCores) + L" 閫昏緫鏍稿績";
+        cpuSub = std::to_wstring(snap.logicalCores) + L" 逻辑核心";
     } else {
-        cpuSub = L"澶勭悊鍣ㄨ礋杞?;
+        cpuSub = L"处理器负载";
     }
 
-    std::wstring ramSub = L"鐗╃悊鍐呭瓨";
+    std::wstring ramSub = L"物理内存";
     if (snap.hasMemory) {
         ramSub = ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.memoryUsedGb) + L" / " +
                  ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.memoryTotalGb) + L" GB";
@@ -933,29 +933,29 @@ void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
     const D2D1_COLOR_F ramIndigo = D2D1::ColorF(0.52f, 0.64f, 1.0f, 1.0f);
 
     if (ctx.systemPrimaryMemory) {
-        DrawSystemHeroCard(ctx, leftRect, L"鐗╃悊鍐呭瓨", snap.hasMemory, snap.memoryPercent, ramSub,
+        DrawSystemHeroCard(ctx, leftRect, L"物理内存", snap.hasMemory, snap.memoryPercent, ramSub,
                            snap.memoryHistory, snap.memoryHistoryCount, ramIndigo, true, opacity, s);
-        DrawSystemHeroCard(ctx, rightRect, L"CPU 璐熻浇", snap.hasCpu, snap.cpuPercent, cpuSub,
+        DrawSystemHeroCard(ctx, rightRect, L"CPU 负载", snap.hasCpu, snap.cpuPercent, cpuSub,
                            snap.cpuHistory, snap.cpuHistoryCount, cpuCyan, false, opacity, s);
     } else {
-        DrawSystemHeroCard(ctx, leftRect, L"CPU 璐熻浇", snap.hasCpu, snap.cpuPercent, cpuSub,
+        DrawSystemHeroCard(ctx, leftRect, L"CPU 负载", snap.hasCpu, snap.cpuPercent, cpuSub,
                            snap.cpuHistory, snap.cpuHistoryCount, cpuCyan, true, opacity, s);
-        DrawSystemHeroCard(ctx, rightRect, L"鐗╃悊鍐呭瓨", snap.hasMemory, snap.memoryPercent, ramSub,
+        DrawSystemHeroCard(ctx, rightRect, L"物理内存", snap.hasMemory, snap.memoryPercent, ramSub,
                            snap.memoryHistory, snap.memoryHistoryCount, ramIndigo, false, opacity, s);
     }
 
-    // 搴曢儴瀹炴椂鏄庣粏琛?GPU 鏄惧瓨 / 绯荤粺鐩?/ 瀹炴椂缃戠粶)
+    // 底部实时明细行(GPU 显存 / 系统盘 / 实时网络)
     const float stripsTop = heroTop + heroH + 8.0f * s;
     const float stripsAvail = (std::max)(0.0f, ctx.height - stripsTop - padBottom);
     const int stripCount = stripsAvail >= 52.0f * s ? 3 : (stripsAvail >= 34.0f * s ? 2 : 1);
     const float rowH = stripsAvail / static_cast<float>(stripCount);
 
     std::wstring gpuLabel = L"GPU";
-    if (snap.hasGpu && !snap.gpuName.empty()) gpuLabel = L"GPU 路 " + snap.gpuName;
-    std::wstring gpuRight = L"涓嶅彲鐢?;
+    if (snap.hasGpu && !snap.gpuName.empty()) gpuLabel = L"GPU · " + snap.gpuName;
+    std::wstring gpuRight = L"不可用";
     if (snap.hasGpu) {
         gpuRight = ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.vramUsedGb) + L"/" +
-                   ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.vramTotalGb) + L"G 路 " +
+                   ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.vramTotalGb) + L"G · " +
                    std::to_wstring(static_cast<int>(snap.vramPercent + 0.5f)) + L"%";
     }
     DrawTelemetryStripRow(
@@ -964,12 +964,12 @@ void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
         D2D1::ColorF(0.66f, 0.52f, 1.0f, 1.0f), opacity, s);
 
     if (stripCount >= 2) {
-        std::wstring diskLabel = L"纾佺洏 ";
+        std::wstring diskLabel = L"磁盘 ";
         diskLabel.push_back(snap.diskLetter);
         diskLabel.push_back(L':');
         std::wstring diskRight = L"--";
         if (snap.hasDisk) {
-            diskRight = std::to_wstring(static_cast<int>(snap.diskPercent + 0.5f)) + L"% 路 鍓? +
+            diskRight = std::to_wstring(static_cast<int>(snap.diskPercent + 0.5f)) + L"% · 剩" +
                         ::whaledesk::desktop::telemetry_detail::FormatGigabytes(snap.diskFreeGb) + L"G";
         }
         DrawTelemetryStripRow(
@@ -1000,7 +1000,7 @@ void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
         const float barLeft = padX + netLabelW + 6.0f * s;
         const float barRight = downLeft - 8.0f * s;
 
-        TextWrapped(ctx.target, ctx.dwrite, L"缃戠粶", fontSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        TextWrapped(ctx.target, ctx.dwrite, L"网络", fontSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     netLabelBrush.Get(), padX, textY, netLabelW, fontSize * 1.35f, 1);
         if (barRight - barLeft >= 20.0f * s) {
             const float barH = 5.0f * s;
@@ -1009,7 +1009,7 @@ void PaintSystemMeter(const NativeWidgetPaintContext& ctx) {
             RoundRect(ctx.target, trackBrush.Get(), nullptr,
                       D2D1::RectF(barLeft, barTop, barRight, barTop + barH), barH * 0.5f, 0.0f);
             if (snap.hasNetwork) {
-                // 瀵规暟鏄犲皠 1 KB/s -> 100 MB/s 鍒?0..100%,璁╄交閲忔祻瑙堜篃鏈夌粏鑵诲懠鍚告劅銆?
+                // 对数映射 1 KB/s -> 100 MB/s 到 0..100%,让轻量浏览也有细腻呼吸感。
                 const double totalRate = static_cast<double>(snap.netDownBytesPerSec + snap.netUpBytesPerSec);
                 const float netRatio = totalRate > 1.0
                     ? std::clamp(static_cast<float>(std::log10(totalRate / 1024.0 + 1.0) / 5.0), 0.04f, 1.0f)
@@ -1045,8 +1045,8 @@ void PaintDeskPet(const NativeWidgetPaintContext& ctx) {
     auto white = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.96f);
     auto muted = Brush(ctx.target, 1.0f, 0.86f, 0.92f, 0.80f);
     DrawCatMark(ctx.target, ctx.width * 0.5f, ctx.height * 0.48f + bob, 2.4f * s, white.Get());
-    const wchar_t* line = (now.wSecond % 8) < 4 ? L"鍠? : L"鍦ㄧ湅妗岄潰";
-    Text(ctx.target, ctx.dwrite, L"妗岄潰瀹犵墿", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
+    const wchar_t* line = (now.wSecond % 8) < 4 ? L"喵" : L"在看桌面";
+    Text(ctx.target, ctx.dwrite, L"桌面宠物", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 12.0f * s, 12.0f * s, ctx.width - 24.0f * s, 20.0f * s,
          DWRITE_TEXT_ALIGNMENT_CENTER);
     Text(ctx.target, ctx.dwrite, line, NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
@@ -1070,9 +1070,9 @@ void PaintNowPlaying(const NativeWidgetPaintContext& ctx) {
         D2D1::ColorF(0.08f, 0.06f, 0.16f, 0.97f), radius, s);
     auto white = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.98f);
     auto muted = Brush(ctx.target, 0.86f, 0.78f, 1.0f, 0.84f);
-    const wchar_t* title = ctx.music && !ctx.music->title.empty() ? ctx.music->title.c_str() : L"娌℃湁姝ｅ湪鎾斁鐨勫獟浣?;
-    const wchar_t* artist = ctx.music && !ctx.music->artist.empty() ? ctx.music->artist.c_str() : L"闊充箰";
-    Text(ctx.target, ctx.dwrite, L"姝ｅ湪鎾斁", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
+    const wchar_t* title = ctx.music && !ctx.music->title.empty() ? ctx.music->title.c_str() : L"没有正在播放的媒体";
+    const wchar_t* artist = ctx.music && !ctx.music->artist.empty() ? ctx.music->artist.c_str() : L"音乐";
+    Text(ctx.target, ctx.dwrite, L"正在播放", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 18.0f * s, 14.0f * s, ctx.width - 36.0f * s, 20.0f * s);
     Text(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(22.0f, s, 16.0f, 32.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, ctx.height * 0.36f, ctx.width - 36.0f * s, 32.0f * s);
@@ -1089,11 +1089,11 @@ void PaintStockQuote(const NativeWidgetPaintContext& ctx) {
         D2D1::ColorF(0.05f, 0.12f, 0.10f, 0.97f), radius, s);
     auto white = Brush(ctx.target, 0.96f, 1.0f, 0.96f, 0.98f);
     auto muted = Brush(ctx.target, 0.74f, 0.90f, 0.80f, 0.84f);
-    const wchar_t* name = ctx.stock && !ctx.stock->name.empty() ? ctx.stock->name.c_str() : L"鑲＄エ琛屾儏";
+    const wchar_t* name = ctx.stock && !ctx.stock->name.empty() ? ctx.stock->name.c_str() : L"股票行情";
     const wchar_t* price = ctx.stock && !ctx.stock->price.empty() ? ctx.stock->price.c_str() : L"--";
     std::wstring change = ctx.stock ? ctx.stock->changePercent : L"";
     if (!change.empty()) change += L"%";
-    else change = ctx.stock ? ctx.stock->status : L"琛屾儏鏆傛椂璇讳笉鍒?;
+    else change = ctx.stock ? ctx.stock->status : L"行情暂时读不到";
     Text(ctx.target, ctx.dwrite, name, NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 18.0f * s, 16.0f * s, ctx.width - 36.0f * s, 24.0f * s);
     Text(ctx.target, ctx.dwrite, price, NativeWidgetTextSize(36.0f, s, 24.0f, 52.0f),
@@ -1110,9 +1110,9 @@ void PaintWebPanel(const NativeWidgetPaintContext& ctx) {
         D2D1::ColorF(0.12f, 0.20f, 0.34f, 0.94f),
         D2D1::ColorF(0.04f, 0.08f, 0.14f, 0.97f), radius, s);
     auto white = Brush(ctx.target, 0.94f, 0.97f, 1.0f, 0.96f);
-    Text(ctx.target, ctx.dwrite, L"缃戦〉", NativeWidgetTextSize(18.0f, s, 14.0f, 28.0f),
+    Text(ctx.target, ctx.dwrite, L"网页", NativeWidgetTextSize(18.0f, s, 14.0f, 28.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, 18.0f * s, ctx.width - 36.0f * s, 28.0f * s);
-    Text(ctx.target, ctx.dwrite, L"WebView2 浼氱洊鍦ㄨ繖寮犲崱鐗囦笂", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
+    Text(ctx.target, ctx.dwrite, L"WebView2 会盖在这张卡片上", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
          DWRITE_FONT_WEIGHT_NORMAL, white.Get(), 18.0f * s, ctx.height * 0.42f, ctx.width - 36.0f * s, 24.0f * s);
 }
 
@@ -1124,9 +1124,9 @@ void PaintVideoPanel(const NativeWidgetPaintContext& ctx) {
         D2D1::ColorF(0.16f, 0.12f, 0.18f, 0.94f),
         D2D1::ColorF(0.04f, 0.04f, 0.06f, 0.97f), radius, s);
     auto white = Brush(ctx.target, 0.96f, 0.96f, 1.0f, 0.96f);
-    Text(ctx.target, ctx.dwrite, L"瑙嗛", NativeWidgetTextSize(18.0f, s, 14.0f, 28.0f),
+    Text(ctx.target, ctx.dwrite, L"视频", NativeWidgetTextSize(18.0f, s, 14.0f, 28.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, 18.0f * s, ctx.width - 36.0f * s, 28.0f * s);
-    Text(ctx.target, ctx.dwrite, L"濯掍綋鎾斁鍣ㄧ敾鍦ㄨ繖寮犲崱鐗囦笂", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
+    Text(ctx.target, ctx.dwrite, L"媒体播放器画在这张卡片上", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
          DWRITE_FONT_WEIGHT_NORMAL, white.Get(), 18.0f * s, ctx.height * 0.42f, ctx.width - 36.0f * s, 24.0f * s);
 }
 
