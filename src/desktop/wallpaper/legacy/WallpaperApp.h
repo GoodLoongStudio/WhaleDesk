@@ -134,6 +134,5 @@ private:
     ComPtr<IWICImagingFactory> wicFactory_;
     ComPtr<ID2D1Bitmap> imageBitmap_;
 };
-};
 
 } // namespace whaledesk::wallpaper::legacy
