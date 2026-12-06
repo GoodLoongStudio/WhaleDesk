@@ -1,6 +1,7 @@
 #include "whaledesk/NativeTools.h"
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/WallpaperPackage.h"
+#include "whaledesk/WhaleMemoryStore.h"
 #include "whaledesk/WhaleSearchBandPolicy.h"  // T05:helper 类名
 #include <windows.h>
 #include <shlobj.h>
@@ -623,6 +624,61 @@ NativeToolResult ValidateWallpaperPackage(std::string_view arguments) {
                   L" · entry=" + manifest.entry.wstring()};
 }
 
+fs::path MemoryRootDir() {
+    const fs::path state = paths::EnsureStateRoot();
+    return state.empty() ? fs::path{} : (state / L"Memory");
+}
+
+NativeToolResult MemoryRead(std::string_view arguments) {
+    const ai::WhaleMemoryStore store(MemoryRootDir());
+    const auto name = Utf8ToWide(ExtractJsonString(arguments, "name"));
+    if (name.empty()) {
+        const auto entries = store.List();
+        if (entries.empty()) return {true, L"当前还没有保存任何长期记忆。"};
+        std::wostringstream out;
+        out << L"已保存的长期记忆（" << entries.size() << L" 条）：";
+        for (const auto& entry : entries) {
+            out << L"\r\n- [" << entry.type << L"] " << entry.name
+                << L"（" << entry.title << L"）：" << entry.description;
+        }
+        return {true, out.str()};
+    }
+    std::wstring content;
+    std::wstring error;
+    if (!store.Read(name, &content, &error)) {
+        return {false, error.empty() ? L"读取记忆失败。" : error};
+    }
+    return {true, content};
+}
+
+NativeToolResult MemoryWrite(std::string_view arguments) {
+    const ai::WhaleMemoryStore store(MemoryRootDir());
+    const auto type = Utf8ToWide(ExtractJsonString(arguments, "type"));
+    const auto name = Utf8ToWide(ExtractJsonString(arguments, "name"));
+    const auto title = Utf8ToWide(ExtractJsonString(arguments, "title"));
+    const auto description = Utf8ToWide(ExtractJsonString(arguments, "description"));
+    const auto body = Utf8ToWide(ExtractJsonString(arguments, "body"));
+    std::wstring error;
+    if (!store.Write(type.empty() ? L"user" : type, name, title, description, body, &error)) {
+        return {false, error.empty() ? L"保存记忆失败。" : error};
+    }
+    return {true, L"已记住：" + title + L"（" + name + L"）"};
+}
+
+NativeToolResult MemorySearch(std::string_view arguments) {
+    const ai::WhaleMemoryStore store(MemoryRootDir());
+    const auto query = Utf8ToWide(ExtractJsonString(arguments, "query"));
+    if (query.empty()) return {false, L"请提供搜索关键词 query。"};
+    const auto hits = store.Search(query, 6);
+    if (hits.empty()) return {true, L"没有检索到与「" + query + L"」相关的记忆。"};
+    std::wostringstream out;
+    out << L"找到 " << hits.size() << L" 条相关记忆：";
+    for (const auto& [meta, text] : hits) {
+        out << L"\r\n=== " << meta.name << L" [" << meta.type << L"] " << meta.title << L" ===\r\n" << text;
+    }
+    return {true, out.str()};
+}
+
 } // namespace
 
 std::string NativeToolDefinitionsJson() {
@@ -645,6 +701,9 @@ NativeToolResult ExecuteNativeTool(std::string_view toolName, std::string_view a
     if (toolName == "file_open") return OpenFile(argumentsJson);
     if (toolName == "wallpaper_validate_package") return ValidateWallpaperPackage(argumentsJson);
     if (toolName == "content_skill_get") return LoadContentSkill(argumentsJson);
+    if (toolName == "memory_read") return MemoryRead(argumentsJson);
+    if (toolName == "memory_write") return MemoryWrite(argumentsJson);
+    if (toolName == "memory_search") return MemorySearch(argumentsJson);
     return {false, L"未知 Native Tool：" + Utf8ToWide(toolName)};
 }
 

@@ -75,6 +75,14 @@ const TOOL_NAMES = [
   "desktop_preview_wallpaper",
   "desktop_preview_examples",
   "content_skill_get",
+  "memory_read",
+  "memory_write",
+  "memory_search",
+  "reminder_add",
+  "reminder_list",
+  "reminder_complete",
+  "system_status_get",
+  "desktop_widget_toggle",
 ] as const;
 
 function textResult(text: string) {
@@ -349,12 +357,57 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
   native("desktop_preview_examples", "List Desktop Showcase Examples",
     "List built-in wallpaper examples. Examples use the exact same sandbox and Apply/Reject path as AI-generated content.",
     Type.Object({}, { additionalProperties: false }));
+  native("memory_read", "Read Long-Term Memory",
+    "Read a saved memory shard by slug name, or omit name to list all saved memory summaries.",
+    Type.Object({
+      name: Type.Optional(Type.String({ description: "Memory shard slug (lowercase a-z0-9-_)" })),
+    }, { additionalProperties: false }));
+  native("memory_write", "Write Long-Term Memory",
+    "Save or update a persistent memory about the user's preferences, hardware, habits, or ongoing projects.",
+    Type.Object({
+      type: Type.Optional(Type.Union([
+        Type.Literal("user"), Type.Literal("feedback"), Type.Literal("project"), Type.Literal("reference"),
+      ])),
+      name: Type.String({ description: "Short slug (a-z0-9-_), e.g. user-prefs or pc-specs" }),
+      title: Type.String(),
+      description: Type.String({ description: "One-line summary for memory index" }),
+      body: Type.String(),
+    }, { additionalProperties: false }));
+  native("memory_search", "Search Long-Term Memory",
+    "Search saved memory shards by keyword.",
+    Type.Object({ query: Type.String() }, { additionalProperties: false }));
+  native("reminder_add", "Add Desktop Reminder",
+    "Add a reminder or task item that syncs to the desktop Today Tasks widget.",
+    Type.Object({
+      title: Type.String(),
+      detail: Type.Optional(Type.String()),
+    }, { additionalProperties: false }));
+  native("reminder_list", "List Desktop Reminders",
+    "List current reminders and today's desktop tasks.",
+    Type.Object({}, { additionalProperties: false }));
+  native("reminder_complete", "Complete or Reopen Reminder",
+    "Mark a reminder/task completed (or reopen it) by id or matching title.",
+    Type.Object({
+      id: Type.Optional(Type.String()),
+      title: Type.Optional(Type.String()),
+      completed: Type.Optional(Type.Boolean()),
+    }, { additionalProperties: false }));
+  native("system_status_get", "Read Live PC Telemetry & Wallpaper Policy",
+    "Read live CPU, RAM, GPU VRAM, disk, network, uptime, and wallpaper/performance policy state.",
+    Type.Object({}, { additionalProperties: false }));
+  native("desktop_widget_toggle", "Toggle Desktop Widget",
+    "Enable or disable an existing desktop widget by widget_id or title (e.g. 系统监控, 玻璃时钟).",
+    Type.Object({
+      widget_id: Type.Optional(Type.String()),
+      title: Type.Optional(Type.String()),
+      enabled: Type.Boolean(),
+    }, { additionalProperties: false }));
 
   pi.on("session_start", () => activateNativeTools(pi));
   pi.on("before_agent_start", async (event) => {
     activateNativeTools(pi);
     return {
-      systemPrompt: `${event.systemPrompt}\n\n## WhaleDesK Artifact and Desktop Safety\n- For a real PPT file, use ppt_create.\n- For a standalone image, use image_generate.\n- For ANY request to add/change the desktop wallpaper, use desktop_preview_wallpaper. Never use shell/file tricks to mutate the desktop.\n- Desktop generation is PREVIEW-FIRST: you can create a sandbox preview, but you can never Apply/Reject it for the user. The native Apply button is the only commit authority.\n- Your widget tools are read-only: use desktop_widget_list to inspect widgets, and never generate widget HTML/CSS/JavaScript. Do not claim your tools created or changed a widget.\n- Widget creation is a SEPARATE, user-initiated flow, not one of your tools: the user starts it with "✨ AI 创作". It asks their requirements first, then builds a previewable .mdwidget content package that the user must confirm before it reaches the desktop. So never say widgets cannot be made — say the user opens that creator and you will help inside it.\n- For a decorative dynamic wallpaper, choose the closest safe application-owned preset. A blue-ocean dynamic wallpaper should prefer ocean_flow.\n- Built-in showcase keys: wallpapers aurora_flow, neon_flow, ocean_flow.\n- Never claim a persistent desktop change happened after a preview tool. Say it is waiting for the user's Apply decision.\n- Never claim an artifact was created unless the corresponding tool reports success.`,
+      systemPrompt: `${event.systemPrompt}\n\n## WhaleDesK Safety\n- Wallpaper changes are preview-first (desktop_preview_wallpaper; presets aurora_flow/neon_flow/ocean_flow); only the user's Apply button commits.\n- Load content_skill_get before authoring any .mdwall/.mdwidget JSON package; never emit widget HTML/CSS/JS.\n- Never claim an action succeeded unless the tool result confirms it.`,
     };
   });
 }

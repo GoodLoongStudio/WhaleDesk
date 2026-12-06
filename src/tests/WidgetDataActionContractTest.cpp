@@ -17,6 +17,7 @@
 #include "whaledesk/WidgetSettings.h"
 #include "whaledesk/WidgetVisualStateRules.h"
 #include "whaledesk/SystemTelemetryFormat.h"
+#include "whaledesk/WhaleMemoryStore.h"
 
 #include <cstdio>
 #include <string>
@@ -679,6 +680,33 @@ int wmain() {
           "CPU 增量占比按 busy/(kernel+user) 计算正确。");
     Check(!telemetry_detail::ComputeCpuDeltaPercent(200, 200, 200, 100, 200, 200, &cpuPct),
           "计数器回绕或倒退被安全拒绝。");
+
+    // 本地长期记忆(WhaleMemoryStore):写分片 / 重建 MEMORY.md / 读 / 关键词检索 / 非法 slug 拒绝。
+    {
+        const std::filesystem::path memRoot =
+            std::filesystem::temp_directory_path() / L"whaledesk-memory-contract-test";
+        std::error_code ec;
+        std::filesystem::remove_all(memRoot, ec);
+        ai::WhaleMemoryStore memStore(memRoot);
+        std::wstring memErr;
+        Check(!ai::WhaleMemoryStore::IsValidSlug(L"Bad Slug!") && ai::WhaleMemoryStore::IsValidSlug(L"user-prefs_1"),
+              "记忆 slug 校验拒绝空格与大写字符。");
+        Check(memStore.Write(L"user", L"pc-specs", L"主机配置", L"RTX 3070 + Ryzen 5 3600",
+                             L"双屏配置，主玩 Dota2。", &memErr) && memErr.empty(),
+              "写入本地记忆分片并重建索引成功。");
+        std::wstring readBack;
+        Check(memStore.Read(L"pc-specs", &readBack, &memErr) &&
+                  readBack.find(L"RTX 3070") != std::wstring::npos,
+              "读取已写记忆分片内容一致。");
+        const auto hits = memStore.Search(L"dota2");
+        Check(hits.size() == 1 && hits[0].first.name == L"pc-specs",
+              "记忆检索大小写不敏感命中分片。");
+        const std::wstring idxPrompt = memStore.BuildIndexPrompt();
+        Check(idxPrompt.find(L"<memory_index>") != std::wstring::npos &&
+                  idxPrompt.find(L"pc-specs") != std::wstring::npos,
+              "记忆索引摘要块可注入对话上下文。");
+        std::filesystem::remove_all(memRoot, ec);
+    }
 
     if (g_failures != 0) {
         std::printf("\n失败 %d / %d\n", g_failures, g_checks);

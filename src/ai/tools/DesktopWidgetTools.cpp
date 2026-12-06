@@ -1,11 +1,17 @@
 #include "whaledesk/DesktopWidgetTools.h"
 
 #include "whaledesk/DesktopControlService.h"
+#include "whaledesk/JsonStringField.h"
+#include "whaledesk/PerformanceService.h"
+#include "whaledesk/SystemTelemetrySampler.h"
+#include "whaledesk/TodayTaskStore.h"
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cwctype>
 #include <filesystem>
 #include <optional>
 #include <sstream>
@@ -20,6 +26,33 @@ namespace {
 
 NativeToolResult ToNative(desktop::DesktopControlResult result) {
     return {result.success, std::move(result.message)};
+}
+
+std::wstring Utf8ToWide(std::string_view value) {
+    if (value.empty()) return {};
+    const int count = MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0);
+    if (count <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(count), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), out.data(), count);
+    return out;
+}
+
+std::wstring ToLower(std::wstring text) {
+    for (wchar_t& ch : text) ch = static_cast<wchar_t>(std::towlower(ch));
+    return text;
+}
+
+std::optional<bool> ExtractJsonBoolField(std::string_view json, std::string_view key) {
+    const std::string needle = "\"" + std::string(key) + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string_view::npos) return std::nullopt;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string_view::npos) return std::nullopt;
+    ++pos;
+    while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) ++pos;
+    if (json.substr(pos, 4) == "true") return true;
+    if (json.substr(pos, 5) == "false") return false;
+    return std::nullopt;
 }
 
 const desktop::WidgetSurfaceHealth* FindSurfaceHealth(
@@ -100,11 +133,176 @@ NativeToolResult WidgetList() {
     return {true, text.str()};
 }
 
+NativeToolResult SystemStatusGet() {
+    desktop::PrimeSystemTelemetryBaseline();
+    const desktop::SystemTelemetrySnapshot snap = desktop::CaptureSystemTelemetrySnapshot();
+
+    desktop::DesktopControlService desktopService;
+    desktop::DesktopState desktopState;
+    desktopService.GetState(&desktopState);
+
+    desktop::PerformanceService perfService;
+    wallpaper::PerformanceConfig perfConfig;
+    perfService.GetConfig(&perfConfig);
+
+    std::wostringstream out;
+    out << L"本机实时状态：";
+    if (snap.hasCpu) {
+        out << L"CPU=" << static_cast<int>(snap.cpuPercent + 0.5f) << L"%";
+    } else {
+        out << L"CPU=初次采样中";
+    }
+    if (snap.logicalCores > 0) out << L"（" << snap.logicalCores << L"核";
+    if (!snap.cpuModel.empty()) out << L" " << snap.cpuModel;
+    if (snap.logicalCores > 0) out << L"）";
+
+    if (snap.hasMemory) {
+        out << L"；内存=" << desktop::telemetry_detail::FormatGigabytes(snap.memoryUsedGb)
+            << L"/" << desktop::telemetry_detail::FormatGigabytes(snap.memoryTotalGb)
+            << L"GB（" << static_cast<int>(snap.memoryPercent + 0.5f) << L"%）";
+    }
+    if (snap.hasGpu) {
+        out << L"；GPU=" << (snap.gpuName.empty() ? L"显卡" : snap.gpuName)
+            << L" 本进程显存=" << desktop::telemetry_detail::FormatGigabytes(snap.vramUsedGb)
+            << L"/" << desktop::telemetry_detail::FormatGigabytes(snap.vramTotalGb) << L"GB";
+    }
+    if (snap.hasDisk) {
+        out << L"；磁盘" << snap.diskLetter << L":已用" << static_cast<int>(snap.diskPercent + 0.5f)
+            << L"%（剩" << desktop::telemetry_detail::FormatGigabytes(snap.diskFreeGb) << L"GB）";
+    }
+    if (snap.hasNetwork) {
+        out << L"；网络=↓" << desktop::telemetry_detail::FormatByteRate(snap.netDownBytesPerSec)
+            << L" ↑" << desktop::telemetry_detail::FormatByteRate(snap.netUpBytesPerSec);
+    }
+    out << L"；运行时长=" << desktop::telemetry_detail::FormatUptimeShort(snap.uptimeSeconds)
+        << L"；壁纸=" << (desktopState.enabled ? L"开启" : L"关闭")
+        << L"（" << desktopState.scene << L", " << desktopState.fpsCap << L"FPS）"
+        << L"；策略=全屏:" << wallpaper::PerformanceActionDisplayName(perfConfig.fullscreenAction)
+        << L"/聚焦:" << wallpaper::PerformanceActionDisplayName(perfConfig.focusedAction)
+        << L"/游戏:" << wallpaper::PerformanceActionDisplayName(perfConfig.gameRunningAction);
+    return {true, out.str()};
+}
+
+NativeToolResult ReminderList() {
+    desktop::TodayTaskSnapshot snapshot;
+    std::wstring error;
+    if (!desktop::TodayTaskStore::Load(&snapshot, &error)) {
+        return {false, error.empty() ? L"无法读取待办与提醒。" : error};
+    }
+    if (snapshot.items.empty()) return {true, L"当前没有待办或提醒。"};
+    std::wostringstream out;
+    out << L"当前待办/提醒共 " << snapshot.total << L" 项（未完成 " << snapshot.pending << L" 项）：";
+    for (const auto& item : snapshot.items) {
+        out << L"\r\n- [" << (item.completed ? L"已完成" : L"待办") << L"] id=" << item.id
+            << L"；标题=" << item.title;
+        if (!item.detail.empty()) out << L"（" << item.detail << L"）";
+    }
+    return {true, out.str()};
+}
+
+NativeToolResult ReminderAdd(std::string_view argumentsJson) {
+    const std::wstring title = Utf8ToWide(ExtractJsonString(argumentsJson, "\"title\""));
+    if (title.empty()) return {false, L"缺少提醒标题 title。"};
+    const std::wstring detail = Utf8ToWide(ExtractJsonString(argumentsJson, "\"detail\""));
+
+    desktop::TodayTaskSnapshot snapshot;
+    std::wstring error;
+    desktop::TodayTaskStore::Load(&snapshot, &error);
+    std::vector<desktop::TodayTaskItem> items = std::move(snapshot.items);
+
+    desktop::TodayTaskItem item;
+    item.id = L"rem-" + std::to_wstring(GetTickCount64());
+    item.title = title;
+    item.detail = detail;
+    item.completed = false;
+    items.insert(items.begin(), item);
+
+    if (!desktop::TodayTaskStore::Replace(items, &error)) {
+        return {false, error.empty() ? L"保存提醒失败。" : error};
+    }
+    return {true, L"已添加到桌面今日待办/提醒：" + title + L"（id=" + item.id + L"）"};
+}
+
+NativeToolResult ReminderComplete(std::string_view argumentsJson) {
+    const std::wstring id = Utf8ToWide(ExtractJsonString(argumentsJson, "\"id\""));
+    const std::wstring title = Utf8ToWide(ExtractJsonString(argumentsJson, "\"title\""));
+    const bool completed = ExtractJsonBoolField(argumentsJson, "completed").value_or(true);
+
+    std::wstring targetId = id;
+    if (targetId.empty() && !title.empty()) {
+        desktop::TodayTaskSnapshot snapshot;
+        if (desktop::TodayTaskStore::Load(&snapshot, nullptr)) {
+            const std::wstring needle = ToLower(title);
+            for (const auto& item : snapshot.items) {
+                if (ToLower(item.title).find(needle) != std::wstring::npos) {
+                    targetId = item.id;
+                    break;
+                }
+            }
+        }
+    }
+    if (targetId.empty()) return {false, L"未找到匹配的待办/提醒（请提供 id 或 title）。"};
+
+    std::wstring error;
+    if (!desktop::TodayTaskStore::SetCompleted(targetId, completed, &error)) {
+        return {false, error.empty() ? L"更新待办状态失败。" : error};
+    }
+    return {true, completed ? (L"已标记完成：" + targetId) : (L"已恢复未完成：" + targetId)};
+}
+
+NativeToolResult DesktopWidgetToggle(std::string_view argumentsJson) {
+    const std::wstring widgetId = Utf8ToWide(ExtractJsonString(argumentsJson, "\"widget_id\""));
+    const std::wstring title = Utf8ToWide(ExtractJsonString(argumentsJson, "\"title\""));
+    const std::optional<bool> enabledOpt = ExtractJsonBoolField(argumentsJson, "enabled");
+    if (!enabledOpt.has_value()) return {false, L"缺少布尔参数 enabled（true 或 false）。"};
+
+    desktop::DesktopControlService service;
+    std::vector<wallpaper::DesktopWidget> widgets;
+    const auto listRes = service.ListWidgets(&widgets);
+    if (!listRes.success) return ToNative(listRes);
+
+    std::wstring resolvedId = widgetId;
+    std::wstring resolvedTitle;
+    if (resolvedId.empty() && !title.empty()) {
+        const std::wstring needle = ToLower(title);
+        for (const auto& w : widgets) {
+            if (ToLower(w.title).find(needle) != std::wstring::npos ||
+                ToLower(w.source).find(needle) != std::wstring::npos ||
+                ToLower(w.id).find(needle) != std::wstring::npos) {
+                resolvedId = w.id;
+                resolvedTitle = w.title;
+                break;
+            }
+        }
+    } else if (!resolvedId.empty()) {
+        for (const auto& w : widgets) {
+            if (w.id == resolvedId) {
+                resolvedTitle = w.title;
+                break;
+            }
+        }
+    }
+    if (resolvedId.empty()) return {false, L"未找到匹配的小组件，请先用 desktop_widget_list 查看可用列表。"};
+
+    desktop::WidgetUpdateRequest req;
+    req.id = resolvedId;
+    req.enabled = *enabledOpt;
+    const auto res = service.UpdateWidget(req);
+    if (!res.success) return ToNative(res);
+    return {true, std::wstring(*enabledOpt ? L"已开启桌面小组件：" : L"已关闭桌面小组件：") +
+                  (resolvedTitle.empty() ? resolvedId : resolvedTitle)};
+}
+
 } // namespace
 
-NativeToolResult ExecuteDesktopControlTool(std::string_view toolName, std::string_view /*argumentsJson*/) {
+NativeToolResult ExecuteDesktopControlTool(std::string_view toolName, std::string_view argumentsJson) {
     if (toolName == "wallpaper_state_get") return WallpaperStateGet();
     if (toolName == "desktop_widget_list") return WidgetList();
+    if (toolName == "system_status_get") return SystemStatusGet();
+    if (toolName == "reminder_list") return ReminderList();
+    if (toolName == "reminder_add") return ReminderAdd(argumentsJson);
+    if (toolName == "reminder_complete") return ReminderComplete(argumentsJson);
+    if (toolName == "desktop_widget_toggle") return DesktopWidgetToggle(argumentsJson);
     return {false, L"未知桌面控制工具。"};
 }
 

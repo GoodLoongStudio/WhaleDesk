@@ -8,6 +8,7 @@
 #include "whaledesk/PiLaunchProfile.h"
 #include "whaledesk/RuntimeLogPaths.h"
 #include "whaledesk/ApiRuntimeProfile.h"
+#include "whaledesk/WhaleMemoryStore.h"
 
 #include <shlobj.h>
 #include <algorithm>
@@ -303,6 +304,11 @@ PiRuntime::ProviderSetup PiRuntime::BuildProviderSetup(const L3Agent& agent) con
     setup.workingDirectory = launchProfile_.workingDirectory;
     setup.toolAllowlist = launchProfile_.toolAllowlist;
     setup.systemPrompt = launchProfile_.systemPrompt;
+    if (launchProfile_.mode == PiLaunchMode::Chat && !setup.systemPrompt.empty()) {
+        const std::filesystem::path memDir = paths::EnsureStateRoot() / L"Memory";
+        const std::wstring memIndex = ai::WhaleMemoryStore(memDir).BuildIndexPrompt();
+        if (!memIndex.empty()) setup.systemPrompt += memIndex;
+    }
     setup.baseUrl = NormalizeBaseUrl(agent);
     setup.model = agent.Config().model;
     setup.apiType = DetectApiType(agent);

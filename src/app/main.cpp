@@ -145,6 +145,14 @@ bool IsAllowedPiNativeTool(std::string_view tool) {
            tool == "wallpaper_state_get" ||
            tool == "desktop_widget_list" ||
            tool == "content_skill_get" ||
+           tool == "memory_read" ||
+           tool == "memory_write" ||
+           tool == "memory_search" ||
+           tool == "reminder_add" ||
+           tool == "reminder_list" ||
+           tool == "reminder_complete" ||
+           tool == "system_status_get" ||
+           tool == "desktop_widget_toggle" ||
            whaledesk::preview::IsGeneratedPreviewTool(tool);
 }
 
@@ -718,7 +726,10 @@ int RunNativeToolWorkerIfRequested(bool& handled) {
         result = RunCreatorTool(toolUtf8, arguments);
     } else if (whaledesk::preview::IsGeneratedPreviewTool(toolUtf8)) {
         result = whaledesk::preview::ExecuteGeneratedPreviewTool(toolUtf8, arguments);
-    } else if (toolUtf8 == "wallpaper_state_get" || toolUtf8 == "desktop_widget_list") {
+    } else if (toolUtf8 == "wallpaper_state_get" || toolUtf8 == "desktop_widget_list" ||
+               toolUtf8 == "system_status_get" || toolUtf8 == "reminder_list" ||
+               toolUtf8 == "reminder_add" || toolUtf8 == "reminder_complete" ||
+               toolUtf8 == "desktop_widget_toggle") {
         result = whaledesk::ExecuteDesktopControlTool(toolUtf8, arguments);
     } else {
         result = whaledesk::ExecuteNativeToolRaw(toolUtf8, arguments);
