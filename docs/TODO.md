@@ -220,7 +220,7 @@
 
 
 - **仍未修的核心项**：
-  - 附带：壁纸库搜索框（`WallpaperLibraryWindowV2.cpp:1944`）只有 `EN_CHANGE` 一条路径，没有 Enter 提交。
+  - 附带：壁纸库搜索框（`WallpaperLibraryWindowV2.cpp:406`）只有 `EN_CHANGE` 一条路径，没有 Enter 提交。
   - **为什么搜索框没在同一改动里加**：它有自定义输入处理（Enter 执行选中项），`IsDialogMessageW` 会抢先，所以那一面需单独判断——可能要靠 `DLGC_WANTALLKEYS` 一类豁免，而不是直接加。测试已把这条边界钉住：搜索框那条泵若被顺手加上 `IsDialogMessageW` 会立刻红。
 
 ### PERF-01 建立可比较的全进程性能基线

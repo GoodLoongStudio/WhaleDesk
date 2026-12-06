@@ -71,8 +71,7 @@ inline D2D1_RENDER_TARGET_PROPERTIES WhaleDesKWallpaperPixelRenderTargetProperti
         96.0f);
 }
 
-} // namespace legacy_compat
-using namespace legacy_compat; D2D1
+} // namespace D2D1
 
 namespace whaledesk::wallpaper::scenes {
 
@@ -91,8 +90,7 @@ inline void PaintMysticMoonProduction(const ScenePaintContext& context, const D2
     PaintMysticMoon(context, size);
 }
 
-} // namespace legacy_compat
-using namespace legacy_compat; whaledesk::wallpaper::scenes
+} // namespace whaledesk::wallpaper::scenes
 
 namespace legacy_compat {
 

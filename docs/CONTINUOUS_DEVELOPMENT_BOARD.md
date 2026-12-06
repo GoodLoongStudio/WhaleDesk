@@ -349,7 +349,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 
    * `WallpaperEntry.cpp` 的 `LaunchHelper`;
    * `HarnessHost.cpp` 的 `LaunchBackgroundHarnessOwner`;
-   * `WallpaperEngine.cpp:1914` 自己 `CreateMutexW` 建锁的那一段。
+   * `WallpaperEngineProduction.cpp:94` 自己 `CreateMutexW` 建锁的那一段。
 
 **为什么不可恢复**：命名 mutex 只要有**任何一个句柄**开着就存在。`OpenMutexW` 只回答
 "它在不在",**不回答"它属于谁、那个进程还活着吗"**。于是:
