@@ -302,7 +302,6 @@ inline void FrameSolid(HDC dc, RECT rect, COLORREF color, int thickness = 1) {
     DeleteObject(brush);
 }
 
-} // namespace
 } // namespace v2_detail
 using namespace v2_detail;
 
