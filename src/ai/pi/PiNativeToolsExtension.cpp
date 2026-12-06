@@ -83,6 +83,7 @@ const TOOL_NAMES = [
   "reminder_complete",
   "system_status_get",
   "desktop_widget_toggle",
+  "app_settings_set",
 ] as const;
 
 function textResult(text: string) {
@@ -401,6 +402,29 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
       widget_id: Type.Optional(Type.String()),
       title: Type.Optional(Type.String()),
       enabled: Type.Boolean(),
+    }, { additionalProperties: false }));
+  native("app_settings_set", "Update WhaleDesK App Settings",
+    "Directly update WhaleDesK wallpaper and performance settings (wallpaper_enabled, fps_cap, throttle_fps, fullscreen_action, maximized_action, focused_action, game_running_action, per_monitor_policy, video_muted, video_loop, video_volume 0-100) and reload the desktop runtime immediately.",
+    Type.Object({
+      wallpaper_enabled: Type.Optional(Type.Boolean()),
+      fps_cap: Type.Optional(Type.Number()),
+      throttle_fps: Type.Optional(Type.Number()),
+      fullscreen_action: Type.Optional(Type.Union([
+        Type.Literal("normal"), Type.Literal("throttle"), Type.Literal("pause"), Type.Literal("stop"),
+      ])),
+      maximized_action: Type.Optional(Type.Union([
+        Type.Literal("normal"), Type.Literal("throttle"), Type.Literal("pause"), Type.Literal("stop"),
+      ])),
+      focused_action: Type.Optional(Type.Union([
+        Type.Literal("normal"), Type.Literal("throttle"), Type.Literal("pause"), Type.Literal("stop"),
+      ])),
+      game_running_action: Type.Optional(Type.Union([
+        Type.Literal("normal"), Type.Literal("throttle"), Type.Literal("pause"), Type.Literal("stop"),
+      ])),
+      per_monitor_policy: Type.Optional(Type.Boolean()),
+      video_muted: Type.Optional(Type.Boolean()),
+      video_loop: Type.Optional(Type.Boolean()),
+      video_volume: Type.Optional(Type.Number()),
     }, { additionalProperties: false }));
 
   pi.on("session_start", () => activateNativeTools(pi));

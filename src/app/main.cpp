@@ -153,6 +153,7 @@ bool IsAllowedPiNativeTool(std::string_view tool) {
            tool == "reminder_complete" ||
            tool == "system_status_get" ||
            tool == "desktop_widget_toggle" ||
+           tool == "app_settings_set" ||
            whaledesk::preview::IsGeneratedPreviewTool(tool);
 }
 
@@ -729,7 +730,7 @@ int RunNativeToolWorkerIfRequested(bool& handled) {
     } else if (toolUtf8 == "wallpaper_state_get" || toolUtf8 == "desktop_widget_list" ||
                toolUtf8 == "system_status_get" || toolUtf8 == "reminder_list" ||
                toolUtf8 == "reminder_add" || toolUtf8 == "reminder_complete" ||
-               toolUtf8 == "desktop_widget_toggle") {
+               toolUtf8 == "desktop_widget_toggle" || toolUtf8 == "app_settings_set") {
         result = whaledesk::ExecuteDesktopControlTool(toolUtf8, arguments);
     } else {
         result = whaledesk::ExecuteNativeToolRaw(toolUtf8, arguments);

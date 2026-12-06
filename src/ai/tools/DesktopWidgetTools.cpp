@@ -5,6 +5,8 @@
 #include "whaledesk/JsonStringField.h"
 #include "whaledesk/SystemTelemetrySampler.h"
 #include "whaledesk/TodayTaskStore.h"
+#include "whaledesk/UnicodeProfileFile.h"
+#include "whaledesk/WallpaperRuntimeControl.h"
 
 #include <windows.h>
 
@@ -53,6 +55,14 @@ std::optional<bool> ExtractJsonBoolField(std::string_view json, std::string_view
     if (json.substr(pos, 4) == "true") return true;
     if (json.substr(pos, 5) == "false") return false;
     return std::nullopt;
+}
+
+std::optional<int> ExtractJsonIntField(std::string_view json, std::string_view key) {
+    return ExtractJsonInt(json, "\"" + std::string(key) + "\"");
+}
+
+bool ValidActionString(const std::wstring& value) {
+    return value == L"normal" || value == L"throttle" || value == L"pause" || value == L"stop";
 }
 
 const desktop::WidgetSurfaceHealth* FindSurfaceHealth(
@@ -305,6 +315,99 @@ NativeToolResult DesktopWidgetToggle(std::string_view argumentsJson) {
                   (resolvedTitle.empty() ? resolvedId : resolvedTitle)};
 }
 
+NativeToolResult AppSettingsSet(std::string_view argumentsJson) {
+    std::vector<std::wstring> applied;
+    const auto wallpaperEnabled = ExtractJsonBoolField(argumentsJson, "wallpaper_enabled");
+    if (wallpaperEnabled.has_value()) {
+        desktop::DesktopControlService service;
+        const auto res = service.SetWallpaperEnabled(*wallpaperEnabled);
+        if (!res.success) return ToNative(res);
+        applied.push_back(*wallpaperEnabled ? L"壁纸=开启" : L"壁纸=关闭");
+    }
+
+    const fs::path stateRoot = paths::EnsureStateRoot();
+    const fs::path iniPath = stateRoot.empty() ? fs::path{} : (stateRoot / L"wallpaper.ini");
+    if (iniPath.empty()) return {false, L"无法定位 wallpaper.ini 配置路径。"};
+
+    bool iniChanged = false;
+    {
+        text::ScopedProfileFileLock lock(iniPath);
+        text::EnsureUtf16LeProfileFile(iniPath, nullptr);
+        text::FlushProfileCache(iniPath);
+        const std::wstring pathStr = iniPath.wstring();
+
+        auto writeKey = [&](const wchar_t* key, const std::wstring& val) {
+            WritePrivateProfileStringW(L"Wallpaper", key, val.c_str(), pathStr.c_str());
+            iniChanged = true;
+        };
+
+        if (const auto fps = ExtractJsonIntField(argumentsJson, "fps_cap")) {
+            const int clamped = std::clamp(*fps, 15, 120);
+            writeKey(L"FpsCap", std::to_wstring(clamped));
+            applied.push_back(L"帧率上限=" + std::to_wstring(clamped) + L"FPS");
+        }
+        if (const auto tfps = ExtractJsonIntField(argumentsJson, "throttle_fps")) {
+            const int clamped = std::clamp(*tfps, 5, 60);
+            writeKey(L"ThrottleFps", std::to_wstring(clamped));
+            applied.push_back(L"降频帧率=" + std::to_wstring(clamped) + L"FPS");
+        }
+        auto applyActionKey = [&](const char* jsonKey, const wchar_t* iniKey, const wchar_t* label) -> bool {
+            const std::wstring raw = ToLower(Utf8ToWide(ExtractJsonString(argumentsJson, std::string("\"") + jsonKey + "\"")));
+            if (raw.empty()) return true;
+            if (!ValidActionString(raw)) return false;
+            writeKey(iniKey, raw);
+            applied.push_back(std::wstring(label) + L"=" + raw);
+            return true;
+        };
+        if (!applyActionKey("fullscreen_action", L"FullscreenAction", L"全屏策略"))
+            return {false, L"fullscreen_action 必须是 normal/throttle/pause/stop。"};
+        if (!applyActionKey("maximized_action", L"MaximizedAction", L"最大化策略"))
+            return {false, L"maximized_action 必须是 normal/throttle/pause/stop。"};
+        if (!applyActionKey("focused_action", L"FocusedAction", L"窗口聚焦策略"))
+            return {false, L"focused_action 必须是 normal/throttle/pause/stop。"};
+        if (!applyActionKey("game_running_action", L"GameRunningAction", L"游戏运行策略"))
+            return {false, L"game_running_action 必须是 normal/throttle/pause/stop。"};
+
+        if (const auto perMon = ExtractJsonBoolField(argumentsJson, "per_monitor_policy")) {
+            writeKey(L"PerMonitorPolicy", *perMon ? L"1" : L"0");
+            applied.push_back(*perMon ? L"按屏独立策略=开启" : L"按屏独立策略=关闭");
+        }
+        if (const auto muted = ExtractJsonBoolField(argumentsJson, "video_muted")) {
+            writeKey(L"VideoMuted", *muted ? L"1" : L"0");
+            applied.push_back(*muted ? L"壁纸静音=开启" : L"壁纸静音=关闭");
+        }
+        if (const auto loop = ExtractJsonBoolField(argumentsJson, "video_loop")) {
+            writeKey(L"VideoLoop", *loop ? L"1" : L"0");
+            applied.push_back(*loop ? L"视频循环=开启" : L"视频循环=关闭");
+        }
+        if (const auto vol = ExtractJsonIntField(argumentsJson, "video_volume")) {
+            const int pct = std::clamp(*vol, 0, 100);
+            wchar_t volBuf[16]{};
+            swprintf_s(volBuf, L"%.3f", static_cast<double>(pct) / 100.0);
+            writeKey(L"VideoVolume", volBuf);
+            applied.push_back(L"壁纸音量=" + std::to_wstring(pct) + L"%");
+        }
+        if (iniChanged) {
+            WritePrivateProfileStringW(nullptr, nullptr, nullptr, pathStr.c_str());
+            text::FlushProfileCache(iniPath);
+        }
+    }
+
+    if (applied.empty()) {
+        return {false, L"未提供任何可修改的设置字段。"};
+    }
+    if (iniChanged) {
+        whaledesk::wallpaper::NotifyWallpaperRuntimeReload();
+    }
+    std::wostringstream summary;
+    summary << L"已应用软件设置：";
+    for (std::size_t i = 0; i < applied.size(); ++i) {
+        if (i > 0) summary << L"；";
+        summary << applied[i];
+    }
+    return {true, summary.str()};
+}
+
 } // namespace
 
 NativeToolResult ExecuteDesktopControlTool(std::string_view toolName, std::string_view argumentsJson) {
@@ -315,6 +418,7 @@ NativeToolResult ExecuteDesktopControlTool(std::string_view toolName, std::strin
     if (toolName == "reminder_add") return ReminderAdd(argumentsJson);
     if (toolName == "reminder_complete") return ReminderComplete(argumentsJson);
     if (toolName == "desktop_widget_toggle") return DesktopWidgetToggle(argumentsJson);
+    if (toolName == "app_settings_set") return AppSettingsSet(argumentsJson);
     return {false, L"未知桌面控制工具。"};
 }
 
