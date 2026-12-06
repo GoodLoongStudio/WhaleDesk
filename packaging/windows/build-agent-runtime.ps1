@@ -102,17 +102,20 @@ foreach ($required in @($dshBin,$piInstalledCli)) {
     if (-not (Test-Path $required -PathType Leaf)) { throw "Agent runtime is incomplete: $required" }
 }
 
-# pi-coding-agent publishes an npm shrinkwrap, so npm can legally leave exact
-# package copies nested below the Pi package even in a hoisted workspace. Move a
-# nested package only when the shallow slot is empty; remove it only when an
-# identical version already exists. Version conflicts stay nested.
+# Both pi-coding-agent (shrinkwrap) and transitive dependencies can leave nested
+# node_modules anywhere under AI\node_modules even with --install-strategy=hoisted.
+# Hoist/dedupe across the entire $agentModules tree from deepest to shallowest:
+# move a nested package only when the shallow slot is empty; remove it when an
+# identical version already exists; preserve true version conflicts (such as
+# pi\node_modules\@earendil-works\pi-ai required by the packaged runtime contract).
 $conflicts = New-Object System.Collections.Generic.List[string]
-for ($pass = 1; $pass -le 8; $pass++) {
+for ($pass = 1; $pass -le 12; $pass++) {
     $changed = $false
-    $nestedRoots = @(Get-ChildItem $piInstalledRoot -Directory -Recurse -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -eq 'node_modules' } |
+    $nestedRoots = @(Get-ChildItem $agentModules -Directory -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -eq 'node_modules' -and $_.FullName -ne $agentModules } |
         Sort-Object { $_.FullName.Length } -Descending)
     foreach ($nestedRoot in $nestedRoots) {
+        if (-not (Test-Path $nestedRoot.FullName -PathType Container)) { continue }
         foreach ($nested in @(Get-NodeModulePackages $nestedRoot.FullName)) {
             $shallow = Join-Path $agentModules $nested.Relative
             if (Test-Path $shallow -PathType Container) {
@@ -131,27 +134,56 @@ for ($pass = 1; $pass -le 8; $pass++) {
             $changed = $true
         }
     }
-    Remove-EmptyDirectories $piInstalledRoot
+    Remove-EmptyDirectories $agentModules
     if (-not $changed) { break }
 }
 if ($conflicts.Count -gt 0) {
     Write-Host "Preserved $($conflicts.Count) nested version conflict(s): $($conflicts -join ', ')" -ForegroundColor DarkYellow
 }
 
-# TypeScript declarations and JavaScript source maps are development metadata;
-# the shipped Node runtime never loads them. Removing them also keeps generated
-# SDK filenames inside the stock-Windows path budget.
+# Remove non-runtime test/tooling directories while keeping legal notices,
+# manifests, and executable code intact.
+$prunedDirs = 0
+$unusedDirNames = @('__tests__', 'test', 'tests', 'example', 'examples', '.github', '.vscode', '.nyc_output', 'coverage')
+foreach ($dir in @(Get-ChildItem $agentModules -Directory -Recurse -Force -ErrorAction SilentlyContinue |
+    Where-Object { $unusedDirNames -contains $_.Name.ToLowerInvariant() } |
+    Sort-Object { $_.FullName.Length } -Descending)) {
+    if (Test-Path $dir.FullName -PathType Container) {
+        Remove-Item $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        $prunedDirs++
+    }
+}
+
+# TypeScript declarations, JavaScript source maps, and repo/lint metadata are
+# development-only; removing them shrinks the package and keeps paths inside
+# the stock-Windows MAX_PATH budget. Legal notices (LICENSE/NOTICE/COPYING)
+# and .manifest.json files are never touched.
 $runtimeMetadata = @(Get-ChildItem $agentModules -Recurse -Force -File -ErrorAction SilentlyContinue |
     Where-Object {
         $_.Name -like '*.d.ts' -or
+        $_.Name -like '*.d.mts' -or
+        $_.Name -like '*.d.cts' -or
         $_.Name -like '*.d.ts.map' -or
         $_.Name -like '*.js.map' -or
         $_.Name -like '*.mjs.map' -or
-        $_.Name -like '*.cjs.map'
+        $_.Name -like '*.cjs.map' -or
+        $_.Name -like '*.tsbuildinfo' -or
+        $_.Name -like 'readme*' -or
+        $_.Name -like 'changelog*' -or
+        $_.Name -like 'history*' -or
+        $_.Name -eq 'tsconfig.json' -or
+        $_.Name -like 'tsconfig.*.json' -or
+        $_.Name -like '.eslintrc*' -or
+        $_.Name -like '.prettierrc*' -or
+        $_.Name -eq '.editorconfig' -or
+        $_.Name -eq '.npmignore' -or
+        $_.Name -eq '.gitignore' -or
+        $_.Name -eq '.gitattributes'
     })
-foreach ($metadata in $runtimeMetadata) { Remove-Item $metadata.FullName -Force }
-if ($runtimeMetadata.Count -gt 0) {
-    Write-Host "Pruned $($runtimeMetadata.Count) runtime declaration/source-map file(s)." -ForegroundColor DarkGray
+foreach ($metadata in $runtimeMetadata) { Remove-Item $metadata.FullName -Force -ErrorAction SilentlyContinue }
+Remove-EmptyDirectories $agentModules
+if ($prunedDirs -gt 0 -or $runtimeMetadata.Count -gt 0) {
+    Write-Host "Pruned $prunedDirs non-runtime dir(s) and $($runtimeMetadata.Count) metadata/doc file(s)." -ForegroundColor DarkGray
 }
 
 # The published Pi shrinkwrap preserves a nested dependency graph. Its scoped
@@ -219,6 +251,22 @@ Set-Content -Path $legacyPi -Encoding UTF8 -Value @'
 if ($LASTEXITCODE -ne 0) { throw 'DSH transition shim failed.' }
 & $nodeExe $legacyPi --version | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Pi transition shim failed.' }
+
+$rootPrefixLen = $Root.TrimEnd('\').Length + 1
+$longestAgentFiles = @(Get-ChildItem $agentRoot -File -Recurse -Force | ForEach-Object {
+    $rel = $_.FullName.Substring($rootPrefixLen)
+    [pscustomobject]@{
+        Relative = $rel
+        Projected = 85 + 1 + $rel.Length
+    }
+} | Sort-Object Projected -Descending | Select-Object -First 5)
+foreach ($entry in $longestAgentFiles) {
+    Write-Host ("Agent path budget sample: projected={0}/248 {1}" -f $entry.Projected, $entry.Relative) -ForegroundColor DarkGray
+}
+$overBudget = @($longestAgentFiles | Where-Object { $_.Projected -gt 248 })
+if ($overBudget.Count -gt 0) {
+    throw ("Agent runtime exceeds 248-char Windows path budget: {0} ({1} chars)" -f $overBudget[0].Relative, $overBudget[0].Projected)
+}
 
 $fileCount = @(Get-ChildItem $agentRoot -File -Recurse -Force).Count
 $directoryCount = @(Get-ChildItem $agentRoot -Directory -Recurse -Force).Count
