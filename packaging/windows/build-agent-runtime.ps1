@@ -102,49 +102,52 @@ foreach ($required in @($dshBin,$piInstalledCli)) {
     if (-not (Test-Path $required -PathType Leaf)) { throw "Agent runtime is incomplete: $required" }
 }
 
-# Both pi-coding-agent (shrinkwrap) and transitive dependencies can leave nested
-# node_modules anywhere under AI\node_modules even with --install-strategy=hoisted.
-# Hoist/dedupe across the entire $agentModules tree from deepest to shallowest:
-# move a nested package only when the shallow slot is empty; remove it when an
-# identical version already exists; preserve true version conflicts (such as
-# pi\node_modules\@earendil-works\pi-ai required by the packaged runtime contract).
+# pi-coding-agent publishes an npm shrinkwrap, so npm can legally leave exact
+# package copies nested below the Pi package even in a hoisted workspace. Move a
+# nested package only when the shallow slot is empty; remove it only when an
+# identical version already exists. Version conflicts stay nested.
+# Also hoist/dedupe nested node_modules under @deepseek-ai\dsh if any exist.
 $conflicts = New-Object System.Collections.Generic.List[string]
-for ($pass = 1; $pass -le 12; $pass++) {
+$hoistRoots = @($piInstalledRoot, (Join-Path $agentModules '@deepseek-ai\dsh')) | Where-Object { Test-Path $_ -PathType Container }
+for ($pass = 1; $pass -le 8; $pass++) {
     $changed = $false
-    $nestedRoots = @(Get-ChildItem $agentModules -Directory -Recurse -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -eq 'node_modules' -and $_.FullName -ne $agentModules } |
-        Sort-Object { $_.FullName.Length } -Descending)
-    foreach ($nestedRoot in $nestedRoots) {
-        if (-not (Test-Path $nestedRoot.FullName -PathType Container)) { continue }
-        foreach ($nested in @(Get-NodeModulePackages $nestedRoot.FullName)) {
-            $shallow = Join-Path $agentModules $nested.Relative
-            if (Test-Path $shallow -PathType Container) {
-                $nestedVersion = Read-PackageVersion $nested.Path
-                $shallowVersion = Read-PackageVersion $shallow
-                if ($nestedVersion -and $shallowVersion -and $nestedVersion -eq $shallowVersion) {
-                    Remove-Item $nested.Path -Recurse -Force
-                    $changed = $true
-                } elseif (-not $conflicts.Contains($nested.Relative)) {
-                    $conflicts.Add($nested.Relative)
+    foreach ($hoistRoot in $hoistRoots) {
+        $nestedRoots = @(Get-ChildItem $hoistRoot -Directory -Recurse -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq 'node_modules' } |
+            Sort-Object { $_.FullName.Length } -Descending)
+        foreach ($nestedRoot in $nestedRoots) {
+            if (-not (Test-Path $nestedRoot.FullName -PathType Container)) { continue }
+            foreach ($nested in @(Get-NodeModulePackages $nestedRoot.FullName)) {
+                $shallow = Join-Path $agentModules $nested.Relative
+                if (Test-Path $shallow -PathType Container) {
+                    $nestedVersion = Read-PackageVersion $nested.Path
+                    $shallowVersion = Read-PackageVersion $shallow
+                    if ($nestedVersion -and $shallowVersion -and $nestedVersion -eq $shallowVersion) {
+                        Remove-Item $nested.Path -Recurse -Force
+                        $changed = $true
+                    } elseif (-not $conflicts.Contains($nested.Relative)) {
+                        $conflicts.Add($nested.Relative)
+                    }
+                    continue
                 }
-                continue
+                New-Item -ItemType Directory -Force -Path (Split-Path $shallow -Parent) | Out-Null
+                Move-Item $nested.Path $shallow
+                $changed = $true
             }
-            New-Item -ItemType Directory -Force -Path (Split-Path $shallow -Parent) | Out-Null
-            Move-Item $nested.Path $shallow
-            $changed = $true
         }
+        Remove-EmptyDirectories $hoistRoot
     }
-    Remove-EmptyDirectories $agentModules
     if (-not $changed) { break }
 }
 if ($conflicts.Count -gt 0) {
     Write-Host "Preserved $($conflicts.Count) nested version conflict(s): $($conflicts -join ', ')" -ForegroundColor DarkYellow
 }
 
-# Remove non-runtime test/tooling directories while keeping legal notices,
-# manifests, and executable code intact.
+# Remove CI/editor/coverage directories that are never loaded at runtime
+# (keep test/tests/example/examples/README/CHANGELOG untouched because some
+# packages and CLIs inspect them at startup).
 $prunedDirs = 0
-$unusedDirNames = @('__tests__', 'test', 'tests', 'example', 'examples', '.github', '.vscode', '.nyc_output', 'coverage')
+$unusedDirNames = @('.github', '.vscode', '.nyc_output', 'coverage')
 foreach ($dir in @(Get-ChildItem $agentModules -Directory -Recurse -Force -ErrorAction SilentlyContinue |
     Where-Object { $unusedDirNames -contains $_.Name.ToLowerInvariant() } |
     Sort-Object { $_.FullName.Length } -Descending)) {
@@ -168,11 +171,6 @@ $runtimeMetadata = @(Get-ChildItem $agentModules -Recurse -Force -File -ErrorAct
         $_.Name -like '*.mjs.map' -or
         $_.Name -like '*.cjs.map' -or
         $_.Name -like '*.tsbuildinfo' -or
-        $_.Name -like 'readme*' -or
-        $_.Name -like 'changelog*' -or
-        $_.Name -like 'history*' -or
-        $_.Name -eq 'tsconfig.json' -or
-        $_.Name -like 'tsconfig.*.json' -or
         $_.Name -like '.eslintrc*' -or
         $_.Name -like '.prettierrc*' -or
         $_.Name -eq '.editorconfig' -or
@@ -183,7 +181,7 @@ $runtimeMetadata = @(Get-ChildItem $agentModules -Recurse -Force -File -ErrorAct
 foreach ($metadata in $runtimeMetadata) { Remove-Item $metadata.FullName -Force -ErrorAction SilentlyContinue }
 Remove-EmptyDirectories $agentModules
 if ($prunedDirs -gt 0 -or $runtimeMetadata.Count -gt 0) {
-    Write-Host "Pruned $prunedDirs non-runtime dir(s) and $($runtimeMetadata.Count) metadata/doc file(s)." -ForegroundColor DarkGray
+    Write-Host "Pruned $prunedDirs non-runtime dir(s) and $($runtimeMetadata.Count) metadata file(s)." -ForegroundColor DarkGray
 }
 
 # The published Pi shrinkwrap preserves a nested dependency graph. Its scoped
