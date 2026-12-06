@@ -1,6 +1,8 @@
 // Entrypoint for the legacy WallpaperEngine host (refactored into modular TUs).
 #include "WallpaperApp.h"
 
+using namespace whaledesk::wallpaper::legacy;
+
 namespace {
 bool HasArg(std::wstring_view commandLine, std::wstring_view argument) {
     return commandLine.find(argument) != std::wstring_view::npos;
@@ -81,8 +83,6 @@ void SendExistingCommand(std::wstring_view args) {
     else if (HasArg(args, L"--resume")) PostMessageW(existing, kSetEnabled, TRUE, 0);
     else PostMessageW(existing, kShowSettings, 0, 0);
 }
-
-} // namespace
 
 } // namespace
 
