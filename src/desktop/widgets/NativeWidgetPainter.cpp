@@ -1155,7 +1155,6 @@ void PaintNativeWidgetPresetImpl(const NativeWidgetPaintContext& context, Native
         }
     }
 }
-}
 
 } // namespace native_widget_paint
 } // namespace whaledesk::wallpaper
