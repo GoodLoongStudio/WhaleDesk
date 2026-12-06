@@ -1,273 +1,134 @@
-// Production bridge for the legacy WallpaperEngine implementation.
-//
-// Desktop attachment is now owned directly by DesktopShellHost from
-// WallpaperEngine.cpp. This bridge remains only for the M1 migration adapters:
-// performance policy routes through PerformanceUiAdapter -> PerformanceService
-// and automation routes through AutomationUiAdapter -> AutomationService.
-//
-// Remove this bridge completely once the remaining persistence compatibility
-// macros are no longer required by the legacy UI implementation.
-
-#include <windows.h>
-#include <shellapi.h>
-#include <d2d1.h>
-
-#include "whaledesk/AutomationUiAdapter.h"
-#include "whaledesk/DesktopAiSettingsPage.h"
-#include "whaledesk/LayeredSceneRenderer.h"
-#include "whaledesk/PerformanceUiAdapter.h"
-#include "whaledesk/UnicodeProfileFile.h"
-
-#include <algorithm>
-#include <cwchar>
-#include <filesystem>
-#include <string>
-#include <string_view>
-
-namespace D2D1 {
-
-inline D2D1_RENDER_TARGET_PROPERTIES WhaleDesKWallpaperPixelRenderTargetProperties() {
-    // DesktopShellHost and WallpaperMonitorLayout intentionally operate in physical
-    // desktop pixels. Direct2D's default desktop DPI converts drawing coordinates
-    // to DIPs, which double-scales a 200% desktop and leaves only the upper-left
-    // portion of the wallpaper visible. Keep the wallpaper canvas pixel-native.
-    return RenderTargetProperties(
-        D2D1_RENDER_TARGET_TYPE_DEFAULT,
-        PixelFormat(),
-        96.0f,
-        96.0f);
-}
-
-} // namespace D2D1
-
-namespace whaledesk::wallpaper::scenes {
-
-inline void PaintWhaleCloudProduction(const ScenePaintContext& context, const D2D1_SIZE_F& size) {
-    if (PaintPackagedScene(L"WhaleCloud.mdwall", context, size)) return;
-    PaintWhaleCloud(context, size);
-}
-
-inline void PaintNeonCityProduction(const ScenePaintContext& context, const D2D1_SIZE_F& size) {
-    if (PaintPackagedScene(L"NeonCity.mdwall", context, size)) return;
-    PaintNeonCity(context, size);
-}
-
-inline void PaintMysticMoonProduction(const ScenePaintContext& context, const D2D1_SIZE_F& size) {
-    if (PaintPackagedScene(L"MysticMoon.mdwall", context, size)) return;
-    PaintMysticMoon(context, size);
-}
-
-} // namespace whaledesk::wallpaper::scenes
+﻿// Entrypoint for the legacy WallpaperEngine host (refactored into modular TUs).
+#include "WallpaperApp.h"
 
 namespace {
-
-BOOL WINAPI WhaleDesKWallpaperShellNotifyIconW(DWORD, PNOTIFYICONDATAW) {
-    // Production has exactly one tray owner: the main 鲸鱼 process.
-    // Historical wallpaper-host tray calls become successful no-ops.
-    return TRUE;
+bool HasArg(std::wstring_view commandLine, std::wstring_view argument) {
+    return commandLine.find(argument) != std::wstring_view::npos;
 }
 
-bool SameText(LPCWSTR left, std::wstring_view right) {
-    return left && _wcsicmp(left, std::wstring(right).c_str()) == 0;
+LRESULT CALLBACK SelfTestProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-bool IsWallpaperSection(LPCWSTR section) {
-    return SameText(section, L"Wallpaper");
+int RunSelfTest(HINSTANCE instance) {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE) return 21;
+
+    ComPtr<ID2D1Factory> d2d;
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()))) {
+        if (SUCCEEDED(com)) CoUninitialize();
+        return 22;
+    }
+    ComPtr<IWICImagingFactory> wic;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.GetAddressOf())))) {
+        if (SUCCEEDED(com)) CoUninitialize();
+        return 23;
+    }
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = instance;
+    wc.lpfnWndProc = SelfTestProc;
+    wc.lpszClassName = kSelfTestClass;
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        if (SUCCEEDED(com)) CoUninitialize();
+        return 24;
+    }
+    HWND test = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, kSelfTestClass, L"", WS_POPUP,
+                                0, 0, 16, 16, nullptr, nullptr, instance, nullptr);
+    if (!test) {
+        if (SUCCEEDED(com)) CoUninitialize();
+        return 25;
+    }
+    const bool layered = SetLayeredWindowAttributes(test, 0, 255, LWA_ALPHA) != FALSE;
+    DestroyWindow(test);
+
+    const bool pathOk = !ConfigPath().empty();
+    const bool layoutGeometryOk = whaledesk::wallpaper::SelfTestMonitorLayoutGeometry();
+    const bool scalingGeometryOk = whaledesk::wallpaper::SelfTestScalingGeometry();
+    const bool performancePolicyOk = whaledesk::wallpaper::WallpaperPerformancePolicy::SelfTest();
+    const bool libraryOk = whaledesk::wallpaper::WallpaperLibrary::SelfTest();
+    const bool assignmentsOk = whaledesk::wallpaper::WallpaperMonitorAssignments::SelfTest();
+    const bool independentResolutionOk = whaledesk::wallpaper::SelfTestIndependentWallpaperResolution();
+    const bool automationOk = whaledesk::wallpaper::WallpaperAutomationStore::SelfTest();
+    const bool shellContractOk = whaledesk::wallpaper::DesktopShellHost::SelfTest();
+    const auto topology = whaledesk::wallpaper::QueryMonitorTopology();
+    const bool topologyOk = topology.Valid();
+    const bool mediaFoundationOk = whaledesk::VideoWallpaperPlayer::MediaFoundationAvailable();
+    wic.Reset();
+    d2d.Reset();
+    if (SUCCEEDED(com)) CoUninitialize();
+
+    if (!layered) return 26;
+    if (!pathOk) return 27;
+    if (!layoutGeometryOk) return 29;
+    if (!topologyOk) return 30;
+    if (!scalingGeometryOk) return 31;
+    if (!performancePolicyOk) return 32;
+    if (!libraryOk) return 33;
+    if (!assignmentsOk) return 34;
+    if (!independentResolutionOk) return 35;
+    if (!automationOk) return 36;
+    if (!shellContractOk) return 37;
+    return mediaFoundationOk ? 0 : 28;
 }
 
-bool IsPerformanceKey(LPCWSTR key) {
-    if (!key) return false;
-    for (const wchar_t* candidate : {
-             L"PauseFullscreen",
-             L"FpsCap",
-             L"ThrottleFps",
-             L"FullscreenAction",
-             L"MaximizedAction",
-             L"FocusedAction",
-             L"GameRunningAction",
-             L"RemoteSessionAction",
-             L"BatterySaverAction",
-             L"LockedSessionAction",
-             L"IdleAction",
-             L"IdleThresholdSeconds"}) {
-        if (_wcsicmp(key, candidate) == 0) return true;
-    }
-    return false;
-}
-
-void EnsureLegacyProfileUnicode(LPCWSTR fileName) {
-    if (!fileName || !*fileName) return;
-    // WallpaperEngine.cpp still owns some compatibility reads/writes while the
-    // product is migrating to service APIs. Make every one of those Profile API
-    // calls Unicode-safe so Chinese paths/diagnostics cannot regress depending
-    // on the machine's active ANSI code page.
-    whaledesk::text::EnsureUtf16LeProfileFile(std::filesystem::path(fileName), nullptr);
-}
-
-DWORD CopyProfileValue(std::wstring_view value, LPWSTR output, DWORD size) {
-    if (!output || size == 0) return 0;
-    const std::size_t copyCount = std::min<std::size_t>(value.size(), static_cast<std::size_t>(size - 1));
-    if (copyCount > 0) std::wmemcpy(output, value.data(), copyCount);
-    output[copyCount] = L'\0';
-    return static_cast<DWORD>(copyCount);
-}
-
-std::wstring PerformanceValue(const whaledesk::wallpaper::PerformanceConfig& config, LPCWSTR key) {
-    using whaledesk::wallpaper::PerformanceActionKey;
-    if (_wcsicmp(key, L"PauseFullscreen") == 0)
-        return config.fullscreenAction == whaledesk::wallpaper::PerformanceAction::Pause ? L"1" : L"0";
-    if (_wcsicmp(key, L"FpsCap") == 0) return std::to_wstring(config.fpsCap);
-    if (_wcsicmp(key, L"ThrottleFps") == 0) return std::to_wstring(config.throttleFps);
-    if (_wcsicmp(key, L"FullscreenAction") == 0) return PerformanceActionKey(config.fullscreenAction);
-    if (_wcsicmp(key, L"MaximizedAction") == 0) return PerformanceActionKey(config.maximizedAction);
-    if (_wcsicmp(key, L"FocusedAction") == 0) return PerformanceActionKey(config.focusedAction);
-    if (_wcsicmp(key, L"GameRunningAction") == 0) return PerformanceActionKey(config.gameRunningAction);
-    if (_wcsicmp(key, L"RemoteSessionAction") == 0) return PerformanceActionKey(config.remoteSessionAction);
-    if (_wcsicmp(key, L"BatterySaverAction") == 0) return PerformanceActionKey(config.batterySaverAction);
-    if (_wcsicmp(key, L"LockedSessionAction") == 0) return PerformanceActionKey(config.lockedSessionAction);
-    if (_wcsicmp(key, L"IdleAction") == 0) return PerformanceActionKey(config.idleAction);
-    if (_wcsicmp(key, L"IdleThresholdSeconds") == 0) return std::to_wstring(config.idleThresholdSeconds);
-    return {};
-}
-
-bool ApplyPerformanceValue(whaledesk::wallpaper::PerformanceConfig* config, LPCWSTR key, LPCWSTR value) {
-    if (!config || !key || !value) return false;
-    using whaledesk::wallpaper::ParsePerformanceAction;
-    using whaledesk::wallpaper::PerformanceAction;
-
-    if (_wcsicmp(key, L"PauseFullscreen") == 0) {
-        config->fullscreenAction = _wtoi(value) != 0 ? PerformanceAction::Pause : PerformanceAction::Normal;
-        return true;
-    }
-    if (_wcsicmp(key, L"FpsCap") == 0) {
-        config->fpsCap = _wtoi(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"ThrottleFps") == 0) {
-        config->throttleFps = _wtoi(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"FullscreenAction") == 0) {
-        config->fullscreenAction = ParsePerformanceAction(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"MaximizedAction") == 0) {
-        config->maximizedAction = ParsePerformanceAction(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"FocusedAction") == 0) {
-        config->focusedAction = ParsePerformanceAction(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"GameRunningAction") == 0) {
-        config->gameRunningAction = ParsePerformanceAction(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"RemoteSessionAction") == 0) {
-        config->remoteSessionAction = ParsePerformanceAction(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"BatterySaverAction") == 0) {
-        config->batterySaverAction = ParsePerformanceAction(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"LockedSessionAction") == 0) {
-        config->lockedSessionAction = ParsePerformanceAction(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"IdleAction") == 0) {
-        config->idleAction = ParsePerformanceAction(value);
-        return true;
-    }
-    if (_wcsicmp(key, L"IdleThresholdSeconds") == 0) {
-        config->idleThresholdSeconds = static_cast<DWORD>(std::max(0, _wtoi(value)));
-        return true;
-    }
-    return false;
-}
-
-UINT WINAPI WhaleDesKGetPrivateProfileIntW(
-    LPCWSTR section, LPCWSTR key, INT fallback, LPCWSTR fileName) {
-    const std::filesystem::path profilePath = fileName ? std::filesystem::path(fileName) : std::filesystem::path{};
-    whaledesk::text::ScopedProfileFileLock lock(profilePath);
-    EnsureLegacyProfileUnicode(fileName);
-    if (IsWallpaperSection(section) && IsPerformanceKey(key)) {
-        whaledesk::wallpaper::PerformanceUiAdapter adapter;
-        whaledesk::wallpaper::PerformanceConfig config;
-        if (adapter.Load(&config)) {
-            const auto value = PerformanceValue(config, key);
-            if (!value.empty()) return static_cast<UINT>(_wtoi(value.c_str()));
-        }
-    }
-    return ::GetPrivateProfileIntW(section, key, fallback, fileName);
-}
-
-DWORD WINAPI WhaleDesKGetPrivateProfileStringW(
-    LPCWSTR section, LPCWSTR key, LPCWSTR fallback, LPWSTR output, DWORD size, LPCWSTR fileName) {
-    const std::filesystem::path profilePath = fileName ? std::filesystem::path(fileName) : std::filesystem::path{};
-    whaledesk::text::ScopedProfileFileLock lock(profilePath);
-    EnsureLegacyProfileUnicode(fileName);
-    if (IsWallpaperSection(section) && IsPerformanceKey(key)) {
-        whaledesk::wallpaper::PerformanceUiAdapter adapter;
-        whaledesk::wallpaper::PerformanceConfig config;
-        if (adapter.Load(&config)) {
-            const auto value = PerformanceValue(config, key);
-            if (!value.empty()) return CopyProfileValue(value, output, size);
-        }
-    }
-    return ::GetPrivateProfileStringW(section, key, fallback, output, size, fileName);
-}
-
-BOOL WINAPI WhaleDesKWritePrivateProfileStringW(
-    LPCWSTR section, LPCWSTR key, LPCWSTR value, LPCWSTR fileName) {
-    const std::filesystem::path profilePath = fileName ? std::filesystem::path(fileName) : std::filesystem::path{};
-    whaledesk::text::ScopedProfileFileLock lock(profilePath);
-    EnsureLegacyProfileUnicode(fileName);
-    if (IsWallpaperSection(section) && IsPerformanceKey(key) && value) {
-        whaledesk::wallpaper::PerformanceUiAdapter adapter;
-        whaledesk::wallpaper::PerformanceConfig config;
-        if (!adapter.Load(&config)) return FALSE;
-        if (!ApplyPerformanceValue(&config, key, value)) return FALSE;
-        return adapter.Save(config) ? TRUE : FALSE;
-    }
-    return ::WritePrivateProfileStringW(section, key, value, fileName);
-}
-
-int WINAPI WhaleDesKMessageBoxW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type) {
-    // The V2 shell still emits this one historical placeholder callback for its
-    // AI navigation item. Convert only that placeholder into the real in-place
-    // API/Harness page; all other product dialogs retain normal MessageBoxW behavior.
-    if (text && std::wstring_view(text).find(L"AI 模型配置位于 WhaleDesK 设置中心") != std::wstring_view::npos) {
-        return whaledesk::wallpaper::ShowDesktopAiSettingsPage(owner) ? IDOK : IDCANCEL;
-    }
-    return ::MessageBoxW(owner, text, caption, type);
+void SendExistingCommand(std::wstring_view args) {
+    const HWND existing = FindWindowW(kControlClass, nullptr);
+    if (!existing) return;
+    if (HasArg(args, L"--settings")) PostMessageW(existing, kShowSettings, 0, 0);
+    else if (HasArg(args, L"--stop")) PostMessageW(existing, kSetEnabled, FALSE, 0);
+    else if (HasArg(args, L"--resume")) PostMessageW(existing, kSetEnabled, TRUE, 0);
+    else PostMessageW(existing, kShowSettings, 0, 0);
 }
 
 } // namespace
 
-// WallpaperEngine.cpp is still included as a migration implementation unit and
-// historically refers to the desktop namespace as wallpaper::. Keep that alias
-// local to this production bridge instead of leaking it into public headers.
-namespace wallpaper = whaledesk::wallpaper;
+} // namespace
 
-#define WallpaperAutomationStore AutomationUiAdapter
-#define GetPrivateProfileIntW WhaleDesKGetPrivateProfileIntW
-#define GetPrivateProfileStringW WhaleDesKGetPrivateProfileStringW
-#define WritePrivateProfileStringW WhaleDesKWritePrivateProfileStringW
-#define MessageBoxW WhaleDesKMessageBoxW
-#define Shell_NotifyIconW WhaleDesKWallpaperShellNotifyIconW
-#define RenderTargetProperties WhaleDesKWallpaperPixelRenderTargetProperties
-#define PaintWhaleCloud PaintWhaleCloudProduction
-#define PaintNeonCity PaintNeonCityProduction
-#define PaintMysticMoon PaintMysticMoonProduction
-#include "WallpaperEngine.cpp"
-#undef PaintMysticMoon
-#undef PaintNeonCity
-#undef PaintWhaleCloud
-#undef RenderTargetProperties
-#undef Shell_NotifyIconW
-#undef MessageBoxW
-#undef WritePrivateProfileStringW
-#undef GetPrivateProfileStringW
-#undef GetPrivateProfileIntW
-#undef WallpaperAutomationStore
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
+    const std::wstring_view args = commandLine ? std::wstring_view(commandLine) : std::wstring_view{};
+    if (HasArg(args, L"--self-test")) return RunSelfTest(instance);
+
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, kMutexName);
+    if (!mutex) return 2;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        SendExistingCommand(args);
+        CloseHandle(mutex);
+        // 宸茬粡鏈変竴涓疄渚嬪湪銆?*鍒粯璁ゅ畠鏀跺緱鍒板懡浠?*:涓€涓崱浣忕殑瀹炰緥绐楀彛杩樺湪,
+        // FindWindowW 鎵惧緱鍒板畠,PostMessageW 涔?鎴愬姛"鈥斺€?娑堟伅鍙槸杩涗簡閭ｄ釜涓嶅啀
+        // 璺戞秷鎭惊鐜殑闃熷垪,鐢ㄦ埛鐨勭偣鍑诲氨姝ゆ棤澹版秷澶?鑰屾垜浠繑鍥?0 琛ㄧず涓€鍒囬『鍒┿€?
+        // 瑁佸喅鏄函閫昏緫閭ｄ唤(WhaleLockOwnership);杩欓噷鍙寜瀹冩敼閫€鍑虹爜,涓嶆潃浠讳綍杩涚▼銆?
+        const bool healthy = whaledesk::lock_host::ExistingOwnerIsHealthy(
+            kMutexName,
+            static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count()),
+            whaledesk::lock_host::kDefaultOwnershipLeaseSeconds);
+        // 5 = 宸叉湁瀹炰緥,浣嗗畠鍙兘鏀朵笉鍒板懡浠?鍗′綇鎴栧垽涓嶄簡)銆? = 姝ｅ父杞彂銆?
+        return healthy ? 0 : 5;
+    }
+
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(com) && com != RPC_E_CHANGED_MODE) {
+        CloseHandle(mutex);
+        return 3;
+    }
+
+    whaledesk::wallpaper::legacy::WallpaperApp app(instance);
+    if (!app.Create()) {
+        if (SUCCEEDED(com)) CoUninitialize();
+        CloseHandle(mutex);
+        return 4;
+    }
+
+    if (HasArg(args, L"--stop")) app.SetEnabled(false);
+    else if (HasArg(args, L"--resume")) app.SetEnabled(true);
+    if (HasArg(args, L"--settings")) app.ShowSettings();
+
+    const int result = app.Run();
+    if (SUCCEEDED(com)) CoUninitialize();
+    CloseHandle(mutex);
+    return result;
+}

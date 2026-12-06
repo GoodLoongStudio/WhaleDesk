@@ -687,9 +687,10 @@ int wmain() {
             std::filesystem::temp_directory_path() / L"whaledesk-memory-contract-test";
         std::error_code ec;
         std::filesystem::remove_all(memRoot, ec);
-        ai::WhaleMemoryStore memStore(memRoot);
+        whaledesk::ai::WhaleMemoryStore memStore(memRoot);
         std::wstring memErr;
-        Check(!ai::WhaleMemoryStore::IsValidSlug(L"Bad Slug!") && ai::WhaleMemoryStore::IsValidSlug(L"user-prefs_1"),
+        Check(!whaledesk::ai::WhaleMemoryStore::IsValidSlug(L"Bad Slug!") &&
+                  whaledesk::ai::WhaleMemoryStore::IsValidSlug(L"user-prefs_1"),
               "记忆 slug 校验拒绝空格与大写字符。");
         Check(memStore.Write(L"user", L"pc-specs", L"主机配置", L"RTX 3070 + Ryzen 5 3600",
                              L"双屏配置，主玩 Dota2。", &memErr) && memErr.empty(),

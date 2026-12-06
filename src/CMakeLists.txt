@@ -317,6 +317,9 @@ set(WHALEDESK_WALLPAPER_AUDIO_SOURCES
 set(WHALEDESK_WALLPAPER_SOURCES
     desktop/wallpaper/runtime/WallpaperEntry.cpp
     desktop/wallpaper/legacy/WallpaperEngineProduction.cpp
+    desktop/wallpaper/legacy/WallpaperLegacyConfig.cpp
+    desktop/wallpaper/legacy/WallpaperAppRuntime.cpp
+    desktop/wallpaper/legacy/WallpaperAppUi.cpp
 
     desktop/shell/DesktopShellHost.cpp
     desktop/shell/DesktopShellDiagnostics.cpp
@@ -343,6 +346,7 @@ set(WHALEDESK_WALLPAPER_SOURCES
     desktop/wallpaper/web/WallpaperWebRuntimeCoordinator.cpp
 
     desktop/widgets/NativeWidgetHost.cpp
+    desktop/widgets/NativeWidgetPainter.cpp
     desktop/widgets/WidgetFeatureRuntime.cpp
     desktop/widgets/WidgetSettings.cpp
     desktop/widgets/ContentWidgetHost.cpp
@@ -353,6 +357,8 @@ set(WHALEDESK_WALLPAPER_SOURCES
     desktop/wallpaper/render/VideoWallpaperSet.cpp
 
     ui/wallpaper/WallpaperLibraryWindowV2.cpp
+    ui/wallpaper/WallpaperLibraryV2Cards.cpp
+    ui/wallpaper/WallpaperLibraryV2Actions.cpp
     ui/wallpaper/ContentPackageUiBridge.cpp
     ui/wallpaper/ContentPackageManagerDialog.cpp
     ui/wallpaper/ContentSkillBrowserDialog.cpp
@@ -360,6 +366,7 @@ set(WHALEDESK_WALLPAPER_SOURCES
     ui/wallpaper/NativeWidgetSettingsDialog.cpp
     ui/wallpaper/ContentWidgetPreviewRenderer.cpp
     ui/wallpaper/TodayTaskEditorDialog.cpp
+    ui/settings/DesktopAiProfileStore.cpp
     ui/settings/DesktopAiSettingsPage.cpp
 )
 

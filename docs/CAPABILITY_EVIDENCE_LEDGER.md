@@ -73,7 +73,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | Provider 抽象 | **部分**：tasks 与 weather 已统一到 `ProviderSnapshot`（六态 + `observedAtUnixMs` + 有效期）；time 仍是各自结构 | `WidgetDataActionContract.h:48-67`、`TodayTaskPresentation.cpp`、`WeatherProviderSnapshot.h` | WPRO-04（time 未接线） |
 | 能力 broker | 已实现，闭集 3 个（`time.*/weather.*/tasks.*`） | `WhaleContentDataBinding.cpp:96-117` | 无撤销/取消；无 media/agenda/timer/focus/photos |
 | Action 注册表 | **部分**：`tasks.complete` 是唯一实现，经 `WidgetActionRegistry::Dispatch` 落地（幂等 + 撤销拒绝）；其余动作无 | `WidgetDataActionContract.h:127`、`TodayTaskPresentation.cpp:221` | WPRO-03 |
-| 无障碍 | **缺失**（窗口 `WS_EX_NOACTIVATE`，无焦点/键盘/UIA） | `NativeWidgetHost.cpp:1318` | WPRO-06 |
+| 无障碍 | **缺失**（窗口 `WS_EX_NOACTIVATE`，无焦点/键盘/UIA） | `NativeWidgetHost.cpp:1327` | WPRO-06 |
 | 多实例 | 内容包支持；原生预设按显示器刻意单例 | `DesktopWidgetStore.cpp:134-141`、`WidgetService.cpp:134-135` | — |
 | 显示器分配 | 已实现 + 健康遥测 | `WidgetService.cpp:167-180,223-352` | 真机未验 |
 | 吸附对齐 | **缺失** | `NativeWidgetHost.cpp:784-800` | 仅新建时有粗粒度避让 |

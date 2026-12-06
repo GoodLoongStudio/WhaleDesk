@@ -13,7 +13,7 @@ Three surfaces are easy to confuse and must not be merged:
 
 | Surface | What it does | Can the AI create a widget here? |
 | --- | --- | --- |
-| Pi tool surface (§2) | `desktop_preview_wallpaper` sandboxes wallpapers; `desktop_widget_list` lists installed widgets | No — read-only (`DesktopWidgetTools.cpp:107`) |
+| Pi tool surface (§2) | `desktop_preview_wallpaper` sandboxes wallpapers; `desktop_widget_list` lists installed widgets | No — read-only (`DesktopWidgetTools.cpp:415`) |
 | AI Content Creator | user-initiated conversation that produces a previewable `.mdwidget` / `.mdwall` content package | Yes — as a structured package, never raw markup (`ContentCreatorBridge.cpp:52`) |
 | Formal widget APIs | runtime mutation of installed widgets | No tool maps to it (`WidgetService::Update`) |
 
@@ -24,7 +24,7 @@ content package (`ContentKind::Widget`), not markup — so creating one is not t
 
 How the Content Creator is reached: the wallpaper library shows
 `✨ AI 制作组件` on the widget page and `✨ AI 制作壁纸` on the wallpaper page;
-`SearchWindow::OpenContentCreator` opens the dialog (`SearchWindow.cpp:834`).
+`SearchWindow::OpenContentCreator` opens the dialog (`SearchWindow.cpp:927`).
 Its prompt asks the user's requirements first and instructs a *previewable*
 package, explicitly not to reach the desktop unconfirmed.
 
