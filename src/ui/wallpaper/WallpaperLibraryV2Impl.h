@@ -184,7 +184,7 @@ inline std::wstring WindowText(HWND hwnd) {
     return value;
 }
 
-const wchar_t* KindLabel(LibraryWallpaperKind kind) {
+inline const wchar_t* KindLabel(LibraryWallpaperKind kind) {
     switch (kind) {
     case LibraryWallpaperKind::Image: return L"图片";
     case LibraryWallpaperKind::Video: return L"视频";
