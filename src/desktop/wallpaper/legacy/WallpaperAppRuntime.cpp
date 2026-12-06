@@ -594,7 +594,7 @@ void WallpaperApp::ResetRecoveryState() {
     lastMediaError_.clear();
 }
 
-bool WallpaperApp::StartIndependent(bool recovery = false) {
+bool WallpaperApp::StartIndependent(bool recovery) {
     if (!recovery) ResetRecoveryState();
     assignments_.Load();
     library_.Load();
@@ -618,7 +618,7 @@ bool WallpaperApp::StartIndependent(bool recovery = false) {
     return true;
 }
 
-bool WallpaperApp::StartGlobalVideo(bool recovery = false) {
+bool WallpaperApp::StartGlobalVideo(bool recovery) {
     if (!recovery) ResetRecoveryState();
     videoSet_.Stop();
     if (config_.video.empty() || !fs::exists(config_.video)) {
@@ -1176,7 +1176,7 @@ void WallpaperApp::DrawMysticMoon(const D2D1_SIZE_F& size) {
     wallpaper::scenes::PaintMysticMoon({renderTarget_.Get(), brush_.Get(), time_}, size);
 }
 
-bool WallpaperApp::ApplyConfig(const Config& next, bool persist = true) {
+bool WallpaperApp::ApplyConfig(const Config& next, bool persist) {
     const bool stayingIndependent =
         whaledesk::wallpaper::ParseLayoutMode(next.layout) == whaledesk::wallpaper::LayoutMode::Independent &&
         IsIndependent() && next.enabled;

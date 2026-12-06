@@ -20,7 +20,7 @@ UINT WallpaperLibraryWindow::Impl::Dpi() const {
 
 int WallpaperLibraryWindow::Impl::S(int px) const { return MulDiv(px, static_cast<int>(Dpi()), USER_DEFAULT_SCREEN_DPI); }
 
-HFONT WallpaperLibraryWindow::Impl::MakeFont(int size, int weight, const wchar_t* face = L"Segoe UI Variable Text") const {
+HFONT WallpaperLibraryWindow::Impl::MakeFont(int size, int weight, const wchar_t* face) const {
     return ui::CreateUiFont(window, size, weight, face);
 }
 

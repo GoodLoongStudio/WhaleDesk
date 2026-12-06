@@ -377,7 +377,9 @@ bool ValidScene(const std::wstring& scene);
 std::wstring FloatText(float value);
 void SaveConfig(const Config& config);
 Config LoadConfig();
-void SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode mode, const std::wstring& error, int monitorCount);
+void SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode mode, const std::wstring& error,
+                          const whaledesk::wallpaper::MonitorTopology* topology = nullptr,
+                          whaledesk::wallpaper::LayoutMode layout = whaledesk::wallpaper::LayoutMode::Span);
 
 } // namespace whaledesk::wallpaper::legacy
 

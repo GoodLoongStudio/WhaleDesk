@@ -156,8 +156,8 @@ Config LoadConfig() {
 }
 
 void SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode mode, const std::wstring& error,
-                          const whaledesk::wallpaper::MonitorTopology* topology = nullptr,
-                          whaledesk::wallpaper::LayoutMode layout = whaledesk::wallpaper::LayoutMode::Span) {
+                          const whaledesk::wallpaper::MonitorTopology* topology,
+                          whaledesk::wallpaper::LayoutMode layout) {
     const fs::path configPath = ConfigPath();
     const auto path = configPath.wstring();
     whaledesk::text::ScopedProfileFileLock lock(configPath);
