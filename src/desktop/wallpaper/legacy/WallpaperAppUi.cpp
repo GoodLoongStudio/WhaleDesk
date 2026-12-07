@@ -19,10 +19,10 @@ void WallpaperApp::ShowAdvancedSettings() {
     wc.hInstance = instance_;
     wc.lpfnWndProc = &WallpaperApp::SettingsProc;
     wc.lpszClassName = kWallpaperSettingsClass;
-    wc.hIcon = static_cast<HICON>(LoadImageW(
+    wc.hIcon = static_cast<HICON>(::LoadImageW(
         instance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
         GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
-    wc.hIconSm = static_cast<HICON>(LoadImageW(
+    wc.hIconSm = static_cast<HICON>(::LoadImageW(
         instance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
