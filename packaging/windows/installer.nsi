@@ -110,9 +110,13 @@ GozUpgradeStopped:
     Abort "无法安装文件搜索索引服务（gozd 返回 $0）。"
 
 GozServiceInstalled:
+    DetailPrint "正在启动并等待文件索引服务（goz）就绪..."
     StrCpy $1 0
 GozServiceReadyCheck:
-    nsExec::ExecToLog '"$INSTDIR\Goz\goz.exe" --status'
+    ; Silent poll: while gozd builds its initial NTFS snapshot, `goz --status`
+    ; emits transient "Error 8: Everything IPC window not found" / "daemon is not
+    ; running" diagnostics to stderr. Keep those internal retries out of the UI log.
+    nsExec::Exec '"$INSTDIR\Goz\goz.exe" --status'
     Pop $0
     StrCmp $0 "0" GozServiceReady
     IntOp $1 $1 + 1
@@ -127,6 +131,7 @@ GozServiceTimeout:
     Abort "文件搜索索引服务启动超时。请重新运行安装程序；如果问题持续，请检查 Windows 服务 goz。"
 
 GozServiceReady:
+    DetailPrint "文件索引服务（goz）已就绪。"
 
     ; Recreate shortcut files instead of updating them in place. Explorer may
     ; otherwise keep the previous shortcut/icon metadata when an application is
