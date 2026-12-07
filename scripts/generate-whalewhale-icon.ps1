@@ -13,32 +13,56 @@ $destinationPath = [System.IO.Path]::GetFullPath($Destination)
 $destinationDir = Split-Path $destinationPath -Parent
 New-Item -ItemType Directory -Force -Path $destinationDir | Out-Null
 
-# One canonical PNG feeds every Windows icon surface. Small frames are cropped
-# progressively tighter so the cat face remains readable in the notification
-# area and taskbar instead of shrinking into a large field of background.
+# One canonical PNG feeds every Windows icon surface. Auto-crop to the tight
+# non-transparent bounding box with minimal padding so the icon fills ~92% of
+# the frame at every Windows icon size (desktop shortcuts, taskbar, titlebar).
 $sizes = @(16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
-$image = [System.Drawing.Image]::FromFile($sourcePath)
+$image = [System.Drawing.Bitmap]::new($sourcePath)
 try {
-    function Get-CropScale([int]$Size) {
-        if ($Size -le 24) { return 0.78 }
-        if ($Size -le 48) { return 0.84 }
-        if ($Size -le 96) { return 0.90 }
-        return 0.96
+    function Get-AlphaBounds([System.Drawing.Bitmap]$Bmp) {
+        $w = $Bmp.Width
+        $h = $Bmp.Height
+        $rect = [System.Drawing.Rectangle]::new(0, 0, $w, $h)
+        $data = $Bmp.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        try {
+            $stride = $data.Stride
+            $bytes = [byte[]]::new($stride * $h)
+            [System.Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
+            $minX = $w; $minY = $h; $maxX = -1; $maxY = -1
+            for ($y = 0; $y -lt $h; $y++) {
+                $row = $y * $stride
+                for ($x = 0; $x -lt $w; $x++) {
+                    if ($bytes[$row + $x * 4 + 3] -gt 16) {
+                        if ($x -lt $minX) { $minX = $x }
+                        if ($x -gt $maxX) { $maxX = $x }
+                        if ($y -lt $minY) { $minY = $y }
+                        if ($y -gt $maxY) { $maxY = $y }
+                    }
+                }
+            }
+            if ($maxX -lt $minX -or $maxY -lt $minY) {
+                return [pscustomobject]@{ X = 0; Y = 0; Width = $w; Height = $h }
+            }
+            return [pscustomobject]@{ X = $minX; Y = $minY; Width = ($maxX - $minX + 1); Height = ($maxY - $minY + 1) }
+        } finally {
+            $Bmp.UnlockBits($data)
+        }
     }
 
-    function New-IconFrame([System.Drawing.Image]$SourceImage, [int]$Size) {
-        $scale = Get-CropScale $Size
-        $base = [Math]::Min($SourceImage.Width, $SourceImage.Height)
-        $cropSize = [Math]::Max(1, [int][Math]::Round($base * $scale))
+    $bounds = Get-AlphaBounds $image
+    $contentSpan = [Math]::Max($bounds.Width, $bounds.Height)
+    $centerX = $bounds.X + ($bounds.Width / 2.0)
+    $centerY = $bounds.Y + ($bounds.Height / 2.0)
 
-        $centerX = $SourceImage.Width * 0.50
-        # WhaleWhale.png intentionally has more breathing room below the face.
-        # Bias the crop upward slightly so tiny Windows icons are face-first.
-        $centerY = $SourceImage.Height * 0.46
-        $left = [int][Math]::Round($centerX - ($cropSize / 2.0))
-        $top = [int][Math]::Round($centerY - ($cropSize / 2.0))
-        $left = [Math]::Max(0, [Math]::Min($left, $SourceImage.Width - $cropSize))
-        $top = [Math]::Max(0, [Math]::Min($top, $SourceImage.Height - $cropSize))
+    function New-IconFrame([System.Drawing.Image]$SourceImage, [int]$Size) {
+        # Leave ~4% breathing room on each side (~92% visual fill) so the whale
+        # matches standard Windows desktop shortcut proportions without clipping.
+        $targetSpan = [Math]::Max(1, [int][Math]::Round($Size * 0.92))
+        $scale = $targetSpan / [double]$contentSpan
+        $drawW = [float]($bounds.Width * $scale)
+        $drawH = [float]($bounds.Height * $scale)
+        $dstX = [float](($Size - $drawW) / 2.0)
+        $dstY = [float](($Size - $drawH) / 2.0)
 
         $bitmap = [System.Drawing.Bitmap]::new(
             $Size, $Size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -50,10 +74,12 @@ try {
                 $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
                 $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
                 $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                $graphics.Clear([System.Drawing.Color]::Transparent)
+                $graphics.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceOver
                 $graphics.DrawImage(
                     $SourceImage,
-                    [System.Drawing.Rectangle]::new(0, 0, $Size, $Size),
-                    $left, $top, $cropSize, $cropSize,
+                    [System.Drawing.RectangleF]::new($dstX, $dstY, $drawW, $drawH),
+                    [System.Drawing.RectangleF]::new([float]$bounds.X, [float]$bounds.Y, [float]$bounds.Width, [float]$bounds.Height),
                     [System.Drawing.GraphicsUnit]::Pixel)
             } finally {
                 $graphics.Dispose()
