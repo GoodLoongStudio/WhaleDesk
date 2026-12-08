@@ -85,53 +85,52 @@ Section "WhaleDesK"
     nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM WhaleDesKHarness.exe'
     Pop $0
 
-    ; A previous WhaleDesK release may already own the goz service. Stop it
-    ; before replacing the executable because Windows keeps service images
-    ; locked while they are running.
-    IfFileExists "$INSTDIR\Goz\gozd.exe" 0 GozUpgradeStopped
-    nsExec::ExecToLog '"$INSTDIR\Goz\gozd.exe" uninstall'
+    ; A previous WhaleDesK release may own either the legacy goz service or
+    ; whaledesk-index. Stop both before replacing executables.
+    IfFileExists "$INSTDIR\Goz\gozd.exe" 0 LegacyGozUpgradeStopped
+    nsExec::Exec '"$INSTDIR\Goz\gozd.exe" uninstall'
     Pop $0
-GozUpgradeStopped:
+LegacyGozUpgradeStopped:
+    IfFileExists "$INSTDIR\Index\WhaleDesKIndexd.exe" 0 IndexUpgradeStopped
+    nsExec::Exec '"$INSTDIR\Index\WhaleDesKIndexd.exe" uninstall'
+    Pop $0
+IndexUpgradeStopped:
     Sleep 500
+    RMDir /r "$INSTDIR\Goz"
 
     SetOutPath "$INSTDIR"
     File /r "${STAGE_DIR}\*.*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
-    ; File search is client/server: goz.exe only queries the elevated gozd
-    ; indexer. Install the daemon as a service and do not let setup finish until
-    ; the pipe/index is genuinely queryable. On a fresh machine the first NTFS
-    ; snapshot can take several seconds; launching WhaleDesK before that point
-    ; made file search look permanently broken.
-    nsExec::ExecToLog '"$INSTDIR\Goz\gozd.exe" install'
+    ; File search is client/server: WhaleDesKIndex.exe queries the elevated
+    ; whaledesk-index daemon. Install the service and wait until the pipe/index
+    ; reports ready.
+    nsExec::ExecToLog '"$INSTDIR\Index\WhaleDesKIndexd.exe" install'
     Pop $0
-    StrCmp $0 "0" GozServiceInstalled
+    StrCmp $0 "0" IndexServiceInstalled
     SetErrorLevel 5
-    Abort "无法安装文件搜索索引服务（gozd 返回 $0）。"
+    Abort "无法安装文件搜索索引服务（WhaleDesKIndexd 返回 $0）。"
 
-GozServiceInstalled:
-    DetailPrint "正在启动并等待文件索引服务（goz）就绪..."
+IndexServiceInstalled:
+    DetailPrint "正在启动并等待文件索引服务（whaledesk-index）就绪..."
     StrCpy $1 0
-GozServiceReadyCheck:
-    ; Silent poll: while gozd builds its initial NTFS snapshot, `goz --status`
-    ; emits transient "Error 8: Everything IPC window not found" / "daemon is not
-    ; running" diagnostics to stderr. Keep those internal retries out of the UI log.
-    nsExec::Exec '"$INSTDIR\Goz\goz.exe" --status'
+IndexServiceReadyCheck:
+    nsExec::Exec '"$INSTDIR\Index\WhaleDesKIndex.exe" --status'
     Pop $0
-    StrCmp $0 "0" GozServiceReady
+    StrCmp $0 "0" IndexServiceReady
     IntOp $1 $1 + 1
-    IntCmp $1 60 GozServiceTimeout GozServiceRetry GozServiceTimeout
+    IntCmp $1 60 IndexServiceTimeout IndexServiceRetry IndexServiceTimeout
 
-GozServiceRetry:
+IndexServiceRetry:
     Sleep 1000
-    Goto GozServiceReadyCheck
+    Goto IndexServiceReadyCheck
 
-GozServiceTimeout:
+IndexServiceTimeout:
     SetErrorLevel 5
-    Abort "文件搜索索引服务启动超时。请重新运行安装程序；如果问题持续，请检查 Windows 服务 goz。"
+    Abort "文件搜索索引服务启动超时。请重新运行安装程序；如果问题持续，请检查 Windows 服务 whaledesk-index。"
 
-GozServiceReady:
-    DetailPrint "文件索引服务（goz）已就绪。"
+IndexServiceReady:
+    DetailPrint "文件索引服务（whaledesk-index）已就绪。"
 
     ; Recreate shortcut files instead of updating them in place. Explorer may
     ; otherwise keep the previous shortcut/icon metadata when an application is
@@ -178,11 +177,15 @@ PerUserUninstall:
 RemoveFiles:
     ; Stop and unregister the indexer before deleting its executable. This is
     ; also required for upgrades because Windows locks a running service image.
-    StrCmp $InstallMode "all" 0 GozServiceRemoved
-    IfFileExists "$INSTDIR\Goz\gozd.exe" 0 GozServiceRemoved
-    nsExec::ExecToLog '"$INSTDIR\Goz\gozd.exe" uninstall'
+    StrCmp $InstallMode "all" 0 IndexServiceRemoved
+    IfFileExists "$INSTDIR\Index\WhaleDesKIndexd.exe" 0 CheckLegacyGozUninstall
+    nsExec::Exec '"$INSTDIR\Index\WhaleDesKIndexd.exe" uninstall'
     Pop $0
-GozServiceRemoved:
+CheckLegacyGozUninstall:
+    IfFileExists "$INSTDIR\Goz\gozd.exe" 0 IndexServiceRemoved
+    nsExec::Exec '"$INSTDIR\Goz\gozd.exe" uninstall'
+    Pop $0
+IndexServiceRemoved:
     Delete "$SMPROGRAMS\WhaleDesK.lnk"
     Delete "$DESKTOP\WhaleDesK.lnk"
     Delete "$INSTDIR\WhaleDesK.exe"
@@ -196,6 +199,7 @@ GozServiceRemoved:
     RMDir /r "$INSTDIR\AI"
     RMDir /r "$INSTDIR\Pi"
     RMDir /r "$INSTDIR\Goz"
+    RMDir /r "$INSTDIR\Index"
     RMDir /r "$INSTDIR\Assets"
     RMDir /r "$INSTDIR\Config"
     RMDir /r "$INSTDIR\Wallpapers"

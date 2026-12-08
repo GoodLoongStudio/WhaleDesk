@@ -52,10 +52,10 @@
         </desktop:Extension>
         <desktop6:Extension
           Category="windows.service"
-          Executable="Goz\gozd.exe"
+          Executable="Index\WhaleDesKIndexd.exe"
           EntryPoint="Windows.FullTrustApplication">
           <desktop6:Service
-            Name="goz"
+            Name="whaledesk-index"
             StartupType="auto"
             StartAccount="localSystem"
             Arguments="run --service" />

@@ -29,13 +29,12 @@ The Windows x64 package resolves Pi and DeepSeek Harness together into one produ
 
 Node is private to WhaleDesK and is not installed system-wide.
 
-## goz
+## goz (design reference)
 
 - Project: goz
 - Source: https://github.com/mustafaahci/goz
-- Pinned WhaleDesK version: `v0.1.1`
 - License: MIT
-- WhaleDesK usage: NTFS filename-search backend through `goz.exe` / `gozd.exe`.
+- WhaleDesK usage: WhaleDesK's native C++23 NTFS/USN file-search indexer (`WhaleDesKIndex.exe` / `WhaleDesKIndexd.exe`) was clean-room implemented inspired by `goz`'s client/daemon architecture. No external `goz` binaries are bundled.
 
 ## Microsoft WebView2 SDK
 

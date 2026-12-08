@@ -46,6 +46,12 @@ install(TARGETS
     RUNTIME DESTINATION "."
 )
 
+install(TARGETS
+    WhaleDesKIndex
+    WhaleDesKIndexd
+    RUNTIME DESTINATION "Index"
+)
+
 install(FILES
     "${CMAKE_SOURCE_DIR}/assets/app/WhaleWhale.ico"
     DESTINATION "Assets"

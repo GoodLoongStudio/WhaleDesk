@@ -14,7 +14,8 @@ namespace fs = std::filesystem;
 namespace whaledesk {
 namespace {
 
-constexpr wchar_t kPipeName[] = L"\\\\.\\pipe\\goz-v1";
+constexpr wchar_t kPipeName[] = L"\\\\.\\pipe\\whaledesk-index-v1";
+constexpr wchar_t kServiceName[] = L"whaledesk-index";
 constexpr DWORD kQueryTimeoutMs = 5000;
 constexpr DWORD kL3SyncQueryTimeoutMs = 2500;
 
@@ -209,11 +210,11 @@ std::wstring GozSearch::FindClientBinary() {
         if (fs::exists(explicitPath, ec)) return explicitPath;
     }
 
-    const auto bundled = ModuleDirectory() / L"Goz" / L"goz.exe";
+    const auto bundled = ModuleDirectory() / L"Index" / L"WhaleDesKIndex.exe";
     std::error_code ec;
     if (!bundled.empty() && fs::exists(bundled, ec)) return bundled.wstring();
 
-    return SearchExecutable(L"goz.exe");
+    return SearchExecutable(L"WhaleDesKIndex.exe");
 }
 
 bool GozSearch::PipeAvailable() {
@@ -242,7 +243,7 @@ bool GozSearch::EnsurePipeAvailable(DWORD waitMs,
     bool startIssued = false;
     if (manager) {
         SC_HANDLE service = OpenServiceW(
-            manager, L"goz", SERVICE_QUERY_STATUS | SERVICE_START);
+            manager, kServiceName, SERVICE_QUERY_STATUS | SERVICE_START);
         if (service) {
             serviceOpened = true;
             SERVICE_STATUS_PROCESS status{};

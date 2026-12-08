@@ -163,8 +163,8 @@ jobs:
             'AI\node_modules\pi\dist\cli.js',
             'AI\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json',
             'AI\node_modules\pi\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json',
-            'Goz\goz.exe',
-            'Goz\gozd.exe'
+            'Index\WhaleDesKIndex.exe',
+            'Index\WhaleDesKIndexd.exe'
           )) {
             if (-not (Test-Path (Join-Path $root $relative) -PathType Leaf)) { throw "Missing package file: $relative" }
           }
@@ -321,7 +321,7 @@ jobs:
 
               $gozReady = $false
               for ($attempt = 0; $attempt -lt 60; $attempt++) {
-                $gozProbe = @(& "$testRoot\Goz\goz.exe" --status 2>&1)
+                $gozProbe = @(& "$testRoot\Index\WhaleDesKIndex.exe" --status 2>&1)
                 if ($LASTEXITCODE -eq 0) {
                   $gozProbe | Out-Host
                   $gozReady = $true
@@ -344,7 +344,7 @@ jobs:
               Set-Content -LiteralPath $probePath -Value 'WhaleDesK file-search smoke' -Encoding utf8
               $fileSearchReady = $false
               for ($attempt = 0; $attempt -lt 30; $attempt++) {
-                $queryOut = @(& "$testRoot\Goz\goz.exe" -n 8 $probeName 2>&1)
+                $queryOut = @(& "$testRoot\Index\WhaleDesKIndex.exe" -n 8 $probeName 2>&1)
                 $queryText = (($queryOut | ForEach-Object { $_.ToString() }) -join "`n")
                 if ($queryText.IndexOf($probeName, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
                   $queryOut | Out-Host

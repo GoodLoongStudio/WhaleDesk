@@ -47,7 +47,8 @@ $productOwned = @($items | Where-Object {
     $_.Relative -notlike 'Runtime\*' -and
     $_.Relative -notlike 'AI\*' -and
     $_.Relative -notlike 'Pi\*' -and
-    $_.Relative -notlike 'Goz\*'
+    $_.Relative -notlike 'Goz\*' -and
+    $_.Relative -notlike 'Index\*'
 })
 $tooDeep = @($productOwned | Where-Object { $_.Depth -gt $MaxProductDepth })
 if ($tooDeep.Count -gt 0) {

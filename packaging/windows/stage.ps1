@@ -39,8 +39,8 @@ foreach ($relative in @(
     'AI\package-lock.json',
     'AI\node_modules\@deepseek-ai\dsh\lib\bin.js',
     'AI\node_modules\pi\dist\cli.js',
-    'Goz\goz.exe',
-    'Goz\gozd.exe',
+    'Index\WhaleDesKIndex.exe',
+    'Index\WhaleDesKIndexd.exe',
     # 这里列出的是**断言**,不是拷贝清单 —— 真正的拷贝是根 CMakeLists 的
     # install(DIRECTORY assets/wallpapers/ DESTINATION Wallpapers),整目录。
     # scripts/verify-staged-wallpaper-assets.sh 从每个包 manifest 的 canonical entry

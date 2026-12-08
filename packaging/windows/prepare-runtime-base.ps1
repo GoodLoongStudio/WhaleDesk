@@ -42,19 +42,15 @@ if ([string]$lock.architecture -ne $Architecture) {
 }
 
 $nodeArchive = Resolve-Archive 'node' ([string]$lock.node.archive)
-$gozArchive = Resolve-Archive 'goz' ([string]$lock.goz.archive)
 Assert-Hash $nodeArchive ([string]$lock.node.sha256)
-Assert-Hash $gozArchive ([string]$lock.goz.sha256)
 
 $runtimeDir = Join-Path $DeployDir 'Runtime'
 $nodeDir = Join-Path $runtimeDir 'Node'
-$gozDir = Join-Path $DeployDir 'Goz'
-Remove-Item $nodeDir,$gozDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $nodeDir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
 
 $tempBase = if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { $env:TEMP } else { $env:RUNNER_TEMP }
 $nodeTemp = Join-Path $tempBase ('WhaleDesK-Node-' + [guid]::NewGuid().ToString('N'))
-$gozTemp = Join-Path $tempBase ('WhaleDesK-Goz-' + [guid]::NewGuid().ToString('N'))
 try {
     Expand-Tar $nodeArchive $nodeTemp
     $nodeHome = Get-ChildItem $nodeTemp -Directory -Recurse |
@@ -63,25 +59,17 @@ try {
     if (-not $nodeHome) { throw 'Pinned Node archive does not contain node.exe.' }
     New-Item -ItemType Directory -Force -Path $nodeDir | Out-Null
     Copy-Item (Join-Path $nodeHome.FullName '*') $nodeDir -Recurse -Force
-
-    Expand-Tar $gozArchive $gozTemp
-    $goz = Get-ChildItem $gozTemp -Filter 'goz.exe' -File -Recurse | Select-Object -First 1
-    $gozd = Get-ChildItem $gozTemp -Filter 'gozd.exe' -File -Recurse | Select-Object -First 1
-    if (-not $goz -or -not $gozd) { throw 'Pinned goz archive is incomplete.' }
-    New-Item -ItemType Directory -Force -Path $gozDir | Out-Null
-    Copy-Item $goz.FullName (Join-Path $gozDir 'goz.exe') -Force
-    Copy-Item $gozd.FullName (Join-Path $gozDir 'gozd.exe') -Force
 } finally {
-    Remove-Item $nodeTemp,$gozTemp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $nodeTemp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $nodeExe = Join-Path $nodeDir 'node.exe'
 $npmCmd = Join-Path $nodeDir 'npm.cmd'
-foreach ($required in @($nodeExe,$npmCmd,(Join-Path $gozDir 'goz.exe'),(Join-Path $gozDir 'gozd.exe'))) {
+foreach ($required in @($nodeExe,$npmCmd)) {
     if (-not (Test-Path $required -PathType Leaf)) { throw "Runtime staging is incomplete: $required" }
 }
 
 & $nodeExe --version | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Bundled Node probe failed.' }
 
-Write-Host "$Architecture base Runtime ready: Node + npm + goz." -ForegroundColor Green
+Write-Host "$Architecture base Runtime ready: Node + npm." -ForegroundColor Green
