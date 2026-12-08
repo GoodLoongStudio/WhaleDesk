@@ -1,4 +1,4 @@
-; WhaleDesK Windows installer
+﻿; WhaleDesK Windows installer
 ; Build:
 ;   makensis /DSTAGE_DIR="C:\pkg\WhaleDesK\x64" /DOUTPUT_FILE="WhaleDesK-x64-Setup.exe" packaging\windows\installer.nsi
 ;
