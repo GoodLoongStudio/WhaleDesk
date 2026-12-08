@@ -68,7 +68,7 @@ jobs:
           sccache --zero-stats
           cmake -S "$env:GITHUB_WORKSPACE" -B C:\b\WhaleDesK\x64-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM="$ninja" -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded -DCMAKE_INSTALL_PREFIX=C:\pkg\WhaleDesK\x64-fast
           if errorlevel 1 exit /b %errorlevel%
-          cmake --build C:\b\WhaleDesK\x64-fast --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness --parallel
+          cmake --build C:\b\WhaleDesK\x64-fast --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness WhaleDesKIndex WhaleDesKIndexd --parallel
           if errorlevel 1 exit /b %errorlevel%
           sccache --show-stats
           "@ | Set-Content $batch -Encoding ascii

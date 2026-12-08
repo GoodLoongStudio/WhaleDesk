@@ -60,9 +60,6 @@ jobs:
             $nodeArchive = Join-Path $runtime ('node\' + [string]$runtimeLock.node.archive)
             Ensure-Archive $nodeArchive (([string]$runtimeLock.node.source).TrimEnd('/') + '/' + [string]$runtimeLock.node.archive) ([string]$runtimeLock.node.sha256)
 
-            $gozArchive = Join-Path $runtime ('goz\' + [string]$runtimeLock.goz.archive)
-            Ensure-Archive $gozArchive ([string]$runtimeLock.goz.source) ([string]$runtimeLock.goz.sha256)
-
             $nodeExpanded = Join-Path $temp 'node'
             Expand-Archive $nodeArchive -DestinationPath $nodeExpanded -Force
             $nodeHome = Get-ChildItem $nodeExpanded -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'npm.cmd') } | Select-Object -First 1
@@ -86,7 +83,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add runtime/x64/node runtime/x64/goz runtime/agent/package-lock.json
+          git add runtime/x64/node runtime/agent/package-lock.json
           if (git diff --cached --quiet) { exit 0 }
           git commit -m 'runtime: update x64 base and shared Agent lock'
           git pull --rebase origin main

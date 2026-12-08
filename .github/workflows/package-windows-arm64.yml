@@ -94,7 +94,7 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          $log = & cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness --parallel 2>&1
+          $log = & cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness WhaleDesKIndex WhaleDesKIndexd --parallel 2>&1
           $log | ForEach-Object { "$_" } | Write-Host
           if ($LASTEXITCODE -ne 0) {
             $log | ForEach-Object { "$_" } | Where-Object { $_ -match '(error C\d+|error LNK\d+|fatal error|error MSB\d+|CMake Error)' } |
@@ -442,11 +442,11 @@ jobs:
             $uninstall = Start-Process -FilePath (Join-Path $testRoot 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
             if ($uninstall.ExitCode -ne 0) { throw "Silent ARM64 uninstall failed: $($uninstall.ExitCode)" }
             Start-Sleep -Seconds 2
-            foreach ($relative in @('WhaleDesK.exe','Runtime','AI','Pi','Goz','Config','Wallpapers','Widgets','skills','Uninstall.exe')) {
+            foreach ($relative in @('WhaleDesK.exe','Runtime','AI','Pi','Goz','Index','Config','Wallpapers','Widgets','skills','Uninstall.exe')) {
               if (Test-Path (Join-Path $testRoot $relative)) { throw "ARM64 uninstall left product content behind: $relative" }
             }
-            if (Get-Service -Name 'goz' -ErrorAction SilentlyContinue) {
-              throw 'ARM64 uninstall left the goz index service registered.'
+            if (Get-Service -Name 'whaledesk-index' -ErrorAction SilentlyContinue) {
+              throw 'ARM64 uninstall left the whaledesk-index service registered.'
             }
           } finally {
             Remove-Item $testRoot -Recurse -Force -ErrorAction SilentlyContinue

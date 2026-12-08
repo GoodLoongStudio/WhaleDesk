@@ -84,7 +84,7 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          $gateOut = cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness --parallel 2>&1
+          $gateOut = cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness WhaleDesKIndex WhaleDesKIndexd --parallel 2>&1
           $gateExit = $LASTEXITCODE
           $gateOut | Write-Host
           if ($gateExit -ne 0) {
@@ -384,11 +384,11 @@ jobs:
                 -ArgumentList '/S' -Wait -PassThru
               if ($uninstall.ExitCode -ne 0) { throw "Silent uninstall failed: $($uninstall.ExitCode)" }
               Start-Sleep -Seconds 2
-              foreach ($relative in @('WhaleDesK.exe','Runtime','AI','Pi','Goz','Config','Uninstall.exe')) {
+              foreach ($relative in @('WhaleDesK.exe','Runtime','AI','Pi','Goz','Index','Config','Uninstall.exe')) {
                 if (Test-Path (Join-Path $testRoot $relative)) { throw "Uninstall left product content behind: $relative" }
               }
-              if (Get-Service -Name 'goz' -ErrorAction SilentlyContinue) {
-                throw 'Uninstall left the goz index service registered.'
+              if (Get-Service -Name 'whaledesk-index' -ErrorAction SilentlyContinue) {
+                throw 'Uninstall left the whaledesk-index service registered.'
               }
               if (Get-ItemProperty $runKey -Name 'WhaleDesK' -ErrorAction SilentlyContinue) {
                 throw 'Uninstall left the current-user WhaleDesK startup entry behind.'

@@ -53,9 +53,6 @@ jobs:
           }
           Assert-Hash $nodeArchive ([string]$lock.node.sha256)
 
-          $gozArchive = Join-Path $runtime ('goz\' + [string]$lock.goz.archive)
-          Assert-Hash $gozArchive ([string]$lock.goz.sha256)
-
           $temp = Join-Path $env:RUNNER_TEMP ('WhaleDesK-ARM64-base-' + [guid]::NewGuid().ToString('N'))
           try {
             New-Item -ItemType Directory -Force -Path $temp | Out-Null
@@ -65,26 +62,18 @@ jobs:
             if (-not $nodeExe) { throw 'Pinned ARM64 Node archive does not contain node.exe.' }
             & $nodeExe.FullName --version | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'Pinned ARM64 Node probe failed.' }
-
-            $gozExpanded = Join-Path $temp 'goz'
-            Expand-Archive $gozArchive -DestinationPath $gozExpanded -Force
-            foreach ($name in @('goz.exe','gozd.exe')) {
-              if (-not (Get-ChildItem $gozExpanded -Filter $name -File -Recurse | Select-Object -First 1)) {
-                throw "Pinned ARM64 goz archive is missing $name."
-              }
-            }
           } finally {
             Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
           }
 
-          Write-Host 'ARM64 base Runtime ready: Node + goz.' -ForegroundColor Green
+          Write-Host 'ARM64 base Runtime ready: Node.' -ForegroundColor Green
 
       - name: Commit base runtime changes
         shell: pwsh
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add runtime/arm64/node runtime/arm64/goz
+          git add runtime/arm64/node
           if (git diff --cached --quiet) { exit 0 }
           git commit -m 'runtime: update pinned ARM64 base'
           git pull --rebase origin main
