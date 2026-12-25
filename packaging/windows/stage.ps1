@@ -74,6 +74,8 @@ foreach ($relative in @(
     'skills\whaledesk-creator\references\web-wallpapers.md',
     'skills\whaledesk-creator\scripts\validate_package.py',
     'skills\whaledesk-creator\scripts\pack_package.py',
+    'skills\whaledesk-creator\scripts\scaffold_package.py',
+    'skills\whaledesk-creator\scripts\install_package.py',
     'skills\whaledesk-creator\templates\wallpaper-webgl-shader\manifest.json',
     'skills\whaledesk-creator\templates\wallpaper-webgl-shader\index.html',
     'skills\whaledesk-creator\templates\wallpaper-webgl-shader\parameters.json',

@@ -25,7 +25,7 @@ Pick **one** format based on what the user wants:
    - For rich visuals, 2.5D/Puppet/Particles/PostFX/3D/Video/HLSL/Audio: read `references/visual-capabilities.md`.
    - For desktop widgets & live system data: read `references/widgets-and-data.md`.
    - For HTML/Canvas/WebGL web wallpapers: read `references/web-wallpapers.md`.
-2. **Start from the closest golden template** under `templates/`:
+2. **Start from the closest golden template** (or scaffold in one command via `python3 scripts/scaffold_package.py --list` / `--template <name> --id com.<author>.<slug> --name "<Title>" --out "<dir>"`) under `templates/`:
    - `templates/wallpaper-25d-parallax/` — multi-layer depth parallax + sway + particles
    - `templates/wallpaper-audio-postfx/` — audio-reactive spectrum + spritesheet particles + bloom/colorGrading
    - `templates/wallpaper-puppet-sway/` — 2D Puppet control-point deformation & spring physics
@@ -36,8 +36,12 @@ Pick **one** format based on what the user wants:
 3. **Generate real visual assets + a crisp `preview.png` cover**:
    - Use your image-generation tool or a Python script (Pillow / numpy / procedural SVG-to-PNG / procedural `.obj` generator) to create crisp local assets inside the package's media subfolder, plus a `1280×720` or `640×360` cover image referenced via `"preview": "preview.png"` in `manifest.json`.
    - Keep images `<= 25 MiB`, videos `<= 250 MiB`, custom HLSL `<= 256 KiB`.
-4. **Validate & package into single-file `.wdwall` / `.wdwidget` before delivering**:
-   - **Always run the cross-platform offline precheck + ZIP packager** (works on Windows/macOS/Linux):
+4. **Validate, pack, and optionally preview in one step**:
+   - **Recommended all-in-one helper** (validates, packs into `.wdwall`/`.wdwidget`, and optionally runs native `WhaleDesK.exe --validate-package` + `--render-preview`; never applies without `--apply`):
+     ```bash
+     python3 scripts/install_package.py "<package-dir>" --preview-dir "<preview-dir>"
+     ```
+   - **Or run the cross-platform offline precheck + ZIP packager separately** (works on Windows/macOS/Linux):
      ```bash
      python3 scripts/validate_package.py "<package-dir>"
      python3 scripts/pack_package.py "<package-dir>" --out "<name>.wdwall"   # or <name>.wdwidget
@@ -51,8 +55,10 @@ Pick **one** format based on what the user wants:
      ```
 5. **Deliver & optionally install**:
    - Prefer delivering a **single-file compressed `<name>.wdwall` or `<name>.wdwidget`** (standard ZIP archive containing `manifest.json`, `scene.json`, `assets/`, etc.) so the user can double-click, drag-and-drop into WhaleDesK, share easily, or apply directly.
-   - Or if installing on Windows into WhaleDesK's managed library: extract/place in `%LOCALAPPDATA%\WhaleDesK\WallpaperLibrary\Packages\<id>.wdwall\` (or `DesktopWidgets\Packages\<id>.wdwidget\`) or simply run:
-     ```powershell
+   - Or if installing on Windows into WhaleDesK's managed library (only after explicit user consent!), run:
+     ```bash
+     python3 scripts/install_package.py "<name>.wdwall" --apply
+     # or directly:
      WhaleDesK.exe --set-wallpaper "<name>.wdwall"
      ```
    - Never silently overwrite the user's active desktop without asking!

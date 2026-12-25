@@ -6,7 +6,7 @@
 
 | Skill | 职责 | 何时用 |
 | --- | --- | --- |
-| `whaledesk-creator` | **一站式外部强 Agent 创作总入口**：涵盖 `.wdwall` 壁纸（2D/2.5D/Puppet/粒子/13后处理/视频图层/3D/离线 WebGL2）、`.wdwidget` 数据组件、7 套黄金模板、精品创作手册与零依赖 Python 离线自检/打包脚本（`validate_package.py` / `pack_package.py`） | 推荐外部强 Agent（Claude Code / Codex / Cursor / Antigravity / Cindy）直接安装或复制链接使用 |
+| `whaledesk-creator` | **一站式外部强 Agent 创作总入口**：涵盖 `.wdwall` 壁纸（2D/2.5D/Puppet/粒子/13后处理/视频图层/3D/离线 WebGL2）、`.wdwidget` 数据组件、7 套黄金模板、精品创作手册与零依赖 Python 离线脚本（`scaffold_package.py` / `validate_package.py` / `pack_package.py` / `install_package.py`） | 推荐外部强 Agent（Claude Code / Codex / Cursor / Antigravity / Cindy）直接安装或复制链接使用 |
 | `content-package-basics` | 包契约:manifest / 稳定 ID / Package Root / capability / 参数 / 绑定 | 组合式细粒度调用底座 |
 | `wallpaper-content` | 壁纸领域规则:`.wdwall`、wallpaper profile、载体×运行时选型、click-through 语义、阶段 A–D 渲染能力 | 生成壁纸时 |
 | `widget-content` | 组件领域规则:`.wdwidget`、widget profile、geometry policy、6 项数据能力与桌面层级 | 生成组件时 |
