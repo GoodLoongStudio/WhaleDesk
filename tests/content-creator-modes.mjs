@@ -11,6 +11,7 @@ const creatorHeader = read("src/include/whaledesk/ContentCreatorDialog.h");
 const search = read("src/ui/search/SearchWindow.cpp").replace(/\r\n/g, "\n");
 const searchHeader = read("src/include/whaledesk/SearchWindow.h");
 const bridge = read("src/desktop/control/ContentCreatorBridge.cpp").replace(/\r\n/g, "\n");
+const skillBrowser = read("src/ui/wallpaper/ContentSkillBrowserDialog.cpp");
 const library = read("src/ui/wallpaper/WallpaperLibraryWindowV2.cpp");
 const wallpaperSkill = read("skills/wallpaper-content/SKILL.md");
 const widgetSkill = read("skills/widget-content/SKILL.md");
@@ -20,13 +21,15 @@ assert.match(panel, /PiRuntime& SharedConversationPiRuntime\(\) noexcept[\s\S]*r
 
 assert.match(creatorHeader, /ShowContentCreatorDialog/);
 assert.match(creator, /WhaleDesK.Native.ContentCreatorDialog/);
-assert.match(creator, /AI 制作壁纸/);
-assert.match(creator, /AI 制作组件/);
-assert.match(creator, /content-package-basics/);
-assert.match(creator, /wallpaper-content/);
-assert.match(creator, /widget-content/);
+assert.match(creator, /AI 创作/);
+assert.match(creator, /skill_share::CreatorShareCardText\(\)/);
+assert.match(creator, /skill_share::ExternalAgentPrompt\(\)/);
 assert.match(creator, /content-review/);
-assert.ok(creator.includes('ExecuteNativeToolRaw("content_skill_get"'));
+assert.match(bridge, /content-package-basics/);
+assert.match(bridge, /wallpaper-content/);
+assert.match(bridge, /widget-content/);
+assert.match(bridge, /content-review/);
+assert.ok(skillBrowser.includes('ExecuteNativeToolRaw(') && skillBrowser.includes('"content_skill_get"'));
 assert.ok(creator.includes("SharedConversationPiRuntime()"));
 assert.match(creator, /HWND FindOpenCreatorWindow\(ContentCreatorKind kind\)/,
   "reopening the same creator kind must activate the existing surface instead of stacking hidden windows");
@@ -212,8 +215,7 @@ assert.match(helperProc,
 assert.match(generatedPreview, /SendMessageTimeoutW\(target, WM_COPYDATA[\s\S]*result != 0/,
   "the preview sender must still require a real receiver ACK");
 
-assert.match(library, /✨ AI 制作壁纸/);
-assert.match(library, /✨ AI 制作组件/);
+assert.match(library, /✨ AI 创作/);
 assert.ok(library.includes("place(creatorButton, creatorLeft, S(10), creatorW, S(38))"));
 
 for (const skill of ["content-package-basics", "wallpaper-content", "content-review"]) {
@@ -222,8 +224,8 @@ for (const skill of ["content-package-basics", "wallpaper-content", "content-rev
 for (const skill of ["content-package-basics", "widget-content", "content-review"]) {
   assert.ok(bridge.includes(skill), `widget creator prompt must require ${skill}`);
 }
-assert.ok(bridge.includes(".mdwall"), "wallpaper creator must be preview-first .mdwall");
-assert.ok(bridge.includes(".mdwidget"), "widget creator must be preview-first .mdwidget");
+assert.ok(bridge.includes(".wdwall"), "wallpaper creator must be preview-first .wdwall");
+assert.ok(bridge.includes(".wdwidget"), "widget creator must be preview-first .wdwidget");
 
 assert.match(wallpaperSkill, /^name: wallpaper-content$/m);
 assert.match(widgetSkill, /^name: widget-content$/m);
