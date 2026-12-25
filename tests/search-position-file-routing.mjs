@@ -34,10 +34,11 @@ assert.ok(
   "temporary service/pipe startup delay must not make the file-search feature disappear from the UI",
 );
 assert.ok(
+  goz.includes('constexpr wchar_t kServiceName[] = L"whaledesk-index";') &&
   goz.includes("OpenServiceW(") &&
-  goz.includes('manager, L"goz", SERVICE_QUERY_STATUS | SERVICE_START') &&
+  goz.includes("manager, kServiceName, SERVICE_QUERY_STATUS | SERVICE_START") &&
   goz.includes("StartServiceW(service, 0, nullptr)"),
-  "file search must attempt to recover the installed goz service on demand",
+  "file search must attempt to recover the installed whaledesk-index service on demand",
 );
 // 钉不变量,不钉拼写:`EnsurePipeAvailable` 现在多一个出参(把这一轮恢复实际
 // 发生了什么交出来给界面说),所以照抄旧的 `EnsurePipeAvailable(2000)` 会在一次

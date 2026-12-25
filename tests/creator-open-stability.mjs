@@ -86,4 +86,14 @@ const createControls = creator.slice(
 );
 assert.doesNotMatch(createControls, /PopulateApiProfiles\(\);/);
 assert.doesNotMatch(createControls, /InitializeConversation\(\);/);
-assert.doesNotMatch(createControls, /LoadSkill\(\);/);
+// fa2844b6 converted LoadSkill() from disk/tool I/O into a pure in-memory share card,
+// so calling it during CreateControls() is cheap as long as it never performs I/O.
+const loadSkillAt = creator.indexOf("void LoadSkill() const");
+assert.notStrictEqual(loadSkillAt, -1, "LoadSkill() must remain defined");
+const copySkillAt = creator.indexOf("void CopySkillToClipboard(", loadSkillAt);
+assert.ok(copySkillAt > loadSkillAt, "LoadSkill() must precede CopySkillToClipboard()");
+const loadSkillBody = creator.slice(loadSkillAt, copySkillAt);
+assert.match(loadSkillBody, /skill_share::CreatorShareCardText\(\)/,
+  "LoadSkill() in CreateControls() must stay backed by the in-memory share card");
+assert.doesNotMatch(loadSkillBody, /ExecuteNativeTool|content_skill_get|std::ifstream|CreateProcessW/,
+  "LoadSkill() must not perform disk, tool, or process I/O while CreateControls() calls it");
