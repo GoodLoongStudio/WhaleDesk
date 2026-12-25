@@ -469,9 +469,9 @@ void WallpaperLibraryWindow::Impl::PaintGrid(HWND grid, bool widgets) {
         // stopped being pedantic.
         std::wstring empty;
         if (widgets) {
-            empty = L"还没有小组件。点右下角「新建桌面小组件」选择类型。";
+            empty = L"还没有小组件。点右下角「＋ 新建小组件」或直接拖入 .wdwidget 文件即可添加。";
         } else if (!library || library->Items().empty()) {
-            empty = L"桌面库为空。使用右上角“添加”导入壁纸。";
+            empty = L"桌面库为空。点右上角「＋ 添加」导入图片、视频或 .wdwall 壁纸包，也可以直接把文件拖进窗口。";
         } else if (WindowText(search).empty()) {
             empty = wallpaperFilterIndex > 0
                 ? L"当前筛选下没有壁纸。点「全部」查看库里的所有壁纸。"

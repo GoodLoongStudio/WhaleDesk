@@ -1,4 +1,5 @@
 #include "whaledesk/ContentPackageManagerDialog.h"
+#include "whaledesk/ContentSkillBrowserDialog.h"
 #include "whaledesk/DesktopControlService.h"
 #include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackageManager.h"
@@ -35,6 +36,7 @@ constexpr UINT_PTR kSubclassId = 0x4D435055; // "MCPU"
 
 constexpr int kAddId = 6102;
 constexpr int kSearchId = 6101;
+constexpr int kWidgetGridId = 6121;
 constexpr int kWidgetCreateId = 6140;
 constexpr int kWidgetRefreshId = 6143;
 
@@ -44,10 +46,22 @@ constexpr UINT kMenuWidgetGlassClock = 6220;
 constexpr UINT kMenuWidgetTodayTasks = 6221;
 constexpr UINT kMenuWidgetWeatherGlass = 6222;
 constexpr UINT kMenuWidgetAuto = 6223;
+constexpr UINT kMenuWidgetCalendar = 6224;
+constexpr UINT kMenuWidgetBattery = 6225;
+constexpr UINT kMenuWidgetSystem = 6226;
+constexpr UINT kMenuWidgetPet = 6227;
+constexpr UINT kMenuWidgetMusic = 6228;
+constexpr UINT kMenuWidgetStock = 6229;
+constexpr UINT kMenuWidgetWeb = 6240;
+constexpr UINT kMenuWidgetVideo = 6241;
 constexpr UINT kMenuInstallWallpaperPackage = 6290;
 constexpr UINT kMenuInstallWidgetPackage = 6291;
 constexpr UINT kMenuManageWallpaperPackages = 6292;
 constexpr UINT kMenuManageWidgetPackages = 6293;
+constexpr UINT kMenuInstallWallpaperFolder = 6294;
+constexpr UINT kMenuInstallWidgetFolder = 6295;
+constexpr UINT kMenuOpenWallpaperSkillBrowser = 6296;
+constexpr UINT kMenuOpenWidgetSkillBrowser = 6297;
 
 HHOOK g_cbtHook{};
 
@@ -81,10 +95,10 @@ bool HasCanonicalContentIdentity(const content::ManagedContentPackageInfo& packa
 
 bool IsPackagePath(const fs::path& path, content::ContentKind* kind = nullptr) {
     std::error_code ec;
-    const bool validShape =
-        fs::is_directory(path, ec) ||
-        (!ec && content::WhaleContentArchive::IsZipArchiveFile(path));
-    if (!validShape || ec) return false;
+    const bool isDir = fs::is_directory(path, ec) && !ec;
+    ec.clear();
+    const bool validShape = isDir || content::WhaleContentArchive::IsZipArchiveFile(path);
+    if (!validShape) return false;
     const std::wstring extension = path.extension().wstring();
     if (content::WhaleContentArchive::IsWallpaperExtension(extension)) {
         if (kind) *kind = content::ContentKind::Wallpaper;
@@ -94,7 +108,44 @@ bool IsPackagePath(const fs::path& path, content::ContentKind* kind = nullptr) {
         if (kind) *kind = content::ContentKind::Widget;
         return true;
     }
+    if (isDir && fs::is_regular_file(path / L"manifest.json", ec) && !ec) {
+        content::ManagedContentPackageInfo inspected;
+        std::wstring ignored;
+        if (content::WhaleContentPackageManager::Inspect(path, &inspected, &ignored)) {
+            if (kind) *kind = inspected.kind;
+            return true;
+        }
+    }
     return false;
+}
+
+std::optional<fs::path> PickPackageFolder(HWND owner, content::ContentKind kind) {
+    ComPtr<IFileOpenDialog> dialog;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(dialog.GetAddressOf())))) {
+        return std::nullopt;
+    }
+    DWORD options = 0;
+    if (FAILED(dialog->GetOptions(&options))) return std::nullopt;
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dialog->SetTitle(kind == content::ContentKind::Widget
+                         ? L"选择包含 manifest.json 的小组件目录"
+                         : L"选择包含 manifest.json 的壁纸包目录");
+    if (FAILED(dialog->Show(owner))) return std::nullopt;
+    ComPtr<IShellItem> item;
+    if (FAILED(dialog->GetResult(item.GetAddressOf())) || !item) return std::nullopt;
+    PWSTR rawPath = nullptr;
+    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath)) || !rawPath) return std::nullopt;
+    const fs::path selected(rawPath);
+    CoTaskMemFree(rawPath);
+    std::error_code ec;
+    if (!fs::is_regular_file(selected / L"manifest.json", ec) || ec) {
+        MessageBoxW(owner,
+                    L"所选目录内没有找到 manifest.json。\r\n请选择 AI 创作输出的完整内容包目录（或打包后的 .wdwall / .wdwidget 文件）。",
+                    L"WhaleDesK 内容包", MB_OK | MB_ICONWARNING);
+        return std::nullopt;
+    }
+    return selected;
 }
 
 std::optional<fs::path> PickPackageFile(HWND owner, content::ContentKind kind) {
@@ -323,12 +374,12 @@ void InstallPackage(HWND owner, const fs::path& path, content::ContentKind expec
                << L"作者：" << (inspected.author.empty() ? L"(未知)" : inspected.author) << L"\n"
                << L"版本：" << (inspected.version.empty() ? L"(未声明)" : inspected.version) << L"\n";
     }
-    prompt << L"ID：" << inspected.source << L"\n"
+    prompt << L"标识：" << inspected.source << L"\n"
            << L"类型：" << KindLabel(inspected.kind) << L"\n"
-           << L"Runtime：" << RuntimeLabel(inspected.runtime) << L"\n\n"
+           << L"引擎：" << RuntimeLabel(inspected.runtime) << L"\n\n"
            << (replacing
-                   ? L"同 ID 的桌面引用不会改变，替换后继续使用 content:<id>。"
-                   : L"安装后原下载目录可以移动或删除，WhaleDesK 使用托管副本。")
+                   ? L"更新后保留原有桌面位置与引用，并立即刷新内容。"
+                   : L"安装后原下载文件可以移动或删除，WhaleDesK 会保存本地副本。")
            << L"\n\n继续吗？";
 
     if (MessageBoxW(owner, prompt.str().c_str(), L"WhaleDesK 内容包",
@@ -418,38 +469,63 @@ UINT TrackMenuAtControl(HWND owner, int controlId, HMENU menu) {
 
 void ShowWallpaperAddMenu(HWND owner) {
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, kMenuInstallWallpaperPackage, L"安装 .wdwall 主题包…");
-    AppendMenuW(menu, MF_STRING, kMenuManageWallpaperPackages, L"管理壁纸主题包…");
+    AppendMenuW(menu, MF_STRING, kMenuImportFile, L"从图片 / 视频 / HTML 导入…");
+    AppendMenuW(menu, MF_STRING, kMenuImportWeb, L"添加在线 / 本地 Web 壁纸…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuImportFile, L"从普通文件导入…");
-    AppendMenuW(menu, MF_STRING, kMenuImportWeb, L"添加 HTTPS Web 地址…");
+    AppendMenuW(menu, MF_STRING, kMenuInstallWallpaperPackage, L"安装 .wdwall 壁纸包…");
+    AppendMenuW(menu, MF_STRING, kMenuInstallWallpaperFolder, L"从文件夹导入壁纸包…");
+    AppendMenuW(menu, MF_STRING, kMenuManageWallpaperPackages, L"管理已安装壁纸包…");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kMenuOpenWallpaperSkillBrowser, L"外部 AI 创作 Skill…");
     const UINT command = TrackMenuAtControl(owner, kAddId, menu);
     DestroyMenu(menu);
     if (command == kMenuInstallWallpaperPackage) {
         InstallFromPicker(owner, content::ContentKind::Wallpaper);
+    } else if (command == kMenuInstallWallpaperFolder) {
+        if (const auto folder = PickPackageFolder(owner, content::ContentKind::Wallpaper))
+            InstallPackage(owner, *folder, content::ContentKind::Wallpaper);
     } else if (command == kMenuManageWallpaperPackages) {
         ManagePackages(owner, content::ContentKind::Wallpaper);
+    } else if (command == kMenuOpenWallpaperSkillBrowser) {
+        ShowContentSkillBrowserDialog(GetModuleHandleW(nullptr), owner, ContentSkillBrowserDomain::Wallpaper);
     } else if (command != 0) {
         SendMessageW(owner, WM_COMMAND, MAKEWPARAM(command, 0), 0);
     }
 }
 
-void ShowWidgetCreateMenu(HWND owner) {
+void ShowWidgetCreateMenu(HWND owner, int anchorControlId = kWidgetCreateId) {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, kMenuWidgetGlassClock, L"玻璃时钟");
-    AppendMenuW(menu, MF_STRING, kMenuWidgetTodayTasks, L"今日待办");
     AppendMenuW(menu, MF_STRING, kMenuWidgetWeatherGlass, L"玻璃天气");
+    AppendMenuW(menu, MF_STRING, kMenuWidgetTodayTasks, L"今日待办");
+    AppendMenuW(menu, MF_STRING, kMenuWidgetCalendar, L"月历");
+    AppendMenuW(menu, MF_STRING, kMenuWidgetMusic, L"音乐播放");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuInstallWidgetPackage, L"安装 .wdwidget 内容包…");
-    AppendMenuW(menu, MF_STRING, kMenuManageWidgetPackages, L"管理小组件内容包…");
+    AppendMenuW(menu, MF_STRING, kMenuWidgetSystem, L"系统监控");
+    AppendMenuW(menu, MF_STRING, kMenuWidgetBattery, L"电池状态");
+    AppendMenuW(menu, MF_STRING, kMenuWidgetStock, L"股票行情");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kMenuWidgetPet, L"桌面宠物");
+    AppendMenuW(menu, MF_STRING, kMenuWidgetWeb, L"网页卡片");
+    AppendMenuW(menu, MF_STRING, kMenuWidgetVideo, L"视频卡片");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kMenuInstallWidgetPackage, L"安装 .wdwidget 小组件包…");
+    AppendMenuW(menu, MF_STRING, kMenuInstallWidgetFolder, L"从文件夹导入小组件包…");
+    AppendMenuW(menu, MF_STRING, kMenuManageWidgetPackages, L"管理已安装小组件包…");
+    AppendMenuW(menu, MF_STRING, kMenuOpenWidgetSkillBrowser, L"外部 AI 创作 Skill…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuWidgetAuto, L"自动轮换下一个");
-    const UINT command = TrackMenuAtControl(owner, kWidgetCreateId, menu);
+    const UINT command = TrackMenuAtControl(owner, anchorControlId, menu);
     DestroyMenu(menu);
     if (command == kMenuInstallWidgetPackage) {
         InstallFromPicker(owner, content::ContentKind::Widget);
+    } else if (command == kMenuInstallWidgetFolder) {
+        if (const auto folder = PickPackageFolder(owner, content::ContentKind::Widget))
+            InstallPackage(owner, *folder, content::ContentKind::Widget);
     } else if (command == kMenuManageWidgetPackages) {
         ManagePackages(owner, content::ContentKind::Widget);
+    } else if (command == kMenuOpenWidgetSkillBrowser) {
+        ShowContentSkillBrowserDialog(GetModuleHandleW(nullptr), owner, ContentSkillBrowserDomain::Widget);
     } else if (command != 0) {
         SendMessageW(owner, WM_COMMAND, MAKEWPARAM(command, 0), 0);
     }
@@ -462,11 +538,13 @@ LRESULT CALLBACK LibrarySubclassProc(
         const int id = LOWORD(wParam);
         const int notification = HIWORD(wParam);
         if (id == kAddId && notification == BN_CLICKED) {
-            ShowWallpaperAddMenu(hwnd);
+            const bool onWidgetsPage = IsWindowVisible(GetDlgItem(hwnd, kWidgetGridId)) != FALSE;
+            if (onWidgetsPage) ShowWidgetCreateMenu(hwnd, kAddId);
+            else ShowWallpaperAddMenu(hwnd);
             return 0;
         }
         if (id == kWidgetCreateId && notification == BN_CLICKED) {
-            ShowWidgetCreateMenu(hwnd);
+            ShowWidgetCreateMenu(hwnd, kWidgetCreateId);
             return 0;
         }
     } else if (message == WM_DROPFILES) {

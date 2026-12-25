@@ -119,16 +119,37 @@ void WallpaperLibraryWindow::Impl::OpenLogs() {
 
 void WallpaperLibraryWindow::Impl::OpenCreator() {
     if (page == Page::AI) return;
+    const auto kind = page == Page::Widgets
+        ? whaledesk::creator::ContentCreatorKind::Widget
+        : whaledesk::creator::ContentCreatorKind::Wallpaper;
     std::wstring error;
-    if (!whaledesk::creator::OpenConversation(
-            whaledesk::creator::ContentCreatorKind::Wallpaper, window, &error)) {
+    if (!whaledesk::creator::OpenConversation(kind, window, &error)) {
         MessageBoxW(
             window,
             error.empty() ? L"无法打开 AI 创作窗口。" : error.c_str(),
             L"鲸鱼 AI", MB_OK | MB_ICONERROR);
         return;
     }
-    SetStatus(L"已打开 AI 创作窗口。");
+    SetStatus(kind == whaledesk::creator::ContentCreatorKind::Widget
+                  ? L"已打开小组件 AI 创作窗口。"
+                  : L"已打开壁纸 AI 创作窗口。");
+}
+
+void WallpaperLibraryWindow::Impl::OpenPerformanceSettings() {
+    if (NotifyWallpaperShowAdvancedSettings()) {
+        SetStatus(L"已打开性能与节能设置（可调整游戏暂停、帧率上限与多屏布局）。");
+        return;
+    }
+    SetStatus(L"正在等待壁纸运行时就绪，请稍后再试。");
+    MessageBeep(MB_ICONWARNING);
+}
+
+void WallpaperLibraryWindow::Impl::OpenSkillBrowser() {
+    const auto domain = page == Page::Widgets
+        ? ContentSkillBrowserDomain::Widget
+        : ContentSkillBrowserDomain::Wallpaper;
+    ShowContentSkillBrowserDialog(instance, window, domain);
+    SetStatus(L"已打开外部 AI 创作 Skill 指南。");
 }
 
 void WallpaperLibraryWindow::Impl::ReportSkippedLibraryRows() {

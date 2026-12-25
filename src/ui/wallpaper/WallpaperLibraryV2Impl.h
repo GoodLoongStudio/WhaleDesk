@@ -6,6 +6,7 @@
 #include "whaledesk/ContentCreatorBridge.h"
 #include "whaledesk/LibraryFilterChipLayout.h"
 #include "whaledesk/ContentWidgetSettingsDialog.h"
+#include "whaledesk/ContentSkillBrowserDialog.h"
 #include "whaledesk/NativeWidgetSettingsDialog.h"
 #include "whaledesk/WhaleWebParameterDialog.h"
 #include "whaledesk/WidgetSettings.h"
@@ -81,6 +82,8 @@ constexpr int kWebCancelId = 6152;
 constexpr int kWallpaperToggleId = 6160;
 constexpr int kOpenLogsId = 6170;
 constexpr int kCreatorId = 6171;
+constexpr int kPerformanceSettingsId = 6172;
+constexpr int kSkillBrowserId = 6173;
 constexpr int kWallpaperFilterBaseId = 6180;
 constexpr int kWallpaperFilterCount = 10;
 constexpr int kWidgetFilterBaseId = 6190;
@@ -199,7 +202,7 @@ inline std::wstring DescriptionFor(const WallpaperLibraryItem& item) {
     if (item.kind == LibraryWallpaperKind::Scene) {
         if (const auto* definition = FindBuiltinWallpaper(item.id))
             return std::wstring(definition->description);
-        return L"原生 Scene";
+        return L"动态场景壁纸";
     }
     if (item.kind == LibraryWallpaperKind::Video) return L"视频壁纸";
     if (item.kind == LibraryWallpaperKind::Web) return L"Web 壁纸";
@@ -332,6 +335,8 @@ struct WallpaperLibraryWindow::Impl {
     HWND wallpaperToggleButton{};
     HWND logsButton{};
     HWND creatorButton{};
+    HWND performanceSettingsButton{};
+    HWND skillBrowserButton{};
     std::array<HWND, kWallpaperFilterCount> wallpaperFilters{};
     std::array<HWND, kWidgetFilterCount> widgetFilters{};
 
@@ -397,6 +402,8 @@ struct WallpaperLibraryWindow::Impl {
     void ToggleWallpaper();
     void OpenLogs();
     void OpenCreator();
+    void OpenPerformanceSettings();
+    void OpenSkillBrowser();
     void ReportSkippedLibraryRows();
     void RefreshWallpapers();
     void LoadWidgetList();

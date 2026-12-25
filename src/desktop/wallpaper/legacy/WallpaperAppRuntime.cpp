@@ -889,6 +889,10 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
         whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kShowSettings，显示设置中心");
         ShowSettings();
         return 0;
+    case kShowAdvancedSettings:
+        whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kShowAdvancedSettings，显示性能与高级设置");
+        ShowAdvancedSettings();
+        return 0;
     case kSetEnabled:
         whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kSetEnabled: " + std::wstring(wParam != 0 ? L"启用" : L"停用"));
         SetEnabled(wParam != 0);

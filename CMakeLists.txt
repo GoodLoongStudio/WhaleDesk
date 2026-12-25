@@ -97,3 +97,9 @@ install(DIRECTORY
     DESTINATION "skills"
     FILES_MATCHING PATTERN "*.md"
 )
+install(DIRECTORY
+    "${CMAKE_SOURCE_DIR}/skills/whaledesk-creator/"
+    DESTINATION "skills/whaledesk-creator"
+    PATTERN "__pycache__" EXCLUDE
+    PATTERN "*.pyc" EXCLUDE
+)

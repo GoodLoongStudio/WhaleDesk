@@ -12,6 +12,13 @@ inline constexpr wchar_t kWallpaperHostWindowClass[] = L"WhaleDesK.Native.Wallpa
 inline constexpr wchar_t kWebWallpaperRuntimeWakeEvent[] = L"Local\\WhaleDesK.WebWallpaperRuntime.Wake.v1";
 inline constexpr UINT kWallpaperSetEnabledMessage = WM_APP + 83;
 inline constexpr UINT kWallpaperReloadMessage = WM_APP + 84;
+inline constexpr UINT kWallpaperShowAdvancedSettingsMessage = WM_APP + 87;
+
+inline bool NotifyWallpaperShowAdvancedSettings() {
+    const HWND control = FindWindowW(kWallpaperControlWindowClass, nullptr);
+    if (!control || !IsWindow(control)) return false;
+    return PostMessageW(control, kWallpaperShowAdvancedSettingsMessage, 0, 0) != FALSE;
+}
 
 inline void NotifyWebWallpaperRuntimeWake() {
     const HANDLE wakeEvent = OpenEventW(EVENT_MODIFY_STATE, FALSE, kWebWallpaperRuntimeWakeEvent);

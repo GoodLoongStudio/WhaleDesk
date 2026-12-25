@@ -296,6 +296,7 @@ constexpr UINT kShowSettings = WM_APP + 81;
 constexpr UINT kTrayMessage = WM_APP + 82;
 constexpr UINT kSetEnabled = whaledesk::wallpaper::kWallpaperSetEnabledMessage;
 constexpr UINT kReloadConfig = whaledesk::wallpaper::kWallpaperReloadMessage;
+constexpr UINT kShowAdvancedSettings = whaledesk::wallpaper::kWallpaperShowAdvancedSettingsMessage;
 constexpr UINT_PTR kRenderTimer = 1;
 constexpr UINT kTrayId = 1;
 constexpr int kSceneComboId = 4101;

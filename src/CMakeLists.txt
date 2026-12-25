@@ -734,6 +734,7 @@ endif()
 # harness EXE —— 后者只链 harness core,这也是上面那个 LNK2019 的来处。
 target_link_libraries(WhaleDesKCore PUBLIC WhaleDesKLockOwnership)
 target_link_libraries(WhaleDesKHarnessCore PUBLIC WhaleDesKLockOwnership)
+target_link_libraries(WhaleDesKIndex PRIVATE kernel32)
 target_link_libraries(WhaleDesKIndexd PRIVATE advapi32)
 target_link_libraries(WhaleDesK PRIVATE
     WhaleDesKCore

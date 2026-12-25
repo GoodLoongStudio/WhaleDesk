@@ -5,8 +5,11 @@
 #include "whaledesk/NativeTools.h"
 #include "whaledesk/NativeUiScale.h"
 
+#include <shellapi.h>
+
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <string>
 
 namespace whaledesk::wallpaper {
@@ -19,6 +22,7 @@ constexpr int kCloseId = 7603;
 constexpr int kCopyPromptId = 7604;
 constexpr int kCopyInstallId = 7605;
 constexpr int kCopyCurrentId = 7606;
+constexpr int kOpenSkillFolderId = 7607;
 
 HMENU ControlId(int id) {
     return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id));
@@ -53,6 +57,7 @@ struct DialogState {
     HWND copyPromptButton{};
     HWND copyInstallButton{};
     HWND copyCurrentButton{};
+    HWND openFolderButton{};
     HWND aiButton{};
     HWND closeButton{};
     HFONT font{};
@@ -91,7 +96,7 @@ struct DialogState {
         if (heading && headingFont)
             SendMessageW(heading, WM_SETFONT, reinterpret_cast<WPARAM>(headingFont), TRUE);
         for (HWND child : {note, list, content, copyPromptButton, copyInstallButton,
-                           copyCurrentButton, aiButton, closeButton})
+                           copyCurrentButton, openFolderButton, aiButton, closeButton})
             if (child && font)
                 SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         if (list)
@@ -137,18 +142,21 @@ struct DialogState {
               w - margin * 2 - listW - gap, bodyH);
 
         const int btnGap = S(8);
-        const int copyPromptW = S(160);
-        const int copyInstallW = S(128);
-        const int copyCurrentW = S(128);
-        const int aiW = S(156);
-        const int closeW = S(86);
+        const int copyPromptW = S(148);
+        const int copyInstallW = S(116);
+        const int copyCurrentW = S(116);
+        const int openFolderW = S(128);
+        const int aiW = S(124);
+        const int closeW = S(76);
         int x = margin;
         place(copyPromptButton, x, footerTop, copyPromptW, footerH);
         x += copyPromptW + btnGap;
         place(copyInstallButton, x, footerTop, copyInstallW, footerH);
         x += copyInstallW + btnGap;
         place(copyCurrentButton, x, footerTop, copyCurrentW, footerH);
-        place(aiButton, std::max(x + copyCurrentW + btnGap, w - margin - closeW - btnGap - aiW),
+        x += copyCurrentW + btnGap;
+        place(openFolderButton, x, footerTop, openFolderW, footerH);
+        place(aiButton, std::max(x + openFolderW + btnGap, w - margin - closeW - btnGap - aiW),
               footerTop, aiW, footerH);
         place(closeButton, w - margin - closeW, footerTop, closeW, footerH);
     }
@@ -236,6 +244,10 @@ struct DialogState {
             0, L"BUTTON", L"复制当前内容",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
             0, 0, 10, 10, window, ControlId(kCopyCurrentId), instance, nullptr);
+        openFolderButton = CreateWindowExW(
+            0, L"BUTTON", L"打开 Skill 目录",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            0, 0, 10, 10, window, ControlId(kOpenSkillFolderId), instance, nullptr);
         aiButton = CreateWindowExW(
             0, L"BUTTON",
             L"✨ AI 创作",
@@ -247,7 +259,7 @@ struct DialogState {
             0, 0, 10, 10, window, ControlId(kCloseId), instance, nullptr);
 
         if (!heading || !note || !list || !content || !copyPromptButton ||
-            !copyInstallButton || !copyCurrentButton || !aiButton || !closeButton)
+            !copyInstallButton || !copyCurrentButton || !openFolderButton || !aiButton || !closeButton)
             return false;
 
         for (const auto& item : Skills())
@@ -325,6 +337,25 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         }
         if (id == kCopyCurrentId && notification == BN_CLICKED) {
             state->CopyCurrentContent();
+            return 0;
+        }
+        if (id == kOpenSkillFolderId && notification == BN_CLICKED) {
+            const std::wstring dir = skill_share::LocalSkillDirectoryHint();
+            std::error_code ec;
+            if (!std::filesystem::is_directory(dir, ec) || ec) {
+                if (state->note) {
+                    SetWindowTextW(state->note, (L"未找到本机 Skill 目录：" + dir).c_str());
+                }
+                return 0;
+            }
+            const auto opened = reinterpret_cast<INT_PTR>(
+                ShellExecuteW(hwnd, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+            if (state->note) {
+                SetWindowTextW(state->note,
+                               opened > 32
+                                   ? L"✓ 已打开本机 Skill 目录（含 SKILL.md、模板与校验/打包脚本）。"
+                                   : L"无法打开 Skill 目录，请手动前往安装目录下的 skills\\whaledesk-creator。");
+            }
             return 0;
         }
         if (id == kAiId && notification == BN_CLICKED) {

@@ -597,9 +597,11 @@ bool WallpaperLibrary::DiscoverPackages(std::wstring* error) {
             canonical.manifest.kind == content::ContentKind::Wallpaper) {
             LibraryWallpaperKind canonicalKind = LibraryWallpaperKind::Unknown;
             fs::path source;
+            std::optional<content::SceneRuntimeDefinition> sceneRuntime;
             if (canonical.manifest.runtime == content::ContentRuntimeKind::Scene) {
                 content::SceneRuntimeDefinition runtime;
                 if (!content::WhaleSceneSerializer::DeserializePackage(canonical, &runtime, &canonicalError)) continue;
+                sceneRuntime = std::move(runtime);
                 canonicalKind = LibraryWallpaperKind::Scene;
                 source = NormalizedAbsolute(entry.path());
             } else if (canonical.manifest.runtime == content::ContentRuntimeKind::Web) {
@@ -629,12 +631,33 @@ bool WallpaperLibrary::DiscoverPackages(std::wstring* error) {
             item.source = source;
             item.managedCopy = true;
             item.thumbnail.clear();
-            if (!canonical.manifest.preview.empty()) {
+            auto trySetThumbnail = [&](const fs::path& relative) {
+                if (relative.empty() || !item.thumbnail.empty()) return;
                 fs::path preview;
                 std::wstring previewError;
-                if (content::WhaleContentPackage::ResolvePackagePath(canonical.root, canonical.manifest.preview, &preview, &previewError) &&
-                    fs::is_regular_file(preview, ec)) item.thumbnail = preview;
+                if (content::WhaleContentPackage::ResolvePackagePath(canonical.root, relative, &preview, &previewError) &&
+                    fs::is_regular_file(preview, ec)) {
+                    item.thumbnail = preview;
+                }
                 ec.clear();
+            };
+            trySetThumbnail(canonical.manifest.preview);
+            if (item.thumbnail.empty()) {
+                for (const wchar_t* probe : {
+                         L"preview.png", L"preview.jpg", L"preview.jpeg", L"preview.webp",
+                         L"cover.png", L"cover.jpg",
+                         L"assets/background.jpg", L"assets/background.png", L"assets/background.webp",
+                         L"background.jpg", L"background.png"}) {
+                    trySetThumbnail(probe);
+                    if (!item.thumbnail.empty()) break;
+                }
+            }
+            if (item.thumbnail.empty() && sceneRuntime) {
+                for (const auto& asset : sceneRuntime->scene.assets) {
+                    if (asset.type != content::AssetType::Image || asset.source.empty()) continue;
+                    trySetThumbnail(asset.source);
+                    if (!item.thumbnail.empty()) break;
+                }
             }
             if (!SaveItem(item, error)) return false;
             if (stableIndex) items_[*stableIndex] = item;

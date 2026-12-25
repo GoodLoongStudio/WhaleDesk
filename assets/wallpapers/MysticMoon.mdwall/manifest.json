@@ -9,6 +9,7 @@
   "runtime": "scene",
   "type": "scene",
   "entry": "scene.json",
+  "preview": "assets/background.jpg",
   "provenance": "builtin-whaledesk",
   "fps_cap": 30,
   "audio": false,

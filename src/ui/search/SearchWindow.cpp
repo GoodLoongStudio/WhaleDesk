@@ -22,6 +22,7 @@
 #include "whaledesk/WhaleDesktopBandDiscovery.h"
 #include "whaledesk/WhaleSearchIsolationPolicy.h"
 #include "whaledesk/WallpaperPerformancePolicy.h"
+#include "whaledesk/WallpaperRuntimeControl.h"
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/SettingsCenterWindow.h"
 #include "whaledesk/StartupManager.h"
@@ -89,6 +90,8 @@ constexpr UINT kTrayShow = 5101;
 constexpr UINT kTraySettings = 5102;
 constexpr UINT kTrayExit = 5103;
 constexpr UINT kTrayStartupSettings = 5104;
+constexpr UINT kTrayToggleWallpaper = 5105;
+constexpr UINT kTrayPerformance = 5106;
 
 bool IsLaunchable(ResultKind kind) {
     return kind == ResultKind::App || kind == ResultKind::File || kind == ResultKind::Folder;
@@ -794,7 +797,7 @@ void SearchWindow::ApplyExplorerWallpaper(const std::wstring& path) {
     const fs::path inputPath(path);
     std::error_code ec;
     const bool looksLikePackage =
-        content::WhaleContentArchive::IsWallpaperExtension(inputPath.extension().wstring()) ||
+        content::WhaleContentArchive::IsPackageExtension(inputPath.extension().wstring()) ||
         (fs::is_directory(inputPath, ec) && !ec);
     desktop::DesktopControlService control;
 
@@ -804,13 +807,63 @@ void SearchWindow::ApplyExplorerWallpaper(const std::wstring& path) {
         if (!inspectRes.success) {
             log::Error(L"ExplorerWallpaper", inspectRes.message);
             MessageBoxW(hwnd_,
-                        inspectRes.message.empty() ? L"无法识别该壁纸包。" : inspectRes.message.c_str(),
+                        inspectRes.message.empty() ? L"无法识别该内容包。" : inspectRes.message.c_str(),
                         L"鲸鱼", MB_OK | MB_ICONERROR);
             return;
         }
+        if (inspected.kind == content::ContentKind::Widget) {
+            content::ManagedContentPackageInfo targetPackage = inspected;
+            bool replaced = false;
+            if (inspected.origin != content::ManagedContentPackageOrigin::BuiltIn) {
+                content::ContentPackageInstallResult installed;
+                content::ContentPackageInstallOptions options;
+                options.replaceExisting = true;
+                const auto installRes = control.InstallContentPackage(inputPath, &installed, options);
+                if (!installRes.success) {
+                    log::Error(L"ExplorerWallpaper", installRes.message);
+                    MessageBoxW(hwnd_,
+                                installRes.message.empty() ? L"小组件包安装失败。" : installRes.message.c_str(),
+                                L"鲸鱼", MB_OK | MB_ICONERROR);
+                    return;
+                }
+                targetPackage = installed.package;
+                replaced = installed.replacedExisting;
+            }
+            if (!replaced) {
+                desktop::ContentWidgetCreateRequest request;
+                request.definitionId.assign(targetPackage.id.begin(), targetPackage.id.end());
+                request.title = targetPackage.name;
+                const auto topology = wallpaper::QueryMonitorTopology();
+                for (const auto& monitor : topology.monitors) {
+                    if (monitor.primary) {
+                        request.monitorId = wallpaper::StableMonitorKey(monitor);
+                        break;
+                    }
+                }
+                if (request.monitorId.empty() && !topology.monitors.empty()) {
+                    request.monitorId = wallpaper::StableMonitorKey(topology.monitors.front());
+                }
+                wallpaper::DesktopWidget created;
+                const auto createRes = control.CreateContentWidget(request, &created);
+                if (!createRes.success) {
+                    log::Error(L"ExplorerWallpaper", createRes.message);
+                    MessageBoxW(hwnd_,
+                                (L"小组件包已安装，但添加到桌面失败：\r\n" +
+                                 (createRes.message.empty() ? std::wstring(L"请打开组件库手动添加。") : createRes.message)).c_str(),
+                                L"鲸鱼", MB_OK | MB_ICONWARNING);
+                    return;
+                }
+            }
+            log::Info(L"ExplorerWallpaper", L"已从资源管理器安装小组件包: " + targetPackage.name);
+            MessageBoxW(hwnd_,
+                        (std::wstring(replaced ? L"小组件已更新并刷新：" : L"已安装并添加到桌面：") +
+                         targetPackage.name +
+                         L"\r\n\r\n在桌面可直接拖动位置（按住 Alt 取消磁吸），双击或右键调整参数。").c_str(),
+                        L"鲸鱼", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
         if (inspected.kind != content::ContentKind::Wallpaper) {
-            MessageBoxW(hwnd_, L"该内容包不是壁纸包（例如可能是小组件 .wdwidget）。",
-                        L"鲸鱼", MB_OK | MB_ICONWARNING);
+            MessageBoxW(hwnd_, L"无法识别的内容包类型。", L"鲸鱼", MB_OK | MB_ICONWARNING);
             return;
         }
 
@@ -1346,10 +1399,17 @@ void SearchWindow::HandleTray(UINT mouseMessage) {
     }
     if (mouseMessage != WM_RBUTTONUP && mouseMessage != WM_CONTEXTMENU) return;
 
+    desktop::DesktopControlService control;
+    desktop::DesktopState desktopState{};
+    const bool wallpaperEnabled = control.GetState(&desktopState).success ? desktopState.enabled : true;
+
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
     AppendMenuW(menu, MF_STRING, kTrayShow, L"显示搜索");
-    AppendMenuW(menu, MF_STRING, kTraySettings, L"设置");
+    AppendMenuW(menu, MF_STRING, kTraySettings, L"壁纸与组件库");
+    AppendMenuW(menu, MF_STRING, kTrayPerformance, L"性能与节能设置");
+    AppendMenuW(menu, MF_STRING, kTrayToggleWallpaper,
+                wallpaperEnabled ? L"暂停动态壁纸" : L"恢复动态壁纸");
     AppendMenuW(menu, MF_STRING, kTrayStartupSettings, L"开机启动设置");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kTrayExit, L"退出鲸鱼");
@@ -1364,7 +1424,25 @@ void SearchWindow::HandleTray(UINT mouseMessage) {
 
     if (command == kTrayShow) ShowAndFocus();
     else if (command == kTraySettings) OpenSettingsCenter();
-    else if (command == kTrayStartupSettings) startup::OpenWindowsStartupSettings();
+    else if (command == kTrayPerformance) {
+        if (!wallpaper::NotifyWallpaperShowAdvancedSettings()) {
+            const fs::path exe = paths::ExecutableDirectory() / L"WhaleDesKWallpaper.exe";
+            std::error_code ec;
+            if (fs::is_regular_file(exe, ec) && !ec) {
+                ShellExecuteW(hwnd_, L"open", exe.c_str(), L"--advanced-settings",
+                              exe.parent_path().c_str(), SW_SHOWNORMAL);
+            } else {
+                OpenSettingsCenter();
+            }
+        }
+    } else if (command == kTrayToggleWallpaper) {
+        const auto toggleRes = control.SetWallpaperEnabled(!wallpaperEnabled);
+        if (!toggleRes.success) {
+            SetStatus(L"壁纸切换失败", toggleRes.message.empty() ? L"无法切换动态壁纸状态。" : toggleRes.message);
+        }
+        InvalidateWallpaperBackdrop();
+        Draw();
+    } else if (command == kTrayStartupSettings) startup::OpenWindowsStartupSettings();
     else if (command == kTrayExit) ExitApplication();
 }
 

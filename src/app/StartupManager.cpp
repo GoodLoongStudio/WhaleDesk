@@ -266,6 +266,61 @@ void RegisterExplorerWallpaperVerb() {
                        static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
         RegCloseKey(commandRoot);
     }
+
+    const wchar_t* widgetVerb = L"安装到鲸鱼桌面";
+    for (const wchar_t* key : {
+             L"Software\\Classes\\SystemFileAssociations\\.wdwidget\\shell\\WhaleDesKInstallWidget",
+             L"Software\\Classes\\SystemFileAssociations\\.mdwidget\\shell\\WhaleDesKInstallWidget"}) {
+        HKEY root = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &root, nullptr) != ERROR_SUCCESS)
+            continue;
+        RegSetValueExW(root, L"MUIVerb", 0, REG_SZ, reinterpret_cast<const BYTE*>(widgetVerb),
+                       static_cast<DWORD>((std::wcslen(widgetVerb) + 1) * sizeof(wchar_t)));
+        RegSetValueExW(root, L"Icon", 0, REG_SZ, reinterpret_cast<const BYTE*>(exe),
+                       static_cast<DWORD>((std::wcslen(exe) + 1) * sizeof(wchar_t)));
+        RegCloseKey(root);
+        const std::wstring commandKey = std::wstring(key) + L"\\command";
+        HKEY commandRoot = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, commandKey.c_str(), 0, nullptr, 0, KEY_SET_VALUE,
+                            nullptr, &commandRoot, nullptr) != ERROR_SUCCESS)
+            continue;
+        RegSetValueExW(commandRoot, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
+                       static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(commandRoot);
+    }
+
+    const std::wstring iconValue = L"\"" + std::wstring(exe) + L"\",0";
+    auto registerPackageAssoc = [&](const wchar_t* extKey, const wchar_t* progId, const wchar_t* friendlyName) {
+        HKEY extRoot = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, extKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &extRoot, nullptr) == ERROR_SUCCESS) {
+            RegSetValueExW(extRoot, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(progId),
+                           static_cast<DWORD>((std::wcslen(progId) + 1) * sizeof(wchar_t)));
+            RegCloseKey(extRoot);
+        }
+        const std::wstring progKey = std::wstring(L"Software\\Classes\\") + progId;
+        HKEY progRoot = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, progKey.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &progRoot, nullptr) == ERROR_SUCCESS) {
+            RegSetValueExW(progRoot, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(friendlyName),
+                           static_cast<DWORD>((std::wcslen(friendlyName) + 1) * sizeof(wchar_t)));
+            RegCloseKey(progRoot);
+        }
+        const std::wstring iconKey = progKey + L"\\DefaultIcon";
+        HKEY iconRoot = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, iconKey.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &iconRoot, nullptr) == ERROR_SUCCESS) {
+            RegSetValueExW(iconRoot, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(iconValue.c_str()),
+                           static_cast<DWORD>((iconValue.size() + 1) * sizeof(wchar_t)));
+            RegCloseKey(iconRoot);
+        }
+        const std::wstring openCmdKey = progKey + L"\\shell\\open\\command";
+        HKEY openCmdRoot = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, openCmdKey.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &openCmdRoot, nullptr) == ERROR_SUCCESS) {
+            RegSetValueExW(openCmdRoot, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
+                           static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+            RegCloseKey(openCmdRoot);
+        }
+    };
+    registerPackageAssoc(L"Software\\Classes\\.wdwall", L"WhaleDesK.WallpaperPackage", L"WhaleDesK 动态壁纸包");
+    registerPackageAssoc(L"Software\\Classes\\.wdwidget", L"WhaleDesK.WidgetPackage", L"WhaleDesK 桌面小组件包");
 }
 
 void OpenWindowsStartupSettings() {

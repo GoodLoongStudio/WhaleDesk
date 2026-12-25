@@ -79,6 +79,7 @@ void SendExistingCommand(std::wstring_view args) {
     const HWND existing = FindWindowW(kControlClass, nullptr);
     if (!existing) return;
     if (HasArg(args, L"--settings")) PostMessageW(existing, kShowSettings, 0, 0);
+    else if (HasArg(args, L"--advanced-settings")) PostMessageW(existing, kShowAdvancedSettings, 0, 0);
     else if (HasArg(args, L"--stop")) PostMessageW(existing, kSetEnabled, FALSE, 0);
     else if (HasArg(args, L"--resume")) PostMessageW(existing, kSetEnabled, TRUE, 0);
     else PostMessageW(existing, kShowSettings, 0, 0);
@@ -126,6 +127,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     if (HasArg(args, L"--stop")) app.SetEnabled(false);
     else if (HasArg(args, L"--resume")) app.SetEnabled(true);
     if (HasArg(args, L"--settings")) app.ShowSettings();
+    if (HasArg(args, L"--advanced-settings")) app.ShowAdvancedSettings();
 
     const int result = app.Run();
     if (SUCCEEDED(com)) CoUninitialize();

@@ -811,6 +811,13 @@ std::optional<std::wstring> SetWallpaperPathFromCommandLine() {
             break;
         }
     }
+    if (!path && argc == 2 && argv[1] && argv[1][0] != L'-') {
+        const fs::path candidate(argv[1]);
+        if (whaledesk::content::WhaleContentArchive::IsPackageExtension(
+                candidate.extension().wstring())) {
+            path = argv[1];
+        }
+    }
     LocalFree(argv);
     return path;
 }

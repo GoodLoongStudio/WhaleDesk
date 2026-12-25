@@ -48,6 +48,7 @@ void WallpaperLibraryWindow::Impl::ApplyFonts() const {
     for (HWND button : nav) set(button, bodyFont);
     for (HWND control : {status, targetCombo, applyButton, favoriteButton, removeButton,
                          wallpaperToggleButton, logsButton, creatorButton,
+                         performanceSettingsButton, skillBrowserButton,
                          widgetCreateButton, widgetToggleButton, widgetRemoveButton, widgetRefreshButton,
                          webUrl, webConfirm, webCancel}) set(control, bodyFont);
     for (HWND filter : wallpaperFilters) set(filter, smallFont);
@@ -100,7 +101,7 @@ void WallpaperLibraryWindow::Impl::UpdateFooter() {
         EnableWindow(widgetToggleButton, widget ? TRUE : FALSE);
         EnableWindow(widgetRemoveButton, widget ? TRUE : FALSE);
         if (!widget) {
-            SetStatus(L"在桌面按住小组件即可拖动位置；Content 组件可双击或右键进入设置。");
+            SetStatus(L"在桌面按住小组件可自由拖动（按住 Alt 取消磁吸）；可双击卡片或右键调整设置。");
         } else {
             const auto* health = HealthFor(widget->id);
             std::wostringstream text;
@@ -220,6 +221,8 @@ void WallpaperLibraryWindow::Impl::Layout() {
         place(button, S(12), navY, sidebarW - S(24), S(38));
         navY += S(42);
     }
+    place(skillBrowserButton, S(12), height - S(126), sidebarW - S(24), S(34));
+    place(performanceSettingsButton, S(12), height - S(86), sidebarW - S(24), S(34));
     place(logsButton, S(12), height - S(46), sidebarW - S(24), S(32));
 
     const int contentLeft = sidebarW;
@@ -422,6 +425,8 @@ LRESULT CALLBACK WallpaperLibraryWindow::Impl::WndProc(HWND hwnd, UINT message, 
         else if (id == kWallpaperToggleId && notification == BN_CLICKED) self->ToggleWallpaper();
         else if (id == kOpenLogsId && notification == BN_CLICKED) self->OpenLogs();
         else if (id == kCreatorId && notification == BN_CLICKED) self->OpenCreator();
+        else if (id == kPerformanceSettingsId && notification == BN_CLICKED) self->OpenPerformanceSettings();
+        else if (id == kSkillBrowserId && notification == BN_CLICKED) self->OpenSkillBrowser();
         else if (id >= kWallpaperFilterBaseId &&
                  id < kWallpaperFilterBaseId + kWallpaperFilterCount &&
                  notification == BN_CLICKED) {
@@ -615,7 +620,9 @@ bool WallpaperLibraryWindow::Impl::CreateWindowUi() {
     webCancel = button(L"取消", kWebCancelId, 0, false);
     wallpaperToggleButton = button(L"停止壁纸", kWallpaperToggleId, 0, false);
     creatorButton = button(L"✨ AI 创作", kCreatorId, BS_OWNERDRAW, true);
-    logsButton = button(L"实时日志面板 ↗", kOpenLogsId, 0, true);
+    skillBrowserButton = button(L"外部 AI 创作 Skill", kSkillBrowserId, 0, true);
+    performanceSettingsButton = button(L"性能与节能设置", kPerformanceSettingsId, 0, true);
+    logsButton = button(L"运行日志 ↗", kOpenLogsId, 0, true);
 
     ApplyFonts();
     RebuildTargets();
