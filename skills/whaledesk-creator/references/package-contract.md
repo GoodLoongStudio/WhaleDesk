@@ -29,6 +29,7 @@ MyWallpaper.wdwall (ZIP)     MyWidget.wdwidget (ZIP)
   "runtime": "scene",
   "entry": "scene.json",
   "parameters": "parameters.json",
+  "preview": "preview.png",
   "capabilities": []
 }
 ```
@@ -36,8 +37,9 @@ MyWallpaper.wdwall (ZIP)     MyWidget.wdwidget (ZIP)
 Rules:
 - `schema`: must be `1`.
 - `kind`: `"wallpaper"` for `.wdwall` (legacy `.mdwall`), `"widget"` for `.wdwidget` (legacy `.mdwidget`).
-- `runtime`: `"scene"`.
-- `entry`: `"scene.json"`.
+- `runtime`: `"scene"` (or `"web"` for offline WebGL2/Canvas `.wdwall` packages — see `references/web-wallpapers.md`).
+- `entry`: `"scene.json"` (or `"index.html"` for `"runtime": "web"`).
+- `preview` (strongly recommended for wallpapers): relative path to a cover image inside the package (e.g. `"preview.png"`, `1280×720` or `640×360`, `<= 32 MiB`) so library cards display crisp art immediately.
 - `capabilities`: closed set of 6 real data capabilities — `"clock.read"`, `"weather.read"`, `"tasks.read"`, `"music.read"`, `"stock.read"`, `"system.read"`. Leave `[]` for wallpapers that only use `inputs[]`.
 - Widgets MUST also include a `geometry` object (see `references/widgets-and-data.md`).
 

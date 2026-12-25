@@ -4,6 +4,17 @@ WhaleDesK 是一个漂亮的智能桌面。用户感知到三个界面：顶部�
 
 产品愿景完整定义见 `docs/PRODUCT_VISION.md`。2026-10-03 起，专业版目标明确为 **Wallpaper Engine 级动态壁纸、macOS 级组件能力、专业 AI 壁纸/组件创作**；详细能力、S0～S7 和验收见 [专业版总体规划](docs/PROFESSIONAL_DESKTOP_PLAN.md)。
 
+## 快速上手（小白与外部 AI 创作者）
+
+完整图文说明见 [用户快速上手指南](docs/USER_GUIDE.md)：
+
+- **日常使用（无需 AI）**：打开「壁纸与组件库」→ 双击壁纸应用；点「＋ 添加」或直接拖入图片 / 视频 / `.wdwall` 壁纸包；**双击 `.wdwall` 或 `.wdwidget` 文件**即可安装到桌面；组件页提供 **11 种内置小组件**（拖动自动磁吸，按住 `Alt` 自由摆放，支持右下角缩放的卡片可直接调大小）；左侧「性能与节能设置」一键配置全屏 / 游戏运行暂停与帧率上限。
+- **配合外部 AI 创作（进阶）**：在库内点左侧「外部 AI 创作 Skill」一键复制提示词或安装命令：
+  ```bash
+  npx skills add GoodLoongStudio/WhaleDesk --skill whaledesk-creator
+  ```
+  完整 Skill（含 7 套黄金模板、`validate_package.py` 与 `pack_package.py`）同时随产品安装在 `<安装目录>\skills\whaledesk-creator\`。
+
 ## 产品进程
 
 正式构建只有三个 Native 目标：

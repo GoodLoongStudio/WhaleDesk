@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Deep Space Nebula</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #040712; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <script>
+    (() => {
+      const canvas = document.getElementById("scene");
+      const cfg = {
+        speed: 1.0,
+        audioReact: 1.0,
+        primaryColor: [0.16, 0.56, 1.0],
+        accentColor: [0.76, 0.36, 0.98],
+        showStars: true,
+      };
+
+      const pointer = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 };
+      const audio = { bass: 0, mid: 0, treble: 0, targetBass: 0, targetMid: 0, targetTreble: 0 };
+      let paused = false;
+      let rafId = 0;
+      let lastTs = performance.now();
+      let elapsed = 0;
+
+      function parseColor(val, fallback) {
+        if (typeof val === "string") {
+          const parts = val.trim().split(/\s+/).map(Number);
+          if (parts.length >= 3 && parts.every(Number.isFinite)) {
+            return [
+              Math.min(1, Math.max(0, parts[0])),
+              Math.min(1, Math.max(0, parts[1])),
+              Math.min(1, Math.max(0, parts[2])),
+            ];
+          }
+        } else if (Array.isArray(val) && val.length >= 3) {
+          return [
+            Math.min(1, Math.max(0, Number(val[0]) || 0)),
+            Math.min(1, Math.max(0, Number(val[1]) || 0)),
+            Math.min(1, Math.max(0, Number(val[2]) || 0)),
+          ];
+        }
+        return fallback;
+      }
+
+      window.addEventListener("pointermove", (e) => {
+        pointer.tx = Math.min(1, Math.max(0, e.clientX / Math.max(1, window.innerWidth)));
+        pointer.ty = Math.min(1, Math.max(0, 1 - e.clientY / Math.max(1, window.innerHeight)));
+      }, { passive: true });
+
+      if (window.wallpaperRegisterAudioListener) {
+        window.wallpaperRegisterAudioListener((bins) => {
+          if (!bins || bins.length < 64) return;
+          let b = 0, m = 0, t = 0;
+          for (let i = 0; i < 8; i++) b += (bins[i] + (bins[i + 64] || 0)) * 0.5;
+          for (let i = 8; i < 32; i++) m += (bins[i] + (bins[i + 64] || 0)) * 0.5;
+          for (let i = 32; i < 64; i++) t += (bins[i] + (bins[i + 64] || 0)) * 0.5;
+          audio.targetBass = Math.min(1, b / 8);
+          audio.targetMid = Math.min(1, m / 24);
+          audio.targetTreble = Math.min(1, t / 32);
+        });
+      }
+
+      if (window.wallpaper && window.wallpaper.registerAudioListener) {
+        window.wallpaper.registerAudioListener((frame) => {
+          if (!frame || !Array.isArray(frame.bands)) return;
+          audio.targetBass = Math.min(1, Number(frame.bands[0]) || 0);
+          audio.targetMid = Math.min(1, Number(frame.bands[2]) || 0);
+          audio.targetTreble = Math.min(1, Number(frame.bands[4]) || 0);
+        });
+      }
+
+      window.wallpaperPropertyListener = {
+        applyUserProperties(props) {
+          if (!props) return;
+          if (props.speed && Number.isFinite(Number(props.speed.value))) {
+            cfg.speed = Math.min(3.0, Math.max(0.1, Number(props.speed.value)));
+          }
+          if (props.audioReact && Number.isFinite(Number(props.audioReact.value))) {
+            cfg.audioReact = Math.min(2.5, Math.max(0.0, Number(props.audioReact.value)));
+          }
+          if (props.primaryColor) cfg.primaryColor = parseColor(props.primaryColor.value, cfg.primaryColor);
+          if (props.accentColor) cfg.accentColor = parseColor(props.accentColor.value, cfg.accentColor);
+          if (props.showStars !== undefined) cfg.showStars = Boolean(props.showStars.value);
+        },
+        setPaused(isPaused) {
+          const next = Boolean(isPaused);
+          if (next === paused) return;
+          paused = next;
+          if (paused) {
+            if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+          } else {
+            lastTs = performance.now();
+            rafId = requestAnimationFrame(render);
+          }
+        },
+      };
+
+      const gl = canvas.getContext("webgl2", { antialias: false, powerPreference: "low-power" })
+        || canvas.getContext("webgl", { antialias: false, powerPreference: "low-power" });
+
+      if (!gl) {
+        const ctx = canvas.getContext("2d");
+        function resize2d() {
+          const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+          canvas.width = Math.floor(window.innerWidth * dpr);
+          canvas.height = Math.floor(window.innerHeight * dpr);
+        }
+        resize2d();
+        window.addEventListener("resize", resize2d);
+        function render(ts) {
+          const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+          lastTs = ts;
+          elapsed += dt * cfg.speed;
+          const w = canvas.width, h = canvas.height;
+          const grad = ctx.createRadialGradient(
+            w * (0.45 + 0.12 * Math.sin(elapsed * 0.25)),
+            h * (0.5 + 0.1 * Math.cos(elapsed * 0.2)),
+            w * 0.05, w * 0.5, h * 0.5, w * 0.85
+          );
+          const p = cfg.primaryColor.map((c) => Math.round(c * 255));
+          const a = cfg.accentColor.map((c) => Math.round(c * 255));
+          grad.addColorStop(0, `rgba(${a[0]}, ${a[1]}, ${a[2]}, 0.55)`);
+          grad.addColorStop(0.45, `rgba(${p[0]}, ${p[1]}, ${p[2]}, 0.35)`);
+          grad.addColorStop(1, "#040712");
+          ctx.fillStyle = "#040712";
+          ctx.fillRect(0, 0, w, h);
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, w, h);
+          if (!paused) rafId = requestAnimationFrame(render);
+        }
+        rafId = requestAnimationFrame(render);
+        return;
+      }
+
+      const isGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+      const vertSrc = isGL2
+        ? `#version 300 es
+           in vec2 aPos;
+           void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`
+        : `attribute vec2 aPos;
+           void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+      const fragHeader = isGL2
+        ? `#version 300 es
+           precision highp float;
+           out vec4 outColor;`
+        : `precision highp float;`;
+      const fragOut = isGL2 ? "outColor" : "gl_FragColor";
+
+      const fragSrc = `${fragHeader}
+        uniform vec2 uRes;
+        uniform float uTime;
+        uniform vec2 uPointer;
+        uniform vec3 uAudio;
+        uniform vec3 uPrimary;
+        uniform vec3 uAccent;
+        uniform float uShowStars;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float amp = 0.5;
+          mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+          for (int i = 0; i < 5; i++) {
+            v += amp * noise(p);
+            p = rot * p * 2.03 + vec2(1.7, 9.2);
+            amp *= 0.5;
+          }
+          return v;
+        }
+
+        float stars(vec2 uv, float scale, float t) {
+          vec2 gv = fract(uv * scale) - 0.5;
+          vec2 id = floor(uv * scale);
+          float rnd = hash21(id);
+          if (rnd < 0.78) return 0.0;
+          vec2 offset = (vec2(fract(rnd * 34.2), fract(rnd * 71.7)) - 0.5) * 0.6;
+          float d = length(gv - offset);
+          float twinkle = 0.55 + 0.45 * sin(t * (1.2 + rnd * 2.5) + rnd * 62.83);
+          return smoothstep(0.065, 0.0, d) * twinkle * (0.5 + 0.5 * uAudio.z);
+        }
+
+        void main() {
+          vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+          vec2 parallax = (uPointer - 0.5) * 0.22;
+          float t = uTime * 0.14;
+          float pulse = 1.0 + uAudio.x * 0.45;
+
+          vec2 p = uv * 1.65 + parallax;
+          vec2 q = vec2(fbm(p + vec2(0.0, t)), fbm(p + vec2(5.2, -t * 0.8)));
+          vec2 r = vec2(
+            fbm(p + 3.2 * q + vec2(1.7, 9.2) + 0.25 * t),
+            fbm(p + 3.2 * q + vec2(8.3, 2.8) - 0.20 * t)
+          );
+          float f = fbm(p + 2.4 * r);
+
+          vec3 bg = vec3(0.015, 0.025, 0.068);
+          vec3 col = mix(bg, uPrimary * 0.92, smoothstep(0.24, 0.78, f));
+          col = mix(col, uAccent * 1.08, smoothstep(0.42, 0.95, r.x * r.y * 1.8));
+
+          float ribbon = exp(-abs(uv.y - sin(uv.x * 2.1 + t * 2.4) * 0.18 - q.x * 0.15) * 6.0);
+          col += mix(uPrimary, uAccent, 0.5 + 0.5 * sin(uv.x * 1.5 - t)) * ribbon * (0.28 + 0.45 * uAudio.y);
+
+          float core = exp(-dot(uv + parallax * 0.5, uv + parallax * 0.5) * 2.4);
+          col += mix(uPrimary, vec3(0.95, 0.98, 1.0), 0.55) * core * 0.24 * pulse;
+
+          if (uShowStars > 0.5) {
+            float s1 = stars(uv + parallax * 0.35 + vec2(t * 0.04, 0.0), 18.0, uTime);
+            float s2 = stars(uv + parallax * 0.65 - vec2(0.0, t * 0.06), 31.0, uTime * 1.3);
+            col += vec3(0.88, 0.94, 1.0) * (s1 * 0.9 + s2 * 0.55);
+          }
+
+          float vig = 1.0 - smoothstep(0.55, 1.45, length(uv));
+          col *= mix(0.62, 1.06, vig);
+          col = pow(max(col, 0.0), vec3(0.92));
+          ${fragOut} = vec4(clamp(col, 0.0, 1.0), 1.0);
+        }`;
+
+      function compile(type, src) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+          gl.deleteShader(s);
+          return null;
+        }
+        return s;
+      }
+
+      const vs = compile(gl.VERTEX_SHADER, vertSrc);
+      const fs = compile(gl.FRAGMENT_SHADER, fragSrc);
+      const prog = gl.createProgram();
+      if (!vs || !fs || !prog) return;
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+      gl.useProgram(prog);
+
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const locPos = gl.getAttribLocation(prog, "aPos");
+      gl.enableVertexAttribArray(locPos);
+      gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+
+      const uRes = gl.getUniformLocation(prog, "uRes");
+      const uTime = gl.getUniformLocation(prog, "uTime");
+      const uPointer = gl.getUniformLocation(prog, "uPointer");
+      const uAudio = gl.getUniformLocation(prog, "uAudio");
+      const uPrimary = gl.getUniformLocation(prog, "uPrimary");
+      const uAccent = gl.getUniformLocation(prog, "uAccent");
+      const uShowStars = gl.getUniformLocation(prog, "uShowStars");
+
+      function resize() {
+        const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+        const w = Math.max(1, Math.floor(window.innerWidth * dpr));
+        const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+          gl.viewport(0, 0, w, h);
+        }
+      }
+      resize();
+      window.addEventListener("resize", resize);
+
+      function render(ts) {
+        const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+        lastTs = ts;
+        elapsed += dt * cfg.speed;
+        pointer.x += (pointer.tx - pointer.x) * Math.min(1, dt * 4.5);
+        pointer.y += (pointer.ty - pointer.y) * Math.min(1, dt * 4.5);
+        const decay = Math.min(1, dt * 7.5);
+        audio.bass += (audio.targetBass - audio.bass) * decay;
+        audio.mid += (audio.targetMid - audio.mid) * decay;
+        audio.treble += (audio.targetTreble - audio.treble) * decay;
+        audio.targetBass *= 0.96;
+        audio.targetMid *= 0.96;
+        audio.targetTreble *= 0.96;
+
+        gl.uniform2f(uRes, canvas.width, canvas.height);
+        gl.uniform1f(uTime, elapsed);
+        gl.uniform2f(uPointer, pointer.x, pointer.y);
+        gl.uniform3f(
+          uAudio,
+          audio.bass * cfg.audioReact,
+          audio.mid * cfg.audioReact,
+          audio.treble * cfg.audioReact
+        );
+        gl.uniform3f(uPrimary, cfg.primaryColor[0], cfg.primaryColor[1], cfg.primaryColor[2]);
+        gl.uniform3f(uAccent, cfg.accentColor[0], cfg.accentColor[1], cfg.accentColor[2]);
+        gl.uniform1f(uShowStars, cfg.showStars ? 1.0 : 0.0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+        if (!paused) rafId = requestAnimationFrame(render);
+      }
+      rafId = requestAnimationFrame(render);
+    })();
+  </script>
+</body>
+</html>

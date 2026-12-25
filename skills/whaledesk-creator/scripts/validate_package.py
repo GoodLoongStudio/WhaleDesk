@@ -127,7 +127,31 @@ def validate_web_folder(root, errors, warnings):
     for param_file in ("parameters.json", "project.json"):
         p = os.path.join(root, param_file)
         if os.path.isfile(p):
-            load_json(p, errors, param_file)
+            pdata = load_json(p, errors, param_file)
+            if param_file == "parameters.json" and isinstance(pdata, dict):
+                if pdata.get("schema") != 1:
+                    warnings.append("parameters.json: recommended schema is 1")
+                params = pdata.get("parameters", [])
+                if not isinstance(params, list):
+                    errors.append("parameters.json: parameters must be a list")
+                else:
+                    for item in params:
+                        if not isinstance(item, dict):
+                            errors.append("parameters.json: each parameter entry must be an object")
+                            continue
+                        pid = item.get("id")
+                        ptype = item.get("type")
+                        default = item.get("default")
+                        if not isinstance(pid, str) or not pid:
+                            errors.append("parameters.json: parameter entry missing 'id'")
+                        if not isinstance(ptype, str) or not ptype:
+                            errors.append(f"parameters.json: '{pid}' missing 'type'")
+                        if ptype in ("float", "int") and isinstance(default, (int, float)) and not isinstance(default, bool):
+                            mn, mx = item.get("min"), item.get("max")
+                            if isinstance(mn, (int, float)) and not isinstance(mn, bool) and default < mn:
+                                errors.append(f"parameters.json: '{pid}' default {default} < min {mn}")
+                            if isinstance(mx, (int, float)) and not isinstance(mx, bool) and default > mx:
+                                errors.append(f"parameters.json: '{pid}' default {default} > max {mx}")
     return "web"
 
 
@@ -158,6 +182,31 @@ def validate_scene_package(root, errors, warnings, original_ext=None):
     runtime = manifest.get("runtime")
     if runtime not in ("scene", "web"):
         errors.append(f"manifest.json: runtime must be 'scene' or 'web' (got {runtime!r})")
+
+    preview_rel = manifest.get("preview")
+    if preview_rel is not None:
+        if not isinstance(preview_rel, str) or not preview_rel.strip():
+            errors.append("manifest.json: preview must be a non-empty relative image path")
+        else:
+            ok_prev, prev_full = is_safe_relpath(root, preview_rel)
+            if not ok_prev:
+                errors.append(f"manifest.json: preview path invalid: {prev_full}")
+            elif not os.path.isfile(prev_full):
+                errors.append(f"manifest.json: preview file missing: {preview_rel}")
+            else:
+                prev_ext = os.path.splitext(prev_full)[1].lower()
+                if prev_ext not in ASSET_EXTS["image"]:
+                    errors.append(f"manifest.json: preview '{preview_rel}' must be an image file")
+                elif os.path.getsize(prev_full) > 32 * 1024 * 1024:
+                    errors.append(f"manifest.json: preview '{preview_rel}' exceeds 32 MiB limit")
+    elif kind == "wallpaper":
+        has_fallback_cover = any(
+            os.path.isfile(os.path.join(root, cand))
+            for cand in ("preview.png", "preview.jpg", "preview.webp", "cover.png", "cover.jpg", "assets/background.jpg", "assets/background.png")
+        )
+        if not has_fallback_cover:
+            warnings.append("manifest.json: missing 'preview' cover image (recommended: preview.png 1280x720 so library cards show a crisp thumbnail).")
+
     if runtime == "web":
         entry_rel = manifest.get("entry", "index.html")
         ok, full = is_safe_relpath(root, entry_rel)

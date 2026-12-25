@@ -21,6 +21,7 @@ Pick **one** format based on what the user wants:
 
 1. **Read only the reference you need** (progressive disclosure):
    - Always follow `references/package-contract.md` for `.wdwall` / `.wdwidget` ZIP packages & JSON schemas (legacy `.mdwall` / `.mdwidget` folders also remain compatible).
+   - For high-craft art direction, cover generation, and Wallpaper-Engine-grade composition recipes: read `references/recipes-and-craft.md`.
    - For rich visuals, 2.5D/Puppet/Particles/PostFX/3D/Video/HLSL/Audio: read `references/visual-capabilities.md`.
    - For desktop widgets & live system data: read `references/widgets-and-data.md`.
    - For HTML/Canvas/WebGL web wallpapers: read `references/web-wallpapers.md`.
@@ -29,10 +30,11 @@ Pick **one** format based on what the user wants:
    - `templates/wallpaper-audio-postfx/` — audio-reactive spectrum + spritesheet particles + bloom/colorGrading
    - `templates/wallpaper-puppet-sway/` — 2D Puppet control-point deformation & spring physics
    - `templates/wallpaper-3d-lit/` — `spatial: "3d"` `.obj` mesh + directional light + linear fog
+   - `templates/wallpaper-webgl-shader/` — 100% offline WebGL2 volumetric nebula + WE audio/parameter bridge + idle fallback
    - `templates/widget-data-card/` — `.mdwidget` card with `clock.read` / `music.read` (also supports `weather.read` / `tasks.read` / `stock.read`)
    - `templates/widget-system-telemetry/` — resizable `.wdwidget` card with `system.read` (CPU / RAM / network / uptime)
-3. **Generate real visual assets** whenever the design calls for imagery, masks, depth maps, spritesheets, or 3D meshes:
-   - Use your image-generation tool or a Python script (Pillow / numpy / procedural SVG-to-PNG / procedural `.obj` generator) to create crisp local assets inside the package's media subfolder.
+3. **Generate real visual assets + a crisp `preview.png` cover**:
+   - Use your image-generation tool or a Python script (Pillow / numpy / procedural SVG-to-PNG / procedural `.obj` generator) to create crisp local assets inside the package's media subfolder, plus a `1280×720` or `640×360` cover image referenced via `"preview": "preview.png"` in `manifest.json`.
    - Keep images `<= 25 MiB`, videos `<= 250 MiB`, custom HLSL `<= 256 KiB`.
 4. **Validate & package into single-file `.wdwall` / `.wdwidget` before delivering**:
    - **Always run the cross-platform offline precheck + ZIP packager** (works on Windows/macOS/Linux):

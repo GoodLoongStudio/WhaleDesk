@@ -1,13 +1,15 @@
 # Web Wallpaper Reference (HTML / Canvas / WebGL2 + WE-Compatible Bridge)
 
-When a user wants procedural Canvas2D / WebGL2 / shader-art visuals or Wallpaper-Engine-compatible web themes, author a **self-contained offline HTML folder** with a sibling `parameters.json` (or `project.json`).
+When a user wants procedural Canvas2D / WebGL2 / shader-art visuals or Wallpaper-Engine-compatible web themes, start from `templates/wallpaper-webgl-shader/` and package it as a **self-contained offline `.wdwall` ZIP** (with `manifest.json` `"runtime": "web"` + `index.html` + `parameters.json` + optional `preview.png`).
 
 ## 1. Directory Layout
 
 ```text
-MyWebWallpaper/
+MyWebWallpaper.wdwall (ZIP)
+├─ manifest.json      # "kind": "wallpaper", "runtime": "web", "entry": "index.html"
 ├─ index.html         # Self-contained offline entry (inline or relative local JS/CSS only)
-└─ parameters.json    # Optional user controls (auto-detected by WhaleDesK's parameter dialog!)
+├─ parameters.json    # Optional user controls (auto-detected by right-click "参数设置...")
+└─ preview.png        # Recommended cover image (1280x720 or 640x360)
 ```
 
 ## 2. Security & Offline Rules (Enforced by WebView2 Host)
