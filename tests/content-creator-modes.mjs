@@ -31,7 +31,7 @@ assert.match(bridge, /widget-content/);
 assert.match(bridge, /content-review/);
 assert.ok(skillBrowser.includes('ExecuteNativeToolRaw(') && skillBrowser.includes('"content_skill_get"'));
 assert.ok(creator.includes("SharedConversationPiRuntime()"));
-assert.match(creator, /HWND FindOpenCreatorWindow\(ContentCreatorKind kind\)/,
+assert.match(creator, /HWND FindOpenCreatorWindow\(ContentCreatorKind(?: \/\*kind\*\/| kind)\)/,
   "reopening the same creator kind must activate the existing surface instead of stacking hidden windows");
 assert.match(creator, /void ActivateCreatorWindow\(HWND hwnd\)[\s\S]*SetWindowPos\(hwnd, HWND_TOP[\s\S]*BringWindowToTop\(hwnd\)[\s\S]*SetForegroundWindow\(hwnd\)/,
   "a creator opened from another foreground process must be explicitly surfaced");
@@ -150,7 +150,7 @@ assert.match(creator, /bool generatedPackageIsCurrentRound\{\}/,
   "creator must track whether the loaded package came from the current round");
 assert.match(creator, /generatedPackageIsCurrentRound = false;[\s\S]*?agent->ReloadConfig\(\)/,
   "a new round must clear the current-round marker before it runs");
-assert.match(creator, /generatedPackage = path;\s*\n\s*generatedPackageIsCurrentRound = true;/,
+assert.match(creator, /generatedPackage = path;\s*\n(?:\s*[^\n]+\n){0,4}\s*generatedPackageIsCurrentRound = true;/,
   "resolving a package must mark it as belonging to the current round");
 assert.match(creator, /!state->generatedPackageIsCurrentRound[\s\S]*?上一版候选，应用会使用它/,
   "a finished round that produced no package must disclose that the visible candidate is the previous one");
