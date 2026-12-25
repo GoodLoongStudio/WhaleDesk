@@ -16,10 +16,10 @@ Before generating files, decide and lock down:
 
 When you do not have an image-generation tool, use Python (`Pillow` / `numpy`) to synthesize crisp PNG assets instead of plain solid rectangles:
 - **Background sky/gradient**: Smooth multi-stop radial + linear gradients with subtle dithering (`±1.5` noise) to eliminate 8-bit banding.
-- **Depth map (`assets/depth.png`)**: Grayscale image where **white (255) = foreground**, **black (0) = far background**. Build from horizon ramps + radial foreground blobs + Gaussian blur (`radius=18..36`) so `depthParallax` never tears sharp edges.
-- **Sway/flow mask (`assets/mask.png`)**: Soft black-to-white gradient (black = pinned trunk/base/wall, white = moving tips/water/hair).
-- **Particle spritesheet (`assets/spark.png`)**: Soft radial glowing disc on transparent RGBA background, or `2×2` / `4×4` petal/snowflake atlas with smooth feathered alpha.
-- **3D hero mesh (`assets/hero.obj`)**: Generate clean UV-mapped/normal-equipped `.obj` geometry procedurally (faceted crystals, low-poly islands, floating toruses, architectural rings) with unit-normalized bounds centered at `(0, 0, 0)`.
+- **Depth map (`depth.png` inside `assets/`)**: Grayscale image where **white (255) = foreground**, **black (0) = far background**. Build from horizon ramps + radial foreground blobs + Gaussian blur (`radius=18..36`) so `depthParallax` never tears sharp edges.
+- **Sway/flow mask (`mask.png` inside `assets/`)**: Soft black-to-white gradient (black = pinned trunk/base/wall, white = moving tips/water/hair).
+- **Particle spritesheet (`spark.png` inside `assets/`)**: Soft radial glowing disc on transparent RGBA background, or `2×2` / `4×4` petal/snowflake atlas with smooth feathered alpha.
+- **3D hero mesh (`hero.obj` inside `assets/`)**: Generate clean UV-mapped/normal-equipped `.obj` geometry procedurally (faceted crystals, low-poly islands, floating toruses, architectural rings) with unit-normalized bounds centered at `(0, 0, 0)`.
 
 ## 3. Recipe A — Cinematic 2.5D Atmospheric Wallpaper (D3D11)
 

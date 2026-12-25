@@ -1323,6 +1323,11 @@ struct DialogState {
                 EnableWindow(apiProfileCombo, FALSE);
             }
             if (agent) agent->SetProfileId({});
+            if (resultNote && generatedPackage.empty()) {
+                SetWindowTextW(
+                    resultNote,
+                    L"未配置内置 API：可前往左侧「API 配置」填写，或直接用右侧按钮复制 Skill 给 Claude / Codex / Cursor / Antigravity / Cindy 创作");
+            }
             return;
         }
 
