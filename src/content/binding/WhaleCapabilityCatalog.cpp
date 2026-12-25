@@ -25,9 +25,9 @@ constexpr std::uint32_t kBoth = BackendBit(D2D) | BackendBit(D3D11);
 //
 // `deviceVerified` 一律为 false。目录只描述代码事实,真机签收走 PRO-05 的证据链,
 // 不在这里预先勾上。
-constexpr std::array<CapabilityEntry, 77> kCatalog{{
+constexpr std::array<CapabilityEntry, 79> kCatalog{{
     // ---- 清单能力:manifest.json 的 capabilities[] ----
-    {"clock.read", 1, CapabilityCarrier::ManifestCapability, BackendBit(D2D),
+    {"clock.read", 1, CapabilityCarrier::ManifestCapability, kBoth,
      {true, true, true, true, false}, "配 {{time.*}} 数据;时钟按分钟边界刷新",
      "", "由 capability broker 强制:声明了才读得到 time.*"},
     {"weather.read", 1, CapabilityCarrier::ManifestCapability, BackendBit(D2D),
@@ -204,9 +204,9 @@ constexpr std::array<CapabilityEntry, 77> kCatalog{{
      {true, true, true, true, false}, "", "", ""},
 
     // ---- 数据前缀:{{data.xxx}} ----
-    {"data.time", 1, CapabilityCarrier::DataPathPrefix, BackendBit(D2D),
+    {"data.time", 1, CapabilityCarrier::DataPathPrefix, kBoth,
      {true, true, true, true, false}, "9 个 time.* 路径", "clock.read",
-     "只经 TextRenderer 的模板;没有数值绑定路径"},
+     "只经 TextRenderer 的模板;D2D 与 D3D11 均已支持"},
     {"data.weather", 1, CapabilityCarrier::DataPathPrefix, BackendBit(D2D),
      {true, true, true, true, false}, "读缓存快照", "weather.read", "同上"},
     {"data.tasks", 1, CapabilityCarrier::DataPathPrefix, BackendBit(D2D),
@@ -221,6 +221,11 @@ constexpr std::array<CapabilityEntry, 77> kCatalog{{
      {true, true, true, true, false}, "music.title / music.artist", "music.read", ""},
     {"data.stock", 1, CapabilityCarrier::DataPathPrefix, BackendBit(Host),
      {true, true, true, true, false}, "stock.price / stock.change", "stock.read", ""},
+    {"system.read", 1, CapabilityCarrier::ManifestCapability, BackendBit(Host),
+     {true, true, true, true, false}, "本机 CPU/内存/显存/磁盘/网络/电池/运行时长快照", "",
+     "读 SystemTelemetrySampler 与系统电源状态,采样中返回 available=false"},
+    {"data.system", 1, CapabilityCarrier::DataPathPrefix, BackendBit(Host),
+     {true, true, true, true, false}, "system.cpuPercent / memoryPercent / memoryUsedGb / memoryTotalGb / vramPercent / diskPercent / netDown / netUp / batteryPercent / uptime 等", "system.read", ""},
 
     // ---- 创作者工具 ----
     {"creator.tool.capabilities_get", 1, CapabilityCarrier::CreatorTool, BackendBit(Host),
@@ -246,7 +251,7 @@ constexpr std::array<CapabilityEntry, 77> kCatalog{{
 }};
 
 // 新增一条能力要同时改这个数:它是刻意的摩擦,防止有人只往表里加东西、不改文档导出。
-static_assert(kCatalog.size() == 77, "新增能力必须同步更新文档导出与 Skill,并递增这一处计数");
+static_assert(kCatalog.size() == 79, "新增能力必须同步更新文档导出与 Skill,并递增这一处计数");
 
 } // namespace
 
@@ -334,7 +339,7 @@ CapabilityQueryResult QueryChannelCapability(std::wstring_view channel) {
 const CapabilityEntry* FindDataPrefixCapability(std::wstring_view dataPath) noexcept {
     // 前缀必须和 broker 说同一组名字。这里不做模糊匹配:
     // "time" 不带点不算前缀,"times." 也不算 —— 否则一个拼错的路径会被当成支持。
-    for (const auto* prefix : {L"time.", L"weather.", L"tasks.", L"music.", L"stock."}) {
+    for (const auto* prefix : {L"time.", L"weather.", L"tasks.", L"music.", L"stock.", L"system."}) {
         const std::size_t length = std::wcslen(prefix);
         if (dataPath.size() > length && dataPath.compare(0, length, prefix) == 0) {
             // 目录里的 id 带 data. 前缀,而 broker 一侧是裸前缀;两边说的是同一条。

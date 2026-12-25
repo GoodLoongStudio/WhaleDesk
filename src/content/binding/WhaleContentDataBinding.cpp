@@ -41,6 +41,10 @@ bool HasCapability(const ContentDefinition& definition, std::wstring_view capabi
         return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"stock") !=
                definition.capabilities.end();
     }
+    if (capability == L"system.read") {
+        return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"system") !=
+               definition.capabilities.end();
+    }
     return false;
 }
 
@@ -108,6 +112,7 @@ std::optional<std::wstring_view> WhaleContentCapabilityBroker::RequiredCapabilit
     if (StartsWith(dataPath, L"tasks.")) return L"tasks.read";
     if (StartsWith(dataPath, L"music.")) return L"music.read";
     if (StartsWith(dataPath, L"stock.")) return L"stock.read";
+    if (StartsWith(dataPath, L"system.")) return L"system.read";
     return std::nullopt;
 }
 
@@ -149,6 +154,12 @@ bool WhaleContentCapabilityBroker::SelfTest() {
     if (!CanRead(content, L"music.title", &error)) return false;
     content.capabilities = {L"stock"};
     if (!CanRead(content, L"stock.price", &error)) return false;
+    content.capabilities = {L"clock.read"};
+    if (CanRead(content, L"system.cpuPercent", &error)) return false;
+    content.capabilities = {L"system.read"};
+    if (!CanRead(content, L"system.cpuPercent", &error)) return false;
+    content.capabilities = {L"system"};
+    if (!CanRead(content, L"system.cpuPercent", &error)) return false;
     content.capabilities.clear();
     if (CanRead(content, L"time.hhmm", &error)) return false;
     content.capabilities = {L"clock"};
@@ -257,7 +268,7 @@ bool WhaleContentDataBinding::SelfTest() {
     clock.version = L"1.0.0";
     clock.entry = L"scene.json";
     clock.kind = ContentKind::Widget;
-    clock.capabilities = {L"clock.read", L"weather.read", L"tasks.read"};
+    clock.capabilities = {L"clock.read", L"weather.read", L"tasks.read", L"system.read"};
 
     auto snapshot = WhaleTimeDataProvider::Capture(2026, 9, 10, 4, 21, 7, 5, 42);
     if (snapshot.generation != 42 || snapshot.values.size() < 10) return false;
@@ -265,6 +276,7 @@ bool WhaleContentDataBinding::SelfTest() {
     snapshot.values.emplace(L"weather.condition", std::wstring(L"晴"));
     snapshot.values.emplace(L"tasks.pending", static_cast<std::int64_t>(2));
     snapshot.values.emplace(L"tasks.item0.title", std::wstring(L"完成迁移"));
+    snapshot.values.emplace(L"system.cpuPercent", static_cast<std::int64_t>(37));
 
     std::wstring error;
     const auto* hhmm = Find(clock, snapshot, L"time.hhmm", &error);
@@ -281,6 +293,9 @@ bool WhaleContentDataBinding::SelfTest() {
     denied.capabilities = {L"clock.read"};
     if (ResolveTemplate(denied, snapshot, L"{{weather.temperature}}", &resolved, &error)) return false;
     if (ResolveTemplate(denied, snapshot, L"{{tasks.item0.title}}", &resolved, &error)) return false;
+    if (ResolveTemplate(denied, snapshot, L"{{system.cpuPercent}}", &resolved, &error)) return false;
+    if (!ResolveTemplate(clock, snapshot, L"CPU {{system.cpuPercent}}%", &resolved, &error) ||
+        resolved != L"CPU 37%") return false;
     denied.capabilities.clear();
     if (ResolveTemplate(denied, snapshot, L"{{time.hhmm}}", &resolved, &error)) return false;
     if (ResolveTemplate(clock, snapshot, L"{{time.hhmm", &resolved, &error)) return false;

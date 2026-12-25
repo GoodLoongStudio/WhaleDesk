@@ -19,9 +19,9 @@
 | --- | --- |
 | 拖动、越界夹回屏内 | 有 |
 | 位置按显示器持久化 | 有。归一化坐标 + monitorId |
-| 锁定位置 | **本轮新增**，右键菜单可锁定/解锁，锁定后拖动不生效 |
-| 网格吸附 / 对齐参考线 | 没有 |
-| 拖角缩放 | 没有。尺寸目前只能通过库或配置改归一化宽高 |
+| 锁定位置 | **有**，右键菜单可锁定/解锁，锁定后拖动不生效 |
+| 网格吸附 / 对齐参考线 | **有**。`WhaleWidgetLayoutPolicy.h` 支持边距(16px)、屏幕中心、相邻组件与 16px 网格吸附；按住 `Alt` 自由放置 |
+| 拖角缩放 | **有（Content 组件）**。声明 `resize: true` 的 Content 组件支持右下角缩放并强制 `[min, max]` 与可选 `aspectRatio`；原生预设宽高由 preset 拥有 |
 | 多屏 DPI / 跨屏移动 | 区域按显示器换算；跨屏拖动未实机验证 |
 
 ## 3. 渲染
@@ -29,7 +29,7 @@
 | 能力 | 现状 |
 | --- | --- |
 | 原生卡片 Direct2D | 有，11 个预设 |
-| 内容包 Scene：D2D / D3D11 | 有；D3D11 已有文字与纹理路径 |
+| 内容包 Scene：D2D / D3D11 | 有；D2D 与 D3D11 `TextRenderer` 均支持 `{{time.*}}` 与已声明宿主数据模板解析 |
 | 网页组件 | 有。独立 WebView2 表面，点击落在网页上 |
 | 视频组件 | 有。独立 Media Foundation 窗口，不画进分层卡片 |
 | 视频作为场景图层合成 | 没有 |
@@ -44,9 +44,9 @@
 | 待办 | 有，`TodayTaskContentProvider` + 行命中 |
 | 音乐（系统媒体会话） | 有，WinRT SMTC |
 | 股票/指数 | 有，WinHTTP + 60 秒缓存 |
-| 电池 / CPU / 内存 | 有，直接读系统 |
+| 电池 / CPU / 内存 / GPU 显存 / 磁盘 / 网络 | 有，`SystemTelemetrySampler.h` 同时供给原生 `SystemMeter` 与内容包 `system.read`（2 秒周期） |
 | 统一 Provider 注册表 | 契约有（`ProviderSnapshot` / `JudgeProviderSnapshot`），注册表还没有；新数据源仍要各自写读取代码 |
-| 磁盘 / 网络 / GPU / 日历事件 / RSS | 没有 |
+| 日历事件 / RSS | 没有 |
 
 ## 5. 交互与动作
 
@@ -57,9 +57,9 @@
 | 右键菜单 | **本轮新增**：设置… / 刷新 / 锁定位置 / 移除组件 |
 | 设置对话框 | **本轮新增**。schema 驱动，支持文本、整数、开关、选项、URL、文件 |
 | 悬停态、滚轮、双击 | 没有。`PaintSlot` 还没有 hover 状态输入 |
-| 媒体上一首/播放/下一首 | 没有。SMTC 只读，未接控制 |
+| 媒体上一首/播放/下一首 | **有**。`NowPlaying` 卡片已绘制三颗矢量控制按钮，经 `WidgetActionRegistry` 派发 `media.prev`/`media.toggle`/`media.next`（MTA 线程调用 WinRT SMTC） |
 | 点击打开应用 / 网页 | 原生卡片没有通用“打开”动作 |
-| 动作注册表 | 有 `WidgetActionRegistry`；目前只接了完成待办 |
+| 动作注册表 | 有 `WidgetActionRegistry`；已接入 `tasks.complete`、`media.prev`、`media.toggle`、`media.next` |
 
 ## 6. 设置与迁移
 

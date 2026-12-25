@@ -6,8 +6,9 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Media.Control.h>
 
-#include <mutex>
 #include <atomic>
+#include <mutex>
+#include <thread>
 
 
 namespace whaledesk::widgets {
@@ -76,42 +77,94 @@ std::string JsonNumber(std::string_view json, std::string_view key) {
     return std::string(json.substr(start, end - start));
 }
 
+template <typename Fn>
+void RunOnMtaThread(Fn&& fn) {
+    std::thread worker([&]() {
+        bool initialized = false;
+        try {
+            winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            initialized = true;
+        } catch (...) {
+        }
+        try {
+            fn();
+        } catch (...) {
+        }
+        if (initialized) {
+            try {
+                winrt::uninit_apartment();
+            } catch (...) {
+            }
+        }
+    });
+    worker.join();
+}
+
 } // namespace
 
 MusicNowPlaying CaptureMusicNowPlaying() {
     MusicNowPlaying result;
-    // 宿主回调在渲染线程上。若这个线程已经被初始化成 STA,再在这里等
-    // SMTC 的异步完成会把两边卡死;那种情况下宁可不显示,也不拖住桌面。
-    static const bool apartmentReady = [] {
+    // NativeWidgetHost 在 STA 线程上跑消息循环；WinRT SMTC 异步等待放在短生命周期 MTA 线程上，
+    // 既避免与 STA 冲突，也不会卡死桌面 UI 线程。
+    RunOnMtaThread([&]() {
         try {
-            winrt::init_apartment(winrt::apartment_type::multi_threaded);
-            return true;
+            using namespace winrt::Windows::Media::Control;
+            const auto manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+            const auto session = manager.GetCurrentSession();
+            if (!session) {
+                result.status = L"没有正在播放的媒体";
+                return;
+            }
+            const auto info = session.TryGetMediaPropertiesAsync().get();
+            result.title = info.Title().c_str();
+            result.artist = info.Artist().c_str();
+            if (result.title.empty()) result.title = L"未知标题";
+            const auto playback = session.GetPlaybackInfo();
+            result.playing =
+                playback &&
+                playback.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+            result.available = true;
+            result.status = result.playing ? L"正在播放" : L"已暂停";
         } catch (...) {
-            return false;
+            result.status = L"读不到系统媒体会话";
         }
-    }();
-    if (!apartmentReady) {
-        result.status = L"媒体会话需要独立线程,现代理不可用";
-        return result;
-    }
-    try {
-        using namespace winrt::Windows::Media::Control;
-        const auto manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-        const auto session = manager.GetCurrentSession();
-        if (!session) {
-            result.status = L"没有正在播放的媒体";
-            return result;
-        }
-        const auto info = session.TryGetMediaPropertiesAsync().get();
-        result.title = info.Title().c_str();
-        result.artist = info.Artist().c_str();
-        if (result.title.empty()) result.title = L"未知标题";
-        result.available = true;
-        result.status = L"正在播放";
-    } catch (...) {
-        result.status = L"读不到系统媒体会话";
-    }
+    });
+    if (result.status.empty()) result.status = L"读不到系统媒体会话";
     return result;
+}
+
+bool InvokeMusicTransportCommand(MusicTransportCommand command, std::wstring* status) {
+    bool ok = false;
+    std::wstring message;
+    RunOnMtaThread([&]() {
+        try {
+            using namespace winrt::Windows::Media::Control;
+            const auto manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+            const auto session = manager.GetCurrentSession();
+            if (!session) {
+                message = L"没有可控制的媒体会话";
+                return;
+            }
+            switch (command) {
+            case MusicTransportCommand::Previous:
+                ok = session.TrySkipPreviousAsync().get();
+                message = ok ? L"已切换上一首" : L"当前播放器不支持上一首";
+                break;
+            case MusicTransportCommand::TogglePlayPause:
+                ok = session.TryTogglePlayPauseAsync().get();
+                message = ok ? L"已切换播放/暂停" : L"当前播放器不支持播放/暂停";
+                break;
+            case MusicTransportCommand::Next:
+                ok = session.TrySkipNextAsync().get();
+                message = ok ? L"已切换下一首" : L"当前播放器不支持下一首";
+                break;
+            }
+        } catch (...) {
+            message = L"控制媒体会话失败";
+        }
+    });
+    if (status) *status = message.empty() ? L"控制媒体会话失败" : std::move(message);
+    return ok;
 }
 
 StockQuote CaptureStockQuote(std::wstring_view symbol) {

@@ -1,4 +1,5 @@
 #include "whaledesk/NativeWidgetPainter.h"
+#include "whaledesk/WhaleWidgetLayoutPolicy.h"
 
 #include <algorithm>
 #include <array>
@@ -1061,6 +1062,23 @@ struct PaintEntry {
     PaintFunction paint;
 };
 
+void DrawFilledTriangle(ID2D1RenderTarget* target, ID2D1Brush* brush,
+                        D2D1_POINT_2F p0, D2D1_POINT_2F p1, D2D1_POINT_2F p2) {
+    if (!target || !brush) return;
+    ComPtr<ID2D1Factory> factory;
+    target->GetFactory(factory.GetAddressOf());
+    if (!factory) return;
+    ComPtr<ID2D1PathGeometry> geo;
+    if (FAILED(factory->CreatePathGeometry(geo.GetAddressOf()))) return;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(geo->Open(sink.GetAddressOf()))) return;
+    sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddLine(p1);
+    sink->AddLine(p2);
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (SUCCEEDED(sink->Close())) target->FillGeometry(geo.Get(), brush);
+}
+
 void PaintNowPlaying(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::NowPlaying, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::NowPlaying, ctx.width, ctx.height);
@@ -1072,12 +1090,78 @@ void PaintNowPlaying(const NativeWidgetPaintContext& ctx) {
     auto muted = Brush(ctx.target, 0.86f, 0.78f, 1.0f, 0.84f);
     const wchar_t* title = ctx.music && !ctx.music->title.empty() ? ctx.music->title.c_str() : L"没有正在播放的媒体";
     const wchar_t* artist = ctx.music && !ctx.music->artist.empty() ? ctx.music->artist.c_str() : L"音乐";
+    const auto controls = ::whaledesk::desktop::ComputeNowPlayingButtonLayout(ctx.width, ctx.height, s);
+    const float artistMaxW = controls.visible
+        ? (std::max)(40.0f, controls.prev.cx - controls.prev.radius - 28.0f * s)
+        : (ctx.width - 36.0f * s);
     Text(ctx.target, ctx.dwrite, L"正在播放", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
          DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 18.0f * s, 14.0f * s, ctx.width - 36.0f * s, 20.0f * s);
-    Text(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(22.0f, s, 16.0f, 32.0f),
-         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, ctx.height * 0.36f, ctx.width - 36.0f * s, 32.0f * s);
-    Text(ctx.target, ctx.dwrite, artist, NativeWidgetTextSize(15.0f, s, 12.0f, 22.0f),
-         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 18.0f * s, ctx.height - 36.0f * s, ctx.width - 36.0f * s, 22.0f * s);
+    TextWrapped(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(22.0f, s, 16.0f, 32.0f),
+                DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, ctx.height * 0.36f, ctx.width - 36.0f * s, 32.0f * s, 1);
+    TextWrapped(ctx.target, ctx.dwrite, artist, NativeWidgetTextSize(15.0f, s, 12.0f, 22.0f),
+                DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 18.0f * s, ctx.height - 36.0f * s, artistMaxW, 22.0f * s, 1);
+    if (controls.visible) {
+        auto btnFill = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.14f);
+        auto btnPrimaryFill = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.24f);
+        auto btnRing = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.28f);
+        const float stroke = (std::max)(1.0f, 1.2f * s);
+        const float iconStroke = (std::max)(1.4f, 1.7f * s);
+
+        auto drawShell = [&](const ::whaledesk::desktop::NowPlayingButtonCircle& btn, bool primary) {
+            Circle(ctx.target, primary ? btnPrimaryFill.Get() : btnFill.Get(), btn.cx, btn.cy, btn.radius);
+            ctx.target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(btn.cx, btn.cy), btn.radius, btn.radius),
+                                    btnRing.Get(), stroke);
+        };
+
+        // Previous button (|<)
+        drawShell(controls.prev, false);
+        {
+            const float g = controls.prev.radius * 0.40f;
+            const float barX = controls.prev.cx - g * 0.72f;
+            ctx.target->DrawLine(D2D1::Point2F(barX, controls.prev.cy - g * 0.85f),
+                                 D2D1::Point2F(barX, controls.prev.cy + g * 0.85f), white.Get(), iconStroke);
+            DrawFilledTriangle(ctx.target, white.Get(),
+                               D2D1::Point2F(barX + g * 0.15f, controls.prev.cy),
+                               D2D1::Point2F(controls.prev.cx + g * 0.95f, controls.prev.cy - g * 0.80f),
+                               D2D1::Point2F(controls.prev.cx + g * 0.95f, controls.prev.cy + g * 0.80f));
+        }
+
+        // Play / Pause toggle button
+        drawShell(controls.toggle, true);
+        {
+            const float g = controls.toggle.radius * 0.42f;
+            if (ctx.music && ctx.music->playing) {
+                const float barW = (std::max)(2.0f, g * 0.42f);
+                const float gap = g * 0.30f;
+                ctx.target->FillRectangle(
+                    D2D1::RectF(controls.toggle.cx - gap - barW, controls.toggle.cy - g,
+                                controls.toggle.cx - gap, controls.toggle.cy + g),
+                    white.Get());
+                ctx.target->FillRectangle(
+                    D2D1::RectF(controls.toggle.cx + gap, controls.toggle.cy - g,
+                                controls.toggle.cx + gap + barW, controls.toggle.cy + g),
+                    white.Get());
+            } else {
+                DrawFilledTriangle(ctx.target, white.Get(),
+                                   D2D1::Point2F(controls.toggle.cx - g * 0.55f, controls.toggle.cy - g * 0.90f),
+                                   D2D1::Point2F(controls.toggle.cx + g * 0.95f, controls.toggle.cy),
+                                   D2D1::Point2F(controls.toggle.cx - g * 0.55f, controls.toggle.cy + g * 0.90f));
+            }
+        }
+
+        // Next button (>|)
+        drawShell(controls.next, false);
+        {
+            const float g = controls.next.radius * 0.40f;
+            const float barX = controls.next.cx + g * 0.72f;
+            ctx.target->DrawLine(D2D1::Point2F(barX, controls.next.cy - g * 0.85f),
+                                 D2D1::Point2F(barX, controls.next.cy + g * 0.85f), white.Get(), iconStroke);
+            DrawFilledTriangle(ctx.target, white.Get(),
+                               D2D1::Point2F(barX - g * 0.15f, controls.next.cy),
+                               D2D1::Point2F(controls.next.cx - g * 0.95f, controls.next.cy - g * 0.80f),
+                               D2D1::Point2F(controls.next.cx - g * 0.95f, controls.next.cy + g * 0.80f));
+        }
+    }
 }
 
 void PaintStockQuote(const NativeWidgetPaintContext& ctx) {

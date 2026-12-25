@@ -861,7 +861,7 @@ S1 基础版先完成既有可靠性验收。2026-10-03 起，3D、灯光、形�
 - **验证环境**：状态机自动+Windows 动画采样。
 - **证据记录**（2026-10-03，本轮；**2026-11-28 复核**，负责人=自动推进会话）：目标 SHA=`fddc39ea`（复核时的 HEAD；首记未记目标 SHA，面板也在 2026-11-28 之前一直停在 ⏳）；实现提交=`7e08e97b`；实现=`src/include/whaledesk/WhaleSceneTimelinePolicy.h` + `src/content/runtime/WhaleSceneTimelinePolicy.cpp`（纯逻辑，无 Windows 依赖）+ `src/tests/WhaleSceneTimelinePolicyTest.cpp`（165 项）+ `src/tests/ShippedAnimationContinuity.cpp`（43 项，走真实加载链）+ `WhaleSceneRuntimeModel::Validate` 新增并发写拒绝规则。**2026-11-29 后续（行为图/确定性随机/动画混合）**：实现=`src/include/whaledesk/WhaleSceneBehaviorPolicy.h`（header-only、纯逻辑、不 include Windows 头）+ `src/tests/WhaleSceneBehaviorPolicyTest.cpp`；CI 目标 `WhaleDesKWhaleSceneBehaviorPolicyTest`。
   **本轮从代码与实测里得到的事实**（先探针、后写实现；`WhaleSceneRuntime` 的求值部分本轮未发现缺陷，缺的全在宿主侧）：
-  ① **暂停恢复此前不存在**。`AdvanceTimeline(timeSeconds)` 收的是宿主给的绝对时间，而真实宿主给 `GetTickCount64()/1000.0`（`ContentWidgetHost.cpp:717`）。于是被挡住/隐藏/锁屏的那段时间照算进动画 —— 昼夜壁纸恢复后天空直接跳到半夜。规划验收项"暂停恢复"指的是这个，不是"暂停后再点继续"。
+  ① **暂停恢复此前不存在**。`AdvanceTimeline(timeSeconds)` 收的是宿主给的绝对时间，而真实宿主给 `GetTickCount64()/1000.0`（`ContentWidgetHost.cpp:848`）。于是被挡住/隐藏/锁屏的那段时间照算进动画 —— 昼夜壁纸恢复后天空直接跳到半夜。规划验收项"暂停恢复"指的是这个，不是"暂停后再点继续"。
   ② **平滑参数过渡此前不存在**。`SetParameter` 是瞬移的，规划的能力清单里列了"平滑参数过渡"，实现为零。
   ③ **循环接缝与一帧瞬移此前没有任何检查**。`ValidateAnimation` 只查"关键帧时间严格递增"，于是"两个关键帧相距 1e-9 秒、值差 0.8"被放过：1~240fps 的任何一档下插值一次都采不到样。Loop 轨道首尾值不同也放过，每圈硬跳一次。
   ④ **两条动画写同一个属性此前不拒绝**。先声明的那条**从来不可观测**:`Initialize` 只跑 binding、不跑动画,它连起始值都贡献不了;`AdvanceTimeline` 又按声明顺序跑,后一条每帧都把它盖掉。事件触发的那条更糟 —— 只在触发那一帧赢一帧,下一帧被盖回,看起来是一次一帧的闪。现在 `Validate` 拒绝并点名。

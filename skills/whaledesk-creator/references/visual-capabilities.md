@@ -69,7 +69,7 @@ Keep enabled passes minimal (1–3 passes) for smooth 60fps.
 
 ## 8. Video Layers, Bundled Fonts & Custom HLSL
 - **Video layer (`videoRenderer`, D3D11)**: properties `video` (`assetReference` → `asset.video`), `loop` (`bool`), `playbackRate` (`0.1..4.0`), plus `blendMode`, `maskTexture`, `effect`, `opacity`, `tint`.
-- **Bundled fonts (`textRenderer`, D2D & D3D11)**: set `fontAsset` (`assetReference` → `asset.font` `.ttf`/`.otf`/`.ttc`/`.otc`), `value`, `fontSize` (`1..512`), `fontWeight` (`100..999`), `align` (`left`/`center`/`right`), `verticalAlign` (`top`/`center`/`bottom`), `color`.
+- **Bundled fonts & templates (`textRenderer`, D2D & D3D11)**: set `fontAsset` (`assetReference` → `asset.font` `.ttf`/`.otf`/`.ttc`/`.otc`), `value` (resolves `{{time.*}}` and declared host data templates on both D2D and D3D11 — NO `data.` prefix), `fontSize` (`1..512`), `fontWeight` (`100..999`), `align` (`left`/`center`/`right`), `verticalAlign` (`top`/`center`/`bottom`), `color`.
 - **Custom HLSL (`material.model: "programmable"`, D3D11)**: shader source `<= 256 KiB`, `vs_5_0`/`ps_5_0` only (no compute, no `while(true)`/`for(;;)`). Engine injects `cbuffer WhaleFrame : register(b0)` (`WhaleTime`, `WhaleDeltaTime`, `WhaleResolution`, `WhaleMousePosition`, `WhaleMouseVelocity`, `WhaleAudioVolume`, `WhaleAudioBass`, `WhaleAudioMid`, `WhaleAudioTreble`), `cbuffer WhaleObject : register(b1)`, `cbuffer WhaleParameters : register(b2)` (`WhaleParameter[16]`), `WhaleInputTexture : t0`, `WhaleMaskTexture : t1`, `WhaleLinearSampler : s0`.
 
 ## 9. Audio & Pointer Input Channels (`inputs[]` & `bindings[]`)

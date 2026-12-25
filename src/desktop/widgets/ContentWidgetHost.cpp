@@ -11,9 +11,11 @@
 #include "whaledesk/NativeWidgetHost.h"
 #include "whaledesk/NativeWidgetPreset.h"
 #include "whaledesk/RuntimeLogger.h"
+#include "whaledesk/SystemTelemetrySampler.h"
 #include "whaledesk/TodayTaskContentProvider.h"
 #include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WhaleWidgetGeometry.h"
+#include "whaledesk/WhaleWidgetLayoutPolicy.h"
 #include "whaledesk/WidgetRefreshPolicy.h"
 #include "whaledesk/WidgetFeatureRuntime.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
@@ -25,6 +27,7 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <shellapi.h>
+#include <windowsx.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -232,6 +235,12 @@ bool HasContentCapability(const content::ContentDefinition& definition, std::wst
         return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"weather") != definition.capabilities.end();
     if (capability == L"tasks.read")
         return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"tasks") != definition.capabilities.end();
+    if (capability == L"music.read")
+        return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"music") != definition.capabilities.end();
+    if (capability == L"stock.read")
+        return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"stock") != definition.capabilities.end();
+    if (capability == L"system.read")
+        return std::find(definition.capabilities.begin(), definition.capabilities.end(), L"system") != definition.capabilities.end();
     return false;
 }
 
@@ -321,11 +330,15 @@ struct ContentSlot {
     ID2D1RenderTarget* rendererTarget{};
 
     bool dragging{};
+    bool resizing{};
     POINT dragStartCursor{};
     RECT dragStartRegion{};
     DesktopWidget dragStartWidget{};
     float dragPreviewX{};
     float dragPreviewY{};
+    float resizePreviewWidth{};
+    float resizePreviewHeight{};
+    std::vector<desktop::WidgetNormRect> dragSiblings;
     float dragMonitorWidthPx{};
     float dragMonitorHeightPx{};
     ULONGLONG geometryGraceUntil{};
@@ -694,6 +707,7 @@ struct ContentWidgetHostApp {
         if (HasContentCapability(slot.definition, L"music.read")) {
             const auto music = ::whaledesk::widgets::CaptureMusicNowPlaying();
             if (!publish(L"music.available", music.available) ||
+                !publish(L"music.playing", music.playing) ||
                 !publish(L"music.title", music.title) ||
                 !publish(L"music.artist", music.artist) ||
                 !publish(L"music.status", music.status)) return false;
@@ -706,6 +720,44 @@ struct ContentWidgetHostApp {
                 !publish(L"stock.price", quote.price) ||
                 !publish(L"stock.change", quote.changePercent) ||
                 !publish(L"stock.status", quote.status)) return false;
+        }
+        if (HasContentCapability(slot.definition, L"system.read")) {
+            const auto snap = ::whaledesk::desktop::CaptureSystemTelemetrySnapshot();
+            SYSTEM_POWER_STATUS power{};
+            const bool powerOk = GetSystemPowerStatus(&power) != FALSE;
+            const std::int64_t batteryPct =
+                (powerOk && power.BatteryLifePercent <= 100)
+                    ? static_cast<std::int64_t>(power.BatteryLifePercent)
+                    : static_cast<std::int64_t>(-1);
+            const bool batteryCharging = powerOk && power.ACLineStatus == 1;
+            const std::wstring batteryStatus =
+                !powerOk ? L"未知"
+                         : ((power.BatteryFlag & 128) ? L"外接电源"
+                                                      : (batteryCharging ? L"正在充电" : L"使用电池"));
+            const bool available = snap.hasCpu || snap.hasMemory;
+            if (!publish(L"system.available", available) ||
+                !publish(L"system.cpuPercent", static_cast<std::int64_t>(snap.hasCpu ? std::llround(snap.cpuPercent) : 0)) ||
+                !publish(L"system.cpuModel", snap.cpuModel) ||
+                !publish(L"system.cpuCores", static_cast<std::int64_t>(snap.logicalCores)) ||
+                !publish(L"system.memoryPercent", static_cast<std::int64_t>(snap.hasMemory ? std::llround(snap.memoryPercent) : 0)) ||
+                !publish(L"system.memoryUsedGb", desktop::telemetry_detail::FormatGigabytes(snap.memoryUsedGb)) ||
+                !publish(L"system.memoryTotalGb", desktop::telemetry_detail::FormatGigabytes(snap.memoryTotalGb)) ||
+                !publish(L"system.gpuName", snap.gpuName) ||
+                !publish(L"system.vramPercent", static_cast<std::int64_t>(snap.hasGpu ? std::llround(snap.vramPercent) : 0)) ||
+                !publish(L"system.vramUsedGb", desktop::telemetry_detail::FormatGigabytes(snap.vramUsedGb)) ||
+                !publish(L"system.vramTotalGb", desktop::telemetry_detail::FormatGigabytes(snap.vramTotalGb)) ||
+                !publish(L"system.diskLetter", std::wstring(1, snap.diskLetter) + L":") ||
+                !publish(L"system.diskPercent", static_cast<std::int64_t>(snap.hasDisk ? std::llround(snap.diskPercent) : 0)) ||
+                !publish(L"system.diskFreeGb", desktop::telemetry_detail::FormatGigabytes(snap.diskFreeGb)) ||
+                !publish(L"system.netDown", snap.hasNetwork ? desktop::telemetry_detail::FormatByteRate(snap.netDownBytesPerSec) : std::wstring(L"--")) ||
+                !publish(L"system.netUp", snap.hasNetwork ? desktop::telemetry_detail::FormatByteRate(snap.netUpBytesPerSec) : std::wstring(L"--")) ||
+                !publish(L"system.uptime", desktop::telemetry_detail::FormatUptimeShort(snap.uptimeSeconds)) ||
+                !publish(L"system.batteryPercent", batteryPct) ||
+                !publish(L"system.batteryCharging", batteryCharging) ||
+                !publish(L"system.batteryStatus", batteryStatus) ||
+                !publish(L"system.status", available ? std::wstring(L"采样正常") : std::wstring(L"采样中"))) {
+                return false;
+            }
         }
         return true;
     }
@@ -760,6 +812,9 @@ struct ContentWidgetHostApp {
                                             &ignored) && demand.intervalMs > 0) {
                 interval = std::max<std::uint32_t>(kRefreshTickMs, demand.intervalMs);
             }
+        }
+        if (HasContentCapability(slot.definition, L"system.read")) {
+            interval = interval == 0 ? 2000u : std::min<std::uint32_t>(interval, 2000u);
         }
         // 成功路径:退避计数归零,立刻回到内容要的间隔。
         slot.nextRefreshAt = NextRefreshAt(
@@ -868,6 +923,13 @@ struct ContentWidgetHostApp {
         slot.dragStartWidget = *found;
         slot.dragPreviewX = found->x;
         slot.dragPreviewY = found->y;
+        slot.dragSiblings.clear();
+        for (const auto& raw : store.Items()) {
+            const DesktopWidget item = DesktopWidgetStore::Normalize(raw);
+            if (!item.enabled || item.id == found->id || _wcsicmp(item.monitorId.c_str(), found->monitorId.c_str()) != 0)
+                continue;
+            slot.dragSiblings.push_back(desktop::WidgetNormRect{item.x, item.y, item.width, item.height});
+        }
         const float widthPx = static_cast<float>(std::max<LONG>(1, slot.dragStartRegion.right - slot.dragStartRegion.left));
         const float heightPx = static_cast<float>(std::max<LONG>(1, slot.dragStartRegion.bottom - slot.dragStartRegion.top));
         slot.dragMonitorWidthPx = widthPx / found->width;
@@ -884,8 +946,17 @@ struct ContentWidgetHostApp {
         const int dy = cursor.y - slot.dragStartCursor.y;
         const float maxX = std::max(0.0f, 1.0f - slot.dragStartWidget.width);
         const float maxY = std::max(0.0f, 1.0f - slot.dragStartWidget.height);
-        slot.dragPreviewX = std::clamp(slot.dragStartWidget.x + dx / slot.dragMonitorWidthPx, 0.0f, maxX);
-        slot.dragPreviewY = std::clamp(slot.dragStartWidget.y + dy / slot.dragMonitorHeightPx, 0.0f, maxY);
+        float nextX = std::clamp(slot.dragStartWidget.x + dx / slot.dragMonitorWidthPx, 0.0f, maxX);
+        float nextY = std::clamp(slot.dragStartWidget.y + dy / slot.dragMonitorHeightPx, 0.0f, maxY);
+        if ((GetKeyState(VK_MENU) & 0x8000) == 0) {
+            const auto snapped = desktop::SnapWidgetPosition(
+                nextX, nextY, slot.dragStartWidget.width, slot.dragStartWidget.height,
+                slot.dragMonitorWidthPx, slot.dragMonitorHeightPx, slot.dragSiblings);
+            nextX = snapped.x;
+            nextY = snapped.y;
+        }
+        slot.dragPreviewX = nextX;
+        slot.dragPreviewY = nextY;
         const LONG appliedX = static_cast<LONG>(std::lround((slot.dragPreviewX - slot.dragStartWidget.x) * slot.dragMonitorWidthPx));
         const LONG appliedY = static_cast<LONG>(std::lround((slot.dragPreviewY - slot.dragStartWidget.y) * slot.dragMonitorHeightPx));
         SetWindowPos(slot.hwnd, nullptr, slot.dragStartRegion.left + appliedX, slot.dragStartRegion.top + appliedY,
@@ -914,6 +985,133 @@ struct ContentWidgetHostApp {
             slot.region = slot.dragStartRegion;
             return;
         }
+        DesktopWidgetStore store;
+        std::wstring ignored;
+        if (store.Load(&ignored)) {
+            if (const auto updated = store.Find(slot.widgetId)) {
+                const DesktopWidget widget = DesktopWidgetStore::Normalize(*updated);
+                const MonitorTopology topology = QueryMonitorTopology();
+                if (topology.Valid()) {
+                    const MonitorInfo* monitor = widget.monitorId.empty()
+                        ? PrimaryMonitor(topology)
+                        : FindMonitorByStableId(topology, widget.monitorId);
+                    if (monitor) slot.desktopRegion = WidgetRegionInDesktop(*monitor, widget);
+                }
+            }
+        }
+        if (slot.hwnd && IsWindow(slot.hwnd)) {
+            RECT screenRect{};
+            if (GetWindowRect(slot.hwnd, &screenRect)) {
+                POINT corners[2] = {{screenRect.left, screenRect.top}, {screenRect.right, screenRect.bottom}};
+                MapWindowPoints(nullptr, parent, corners, 2);
+                slot.region = RECT{corners[0].x, corners[0].y, corners[1].x, corners[1].y};
+            }
+        }
+        slot.geometryGraceUntil = GetTickCount64() + 2000;
+    }
+
+    bool BeginResize(ContentSlot& slot, LPARAM lParam) {
+        if (!slot.definition.geometry.resizeAllowed || !slot.hwnd) return false;
+        RECT client{};
+        if (!GetClientRect(slot.hwnd, &client)) return false;
+        const float wPx = static_cast<float>(std::max<LONG>(1, client.right - client.left));
+        const float hPx = static_cast<float>(std::max<LONG>(1, client.bottom - client.top));
+        const float localX = static_cast<float>(GET_X_LPARAM(lParam));
+        const float localY = static_cast<float>(GET_Y_LPARAM(lParam));
+        if (!desktop::HitTestResizeGrip(localX, localY, wPx, hPx)) return false;
+
+        DesktopWidgetStore store;
+        std::wstring ignored;
+        if (!store.Load(&ignored)) return false;
+        const auto found = store.Find(slot.widgetId);
+        if (!found || found->width <= 0.001f || found->height <= 0.001f) return false;
+
+        RECT screen{};
+        if (!GetWindowRect(slot.hwnd, &screen) || !GetCursorPos(&slot.dragStartCursor)) return false;
+        POINT corners[2] = {{screen.left, screen.top}, {screen.right, screen.bottom}};
+        MapWindowPoints(nullptr, parent, corners, 2);
+        slot.dragStartRegion = RECT{corners[0].x, corners[0].y, corners[1].x, corners[1].y};
+        slot.dragStartWidget = *found;
+        slot.resizePreviewWidth = found->width;
+        slot.resizePreviewHeight = found->height;
+        const float widthPx = static_cast<float>(std::max<LONG>(1, slot.dragStartRegion.right - slot.dragStartRegion.left));
+        const float heightPx = static_cast<float>(std::max<LONG>(1, slot.dragStartRegion.bottom - slot.dragStartRegion.top));
+        slot.dragMonitorWidthPx = widthPx / found->width;
+        slot.dragMonitorHeightPx = heightPx / found->height;
+        slot.resizing = slot.dragMonitorWidthPx > 1.0f && slot.dragMonitorHeightPx > 1.0f;
+        return slot.resizing;
+    }
+
+    void UpdateResize(ContentSlot& slot) {
+        if (!slot.resizing || !slot.hwnd) return;
+        POINT cursor{};
+        if (!GetCursorPos(&cursor)) return;
+        const float deltaW = static_cast<float>(cursor.x - slot.dragStartCursor.x) / slot.dragMonitorWidthPx;
+        const float deltaH = static_cast<float>(cursor.y - slot.dragStartCursor.y) / slot.dragMonitorHeightPx;
+        const auto resized = desktop::ComputeResizedWidgetRect(
+            slot.definition.geometry,
+            slot.dragStartWidget.x, slot.dragStartWidget.y,
+            slot.dragStartWidget.width, slot.dragStartWidget.height,
+            deltaW, deltaH);
+        slot.resizePreviewWidth = resized.width;
+        slot.resizePreviewHeight = resized.height;
+        const int newW = std::max<int>(1, static_cast<int>(std::lround(resized.width * slot.dragMonitorWidthPx)));
+        const int newH = std::max<int>(1, static_cast<int>(std::lround(resized.height * slot.dragMonitorHeightPx)));
+        SetWindowPos(slot.hwnd, nullptr, slot.dragStartRegion.left, slot.dragStartRegion.top,
+                     newW, newH, SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+
+    void EndResize(ContentSlot& slot, bool persist) {
+        if (!slot.resizing) return;
+        slot.resizing = false;
+        if (GetCapture() == slot.hwnd) ReleaseCapture();
+        if (!persist) {
+            SetWindowPos(slot.hwnd, nullptr,
+                         slot.dragStartRegion.left, slot.dragStartRegion.top,
+                         slot.dragStartRegion.right - slot.dragStartRegion.left,
+                         slot.dragStartRegion.bottom - slot.dragStartRegion.top,
+                         SWP_NOACTIVATE | SWP_NOZORDER);
+            return;
+        }
+        desktop::WidgetUpdateRequest request;
+        request.id = slot.widgetId;
+        request.width = slot.resizePreviewWidth;
+        request.height = slot.resizePreviewHeight;
+        const desktop::WidgetService service;
+        const auto result = service.Update(request);
+        if (!result.success) {
+            SetWindowPos(slot.hwnd, nullptr,
+                         slot.dragStartRegion.left, slot.dragStartRegion.top,
+                         slot.dragStartRegion.right - slot.dragStartRegion.left,
+                         slot.dragStartRegion.bottom - slot.dragStartRegion.top,
+                         SWP_NOACTIVATE | SWP_NOZORDER);
+            slot.region = slot.dragStartRegion;
+            return;
+        }
+        DesktopWidgetStore store;
+        std::wstring ignored;
+        if (store.Load(&ignored)) {
+            if (const auto updated = store.Find(slot.widgetId)) {
+                const DesktopWidget widget = DesktopWidgetStore::Normalize(*updated);
+                const MonitorTopology topology = QueryMonitorTopology();
+                if (topology.Valid()) {
+                    const MonitorInfo* monitor = widget.monitorId.empty()
+                        ? PrimaryMonitor(topology)
+                        : FindMonitorByStableId(topology, widget.monitorId);
+                    if (monitor) slot.desktopRegion = WidgetRegionInDesktop(*monitor, widget);
+                }
+            }
+        }
+        if (slot.hwnd && IsWindow(slot.hwnd)) {
+            RECT screenRect{};
+            if (GetWindowRect(slot.hwnd, &screenRect)) {
+                POINT corners[2] = {{screenRect.left, screenRect.top}, {screenRect.right, screenRect.bottom}};
+                MapWindowPoints(nullptr, parent, corners, 2);
+                slot.region = RECT{corners[0].x, corners[0].y, corners[1].x, corners[1].y};
+            }
+            ReleaseSurface(slot);
+            PaintSlot(slot);
+        }
         slot.geometryGraceUntil = GetTickCount64() + 2000;
     }
 
@@ -927,18 +1125,38 @@ struct ContentWidgetHostApp {
         if (!slot || !slot->owner) return DefWindowProcW(hwnd, message, wParam, lParam);
         switch (message) {
         case WM_NCHITTEST: return HTCLIENT;
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT && slot->definition.geometry.resizeAllowed) {
+                POINT cursor{};
+                RECT client{};
+                if (GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor) && GetClientRect(hwnd, &client) &&
+                    desktop::HitTestResizeGrip(
+                        static_cast<float>(cursor.x), static_cast<float>(cursor.y),
+                        static_cast<float>(std::max<LONG>(1, client.right - client.left)),
+                        static_cast<float>(std::max<LONG>(1, client.bottom - client.top)))) {
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZENWSE));
+                    return TRUE;
+                }
+            }
+            break;
         case WM_ERASEBKGND: return 1;
         case WM_LBUTTONDOWN:
-            if (slot->owner->BeginDrag(*slot)) SetCapture(hwnd);
+            if (slot->owner->BeginResize(*slot, lParam)) SetCapture(hwnd);
+            else if (slot->owner->BeginDrag(*slot)) SetCapture(hwnd);
             return 0;
         case WM_MOUSEMOVE:
-            if (slot->dragging && GetCapture() == hwnd) slot->owner->UpdateDrag(*slot);
+            if (slot->resizing && GetCapture() == hwnd) slot->owner->UpdateResize(*slot);
+            else if (slot->dragging && GetCapture() == hwnd) slot->owner->UpdateDrag(*slot);
             return 0;
         case WM_LBUTTONUP:
-            if (slot->dragging) slot->owner->EndDrag(*slot, true);
+            if (slot->resizing) slot->owner->EndResize(*slot, true);
+            else if (slot->dragging) slot->owner->EndDrag(*slot, true);
             return 0;
         case WM_CAPTURECHANGED:
-            if (slot->dragging && reinterpret_cast<HWND>(lParam) != hwnd) slot->owner->EndDrag(*slot, true);
+            if (reinterpret_cast<HWND>(lParam) != hwnd) {
+                if (slot->resizing) slot->owner->EndResize(*slot, true);
+                else if (slot->dragging) slot->owner->EndDrag(*slot, true);
+            }
             return 0;
         case WM_SIZE:
         case WM_DPICHANGED:
@@ -962,6 +1180,7 @@ struct ContentWidgetHostApp {
     }
 
     bool EnsureWindows() {
+        ::whaledesk::desktop::PrimeSystemTelemetryBaseline();
         WNDCLASSEXW surface{};
         surface.cbSize = sizeof(surface);
         surface.hInstance = instance;
@@ -1106,7 +1325,7 @@ struct ContentWidgetHostApp {
                 CreateSlot(widget, runtime, desktopRegion, mappedRegion);
                 continue;
             }
-            if (existing->dragging || existing->geometryGraceUntil > GetTickCount64()) continue;
+            if (existing->dragging || existing->resizing || existing->geometryGraceUntil > GetTickCount64()) continue;
 
             const bool runtimeChanged = existing->source != runtime.source ||
                                         existing->packageRoot != runtime.packageRoot ||

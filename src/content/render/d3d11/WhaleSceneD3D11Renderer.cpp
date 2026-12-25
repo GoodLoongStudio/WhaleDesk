@@ -6,6 +6,8 @@
 #include "whaledesk/WhaleLayerParallax.h"
 #include "whaledesk/WhaleAssetDatabase.h"
 #include "whaledesk/WhaleAnalyticParticleField.h"
+#include "whaledesk/WhaleContentDataBinding.h"
+#include "whaledesk/WhaleContentDefinitionLoader.h"
 #include "whaledesk/WhaleContentPackage.h"
 #include "whaledesk/WhaleD3D11ParticleRenderer.h"
 #include "whaledesk/WhaleD3D11RenderTarget.h"
@@ -973,9 +975,11 @@ struct WhaleSceneD3D11Renderer::Impl {
 
     HWND window{};
     LoadedWhaleContentPackage package;
+    ContentDefinition contentDefinition;
     SceneRuntimeDefinition definition;
     WhaleAssetDatabase assets;
     WhaleSceneRuntime runtime;
+    ContentDataValues hostData;
     WhaleParticleRuntime particleRuntime;
     WhaleD3D11ParticleRenderer particleRenderer;
     std::vector<PreparedSprite> sprites;
@@ -2067,6 +2071,8 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (!WhaleContentPackage::Load(packageRoot, &package, &lastError)) return Error(error, lastError);
         if (package.manifest.kind != ContentKind::Wallpaper || package.manifest.runtime != ContentRuntimeKind::Scene)
             return Error(error, L"Whale Scene D3D11 renderer requires a wallpaper scene package.");
+        if (!WhaleContentDefinitionLoader::FromPackage(package, &contentDefinition, &lastError))
+            return Error(error, lastError);
         if (!WhaleSceneSerializer::DeserializePackage(package, &definition, &lastError)) return Error(error, lastError);
         // WE-D1: D3D11 executes spatial:3d scenes (mesh assets/primitives, camera,
         // depth buffer, up to 12 lights, and Linear/Exponential fog), while D2D continues
@@ -2758,6 +2764,9 @@ struct WhaleSceneD3D11Renderer::Impl {
             static_cast<float>(colorTarget->Height()));
         const D2D1_MATRIX_3X2_F identity = D2D1::Matrix3x2F::Identity();
 
+        ContentDataSnapshot data = WhaleTimeDataProvider::CaptureLocalTime();
+        for (const auto& [path, value] : hostData) data.values[path] = value;
+
         target->BeginDraw();
         bool failed = false;
         std::wstring textError;
@@ -2799,7 +2808,16 @@ struct WhaleSceneD3D11Renderer::Impl {
 
             for (const auto& component : node.components) {
                 if (component.kind != ComponentKind::TextRenderer) continue;
-                const std::wstring text = ReadString(runtime.GetProperty(PropertyAddress{component.id, L"value"}));
+                const std::wstring source = ReadString(runtime.GetProperty(PropertyAddress{component.id, L"value"}));
+                if (source.empty()) continue;
+
+                std::wstring text = source;
+                if (source.find(L"{{") != std::wstring::npos) {
+                    if (!WhaleContentDataBinding::ResolveTemplate(contentDefinition, data, source, &text, &textError)) {
+                        failed = true;
+                        break;
+                    }
+                }
                 if (text.empty()) continue;
 
                 const float fontSize = static_cast<float>(ClampSceneFontSize(
@@ -2997,6 +3015,22 @@ struct WhaleSceneD3D11Renderer::Impl {
         return true;
     }
 
+    bool SetDataValue(std::wstring_view path, PropertyValue value, std::wstring* error) {
+        if (!loaded) return Error(error, L"Whale Scene D3D11 renderer is not loaded.");
+        if (path.empty() || path.size() > 256) return Error(error, L"Content host data path is invalid.");
+        std::wstring capabilityError;
+        if (!WhaleContentCapabilityBroker::CanRead(contentDefinition, path, &capabilityError))
+            return Error(error, capabilityError);
+        hostData[std::wstring(path)] = std::move(value);
+        lastError.clear();
+        if (error) error->clear();
+        return true;
+    }
+
+    void ClearDataValues() noexcept {
+        hostData.clear();
+    }
+
     bool Resize(unsigned nextWidth, unsigned nextHeight, std::wstring* error) {
         if (!swapChain || !context) return Error(error, L"Whale Scene D3D11 swap-chain is not available.");
         nextWidth = std::max(1u, nextWidth);
@@ -3068,8 +3102,10 @@ struct WhaleSceneD3D11Renderer::Impl {
         activeColorProfile = SwapChainColorProfile::SdrBgra8;
         shaderGuard.Reset();
         runtime.Reset();
+        hostData.clear();
         assets.Clear();
         definition = {};
+        contentDefinition = {};
         package = {};
         postProcessPlan = {};
         renderGraph = {};
@@ -3100,6 +3136,14 @@ bool WhaleSceneD3D11Renderer::Draw(float timeSeconds, std::wstring* error) {
 
 bool WhaleSceneD3D11Renderer::Resize(unsigned width, unsigned height, std::wstring* error) {
     return impl_->Resize(width, height, error);
+}
+
+bool WhaleSceneD3D11Renderer::SetDataValue(std::wstring_view path, PropertyValue value, std::wstring* error) {
+    return impl_->SetDataValue(path, std::move(value), error);
+}
+
+void WhaleSceneD3D11Renderer::ClearDataValues() noexcept {
+    impl_->ClearDataValues();
 }
 
 void WhaleSceneD3D11Renderer::Reset() noexcept { impl_->Reset(); }

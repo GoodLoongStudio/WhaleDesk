@@ -38,7 +38,7 @@ Rules:
 - `kind`: `"wallpaper"` for `.wdwall` (legacy `.mdwall`), `"widget"` for `.wdwidget` (legacy `.mdwidget`).
 - `runtime`: `"scene"`.
 - `entry`: `"scene.json"`.
-- `capabilities`: closed set of 5 real data capabilities — `"clock.read"`, `"weather.read"`, `"tasks.read"`, `"music.read"`, `"stock.read"`. Leave `[]` for wallpapers that only use `inputs[]`.
+- `capabilities`: closed set of 6 real data capabilities — `"clock.read"`, `"weather.read"`, `"tasks.read"`, `"music.read"`, `"stock.read"`, `"system.read"`. Leave `[]` for wallpapers that only use `inputs[]`.
 - Widgets MUST also include a `geometry` object (see `references/widgets-and-data.md`).
 
 ## 3. `parameters.json` (Optional User-Tunable Controls)

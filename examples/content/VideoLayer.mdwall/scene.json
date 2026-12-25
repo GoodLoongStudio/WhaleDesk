@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "id": "scene://video-layer",
+  "kind": "wallpaper",
+  "profile": "wallpaper",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://root/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://video",
+      "name": "Video Background",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://video/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "rotation", "type": "float", "default": 0.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://video/layer",
+          "kind": "videoRenderer",
+          "properties": [
+            {"name": "video", "type": "assetReference", "default": "asset://video/loop"},
+            {"name": "loop", "type": "bool", "default": true},
+            {"name": "playbackRate", "type": "float", "default": 1.0},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {"id": "asset://video/loop", "type": "video", "source": "assets/loop.mp4"}
+  ],
+  "shaders": [],
+  "materials": [],
+  "inputs": [
+    {"id": "input://frame/time", "type": "float", "default": 0.0}
+  ],
+  "bindings": []
+}

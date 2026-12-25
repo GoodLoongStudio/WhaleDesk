@@ -7,6 +7,7 @@
 // è¿ééªçæ¯ç®æ¯,ä¸éªæ¸²æ:çæ­£æå®è½å°åç´ è¦æ¹å®¿ä¸»,é£éè¦ Windowsã
 #include "whaledesk/DesktopWidgetStore.h"
 #include "whaledesk/WhaleWidgetGeometry.h"
+#include "whaledesk/WhaleWidgetLayoutPolicy.h"
 #include "whaledesk/WhaleContentModel.h"
 #include "whaledesk/WidgetTextOverflowPolicy.h"
 
@@ -873,6 +874,99 @@ int wmain() {
             CheckNear((out.width / out.height) / (wide.width / wide.height), 1.7778f / 0.5625f, 1e-5f,
                       "ç­æ¯ç¼©å°ç¨åä¸ä¸ªç³»æ°,å½¢ç¶ä»ç¶ä¿ä½");
         }
+    }
+
+    // ---- 13. Layout policy: snapping, resize grip, bounded corner resize ----
+    {
+        // Edge margin snap
+        const std::vector<WidgetNormRect> noSiblings;
+        const auto edgeSnap = SnapWidgetPosition(0.012f, 0.010f, 0.20f, 0.20f, 1920.0f, 1080.0f, noSiblings);
+        Check(edgeSnap.snappedX && edgeSnap.snappedY, "edge snap flags set");
+        CheckNear(edgeSnap.x, 16.0f / 1920.0f, 1e-5f, "snap left edge to 16px margin");
+        CheckNear(edgeSnap.y, 16.0f / 1080.0f, 1e-5f, "snap top edge to 16px margin");
+
+        // Monitor horizontal center snap
+        const auto centerSnap = SnapWidgetPosition(0.402f, 0.200f, 0.20f, 0.20f, 1920.0f, 1080.0f, noSiblings);
+        CheckNear(centerSnap.x, 0.40f, 1e-5f, "snap X to monitor horizontal center");
+
+        // Sibling gap snap (12px gap to the right of sibling ending at x=0.30)
+        const std::vector<WidgetNormRect> siblings{{0.10f, 0.20f, 0.20f, 0.20f}};
+        const float nearSiblingX = 0.30f + 10.0f / 1920.0f;
+        const auto sibSnap = SnapWidgetPosition(nearSiblingX, 0.201f, 0.20f, 0.20f, 1920.0f, 1080.0f, siblings);
+        CheckNear(sibSnap.x, 0.30f + 12.0f / 1920.0f, 1e-5f, "snap X to sibling right edge + gap");
+        CheckNear(sibSnap.y, 0.20f, 1e-5f, "snap Y aligned with sibling top");
+
+        // Grid fallback (16px step)
+        const auto gridSnap = SnapWidgetPosition(0.15f, 0.25f, 0.20f, 0.20f, 1920.0f, 1080.0f, noSiblings);
+        CheckNear(gridSnap.x * 1920.0f, std::round(0.15f * 1920.0f / 16.0f) * 16.0f, 1e-3f,
+                  "grid snap rounds X to 16px step");
+        CheckNear(gridSnap.y * 1080.0f, std::round(0.25f * 1080.0f / 16.0f) * 16.0f, 1e-3f,
+                  "grid snap rounds Y to 16px step");
+
+        // NaN / zero monitor safety
+        const auto nanSnap = SnapWidgetPosition(
+            std::numeric_limits<float>::quiet_NaN(), 2.0f, 0.20f, 0.20f, 0.0f, 0.0f, noSiblings);
+        Check(std::isfinite(nanSnap.x) && std::isfinite(nanSnap.y) &&
+                  nanSnap.x == 0.0f && nanSnap.y <= 0.80f + 1e-5f,
+              "SnapWidgetPosition clamps NaN/out-of-bounds safely on invalid monitor");
+
+        // HitTestResizeGrip
+        Check(HitTestResizeGrip(190.0f, 195.0f, 200.0f, 200.0f), "bottom-right corner hits resize grip");
+        Check(!HitTestResizeGrip(100.0f, 100.0f, 200.0f, 200.0f), "interior misses resize grip");
+        Check(!HitTestResizeGrip(10.0f, 10.0f, 20.0f, 20.0f), "tiny widget disables resize grip");
+
+        // Fixed widget refuses resize
+        ContentGeometryPolicy fixedPolicy;
+        fixedPolicy.defaultWidth = 0.25f;
+        fixedPolicy.defaultHeight = 0.20f;
+        fixedPolicy.minWidth = 0.25f;
+        fixedPolicy.maxWidth = 0.25f;
+        fixedPolicy.minHeight = 0.20f;
+        fixedPolicy.maxHeight = 0.20f;
+        fixedPolicy.resizeAllowed = false;
+        const auto fixedOut = ComputeResizedWidgetRect(fixedPolicy, 0.1f, 0.1f, 0.25f, 0.20f, 0.1f, 0.1f);
+        CheckNear(fixedOut.width, 0.25f, 1e-6f, "fixed policy ignores resize deltaW");
+        CheckNear(fixedOut.height, 0.20f, 1e-6f, "fixed policy ignores resize deltaH");
+
+        // Free resizable widget clamps to min/max and monitor right/bottom edge
+        ContentGeometryPolicy freePolicy;
+        freePolicy.defaultWidth = 0.25f;
+        freePolicy.defaultHeight = 0.20f;
+        freePolicy.minWidth = 0.15f;
+        freePolicy.maxWidth = 0.45f;
+        freePolicy.minHeight = 0.12f;
+        freePolicy.maxHeight = 0.40f;
+        freePolicy.resizeAllowed = true;
+        const auto clampedBig = ComputeResizedWidgetRect(freePolicy, 0.70f, 0.75f, 0.25f, 0.20f, 0.50f, 0.50f);
+        Check(clampedBig.x + clampedBig.width <= 1.0f + 1e-6f, "resize width clamped to monitor right");
+        Check(clampedBig.y + clampedBig.height <= 1.0f + 1e-6f, "resize height clamped to monitor bottom");
+        const auto clampedSmall = ComputeResizedWidgetRect(freePolicy, 0.10f, 0.10f, 0.25f, 0.20f, -0.50f, -0.50f);
+        CheckNear(clampedSmall.width, 0.15f, 1e-6f, "resize width clamped to minWidth");
+        CheckNear(clampedSmall.height, 0.12f, 1e-6f, "resize height clamped to minHeight");
+
+        // Aspect-ratio-locked resize preserves aspectRatio AND validates through WhaleContentModel
+        ContentDefinition lockedDef;
+        lockedDef.id = L"test.resizable-locked";
+        lockedDef.name = L"Locked Resizable";
+        lockedDef.version = L"1.0.0";
+        lockedDef.kind = ContentKind::Widget;
+        lockedDef.runtime = ContentRuntimeKind::Scene;
+        lockedDef.entry = L"scene.json";
+        lockedDef.geometry.defaultWidth = 0.30f;
+        lockedDef.geometry.defaultHeight = 0.20f;
+        lockedDef.geometry.minWidth = 0.15f;
+        lockedDef.geometry.maxWidth = 0.48f;
+        lockedDef.geometry.minHeight = 0.10f;
+        lockedDef.geometry.maxHeight = 0.32f;
+        lockedDef.geometry.resizeAllowed = true;
+        lockedDef.geometry.aspectRatio = 1.5f;
+        const auto arOut = ComputeResizedWidgetRect(lockedDef.geometry, 0.10f, 0.10f, 0.30f, 0.20f, 0.09f, 0.01f);
+        CheckNear(arOut.width / arOut.height, 1.5f, 1e-4f, "aspect-locked resize preserves ratio");
+        ContentInstance arInst = At(arOut.x, arOut.y, arOut.width, arOut.height);
+        arInst.definitionId = lockedDef.id;
+        std::wstring arErr;
+        Check(WhaleContentModel::ValidateInstance(lockedDef, arInst, &arErr),
+              "aspect-locked resized instance passes WhaleContentModel::ValidateInstance");
     }
 
     if (g_failures != 0) {

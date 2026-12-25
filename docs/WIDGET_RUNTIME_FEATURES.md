@@ -7,14 +7,14 @@
 
 | 能力 | 入口 | 真正执行的位置 | 现在能不能看到 |
 | --- | --- | --- | --- |
-| 音乐（系统正在播放） | 原生卡片 `native:now-playing` | `WidgetFeatureRuntime.cpp` 读 Windows 媒体会话 | 能。没有会话时卡片写"没有正在播放的媒体" |
+| 音乐（系统正在播放） | 原生卡片 `native:now-playing` | `WidgetFeatureRuntime.cpp` 经短生命周期 MTA 线程读/控 Windows 媒体会话 | 能。显示曲目/状态并支持上一首、播放/暂停、下一首（经 `WidgetActionRegistry` 派发） |
 | 行情 | 原生卡片 `native:stock-quote` | 同一个运行时用 WinHTTP 读公开行情，60 秒缓存、3 秒超时 | 能。失败时卡片写"行情暂时读不到"，不编价格 |
 | 网页 | 原生卡片 `native:web-panel` | 组件运行时的 `WidgetWebPanelRequests` 起独立 WebView2 表面 | 能。地址可配，见下 |
 | 视频 | 原生卡片 `native:video-panel` | 组件宿主给卡片配一个兄弟窗口，交给 Media Foundation 播放 | 能。文件可配，见下 |
-| 内容包读音乐/行情 | `capabilities: ["music"]` / `["stock"]` | 内容宿主把 `music.*` / `stock.*` 发布给渲染器 | 能。模板可写 `{{data.music.title}}`、`{{data.stock.price}}` |
-| D3D11 文字 | 场景里的 `TextRenderer` | D3D11 在 Present 前用 DirectWrite 画到 BGRA 交换链 | 能画；位置固定为左上角逐行排列，暂不套节点变换，也不解析 `{{data.*}}` 模板 |
+| 内容包读音乐/行情/系统遥测 | `capabilities: ["music.read"]` / `["stock.read"]` / `["system.read"]` | 内容宿主把 `music.*` / `stock.*` / `system.*` 发布给渲染器 | 能。模板直接写 `{{music.title}}`、`{{stock.price}}`、`{{system.cpuPercent}}%`（不加 `data.` 前缀） |
+| D3D11 文字 | 场景里的 `TextRenderer` | D3D11 在 Present 前用 DirectWrite 画到 BGRA 交换链 | 能画；已支持节点变换、包内 `asset.font` 与 `{{time.*}}`/已声明宿主数据模板解析 |
 | 脚本组件 | `scene.script` | 仍然没有执行器 | 不能。目录里仍是 DeclaredOnly |
-| 场景内视频层 | `scene.videoRenderer` | 仍然没有执行器 | 不能。视频是"组件表面播放"，不是场景图层 |
+| 场景内视频层 | `scene.videoRenderer` | D3D11 通过 Media Foundation SourceReader 纹理管线执行 | 能（仅 D3D11；D2D 显式拒绝并自动路由） |
 
 ## 参数：模板 + 自定义
 
@@ -78,9 +78,10 @@ muted=1
 
 - 网页是**独立子进程**，和壁纸的 WebView2 隔离；它按组件的显示器矩形建表面，点击落在网页上，不再穿透到桌面图标。
 - 视频是**独立窗口**，盖在卡片矩形上。它不能画进分层窗口或 D3D 交换链表面，所以不能复用卡片的绘制路径。
-- 音乐和行情都在组件宿主的刷新线程里读。媒体会话在 STA 线程上会直接放弃（避免卡死桌面），行情有 3 秒超时。
+- 音乐和行情都在组件宿主的刷新线程里读。媒体会话查询与控制均在短生命周期 MTA 线程上执行，避免与 STA UI 线程冲突；行情有 3 秒超时。
 - 原生卡片的集合现在是 11 个预设：时钟、待办、天气、日历、电池、系统监控、桌面宠物、正在播放、股票行情、网页、视频。
-- 内容包的 `music.read` / `stock.read` 已进能力目录（72 条），但内容作者仍要自己写模板；宿主只发数据，不替作者排版。
+- 内容包的 `music.read` / `stock.read` / `system.read` 已进能力目录（79 条，含 61 条可创作且可执行能力，示例包 61/61 全覆盖），但内容作者仍要自己写模板；宿主只发数据，不替作者排版。
+- 交互与布局：原生与 Content 组件拖动时支持边距(16px)/中心/相邻组件/16px 网格吸附（按住 `Alt` 自由放置）；声明 `resize: true` 的 Content 组件支持右下角拖角缩放并强制 `[min, max]` 与可选 `aspectRatio`。
 
 ## 仍然缺的执行器
 

@@ -85,6 +85,11 @@ int wmain() {
 
     // ---- 2. 未知能力被拒:关闭"虚构能力" ----
     Check(IsCatalogCapability("clock.read"), "已发行的清单能力在目录里。");
+    Check(IsCatalogCapability("system.read"), "system.read 已登记进能力目录。");
+    Check(QueryCapability("system.read").klass == CapabilityQueryClass::Real,
+          "system.read 为可执行能力。");
+    Check(QueryCapability("clock.read", BackendBit(ContentBackend::D3D11)).klass == CapabilityQueryClass::Real,
+          "D3D11 TextRenderer 已接入模板解析,clock.read 在 D3D11 上也是 Real。");
     Check(IsCatalogCapability("theme.wallpaper"),
           "官方壁纸在声明的包级能力也要在 —— 否则一拒绝就会让三个已发行包加载失败。");
     Check(!IsCatalogCapability("audio.read"), "没接上的能力不能凭名字通过。");
@@ -150,6 +155,7 @@ int wmain() {
     Check(FindDataPrefixCapability(L"tasks.total") != nullptr, "tasks.* 是可读数据。");
     Check(FindDataPrefixCapability(L"music.title") != nullptr, "music.* 是可读数据。");
     Check(FindDataPrefixCapability(L"stock.price") != nullptr, "stock.* 是可读数据。");
+    Check(FindDataPrefixCapability(L"system.cpuPercent") != nullptr, "system.* 是可读数据。");
     Check(FindDataPrefixCapability(L"media.nowPlaying") == nullptr,
           "没有 media 提供方,所以 media.* 不可读 —— 而不是读了给个空值。");
     Check(FindDataPrefixCapability(L"time") == nullptr, "不带点的前缀不算,拼错的不会被当成支持。");

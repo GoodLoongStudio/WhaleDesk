@@ -45,7 +45,7 @@ S3 WALL-01～07（运行时扩展，守 S1 稳定门）；S4 WPRO 全套（除 C
 | `WidgetRefreshPolicy` | 板表 WPRO-05 | 两个宿主已接 `ReportFailure` 收束点 | 保留，真机风扇/能耗待签 |
 | 能力目录 68 条 + 后端矩阵 | `src/content/binding/WhaleCapabilityCatalog.cpp` | `deviceVerified` 恒 false；D-4/D-5 只关一半 | 用于 CAP-04 显式降级判定，不重建 |
 | `ContentWidgetPreviewRenderer` | `src/ui/wallpaper/ContentWidgetPreviewRenderer.cpp:1-15` | 已用同一 D2D 渲染器 + 真实 host 数据 | 组件预览可直接复用；壁纸预览不是 |
-| `ContentWidgetHost::AspectVerdict` | `src/desktop/widgets/ContentWidgetHost.cpp:384-394` | 只写诊断（FHD 1.78×、超宽 3.56×），不参与布局 | 诊断保留；是否转约束属产品决策 |
+| `ContentWidgetHost::AspectVerdict` | `src/desktop/widgets/ContentWidgetHost.cpp:403-417` | 只写诊断（FHD 1.78×、超宽 3.56×），不参与布局 | 诊断保留；是否转约束属产品决策 |
 | D3D11 后处理 8 效果 | `src/content/render/d3d11/WhaleSceneD3D11Renderer.cpp:490-544` | 真实多 Pass；D2D 静默忽略 | 做"显式拒绝/降级"，不补 D2D 实现 |
 
 ## 3. 增量设计（4 个生产接线点）
@@ -90,7 +90,7 @@ Surface 点击"完成待办"
 
 ### 3.3 CAP-04：判定同源（先做判定，视觉容差留真机）
 
-**文件**：`GeneratedDesktopPreview.cpp:384-389`（WebView2 自写 HTML 预览）、`ContentWidgetPreviewRenderer.cpp:1-15`（D2D 同源）、`WhaleCapabilityCatalog.cpp`、`ContentPackageValidator.cpp`、`ContentWidgetHost.cpp:384-394`。
+**文件**：`GeneratedDesktopPreview.cpp:384-389`（WebView2 自写 HTML 预览）、`ContentWidgetPreviewRenderer.cpp:1-15`（D2D 同源）、`WhaleCapabilityCatalog.cpp`、`ContentPackageValidator.cpp`、`ContentWidgetHost.cpp:403-417`。
 
 **事实**：组件预览已同源；**Scene 壁纸预览仍是 WebView2 HTML**，与桌面不同源。D2D 静默忽略 `postProcesses`，三官方壁纸 `materials[]/postProcesses[]` 全空——"看起来一致"是空数组的巧合。
 

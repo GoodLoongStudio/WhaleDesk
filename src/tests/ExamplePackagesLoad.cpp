@@ -414,8 +414,8 @@ int wmain() {
     std::printf("\n能力覆盖(口径与 scripts/verify-skill-teaches-executable-capabilities.sh 一致)\n");
     const auto probes = RequiredCapabilityProbes();
     Check(!probes.empty(), "从能力目录读出了可创作且可执行的能力(不是 0 条)");
-    Check(probes.size() == 45,
-          "可创作且可执行的能力仍是 45 条(目录一变这条就红,这是有意的摩擦:新能力要配示例)");
+    Check(probes.size() == 61,
+          "可创作且可执行的能力是 61 条(目录一变这条就红,这是有意的摩擦:新能力要配示例)");
     std::size_t unnamed = 0;
     for (const auto& probe : probes) {
         if (probe.authoringName.empty()) {

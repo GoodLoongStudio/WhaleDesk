@@ -276,7 +276,8 @@
     {"id": "input://audio/mid", "type": "float", "default": 0.0},
     {"id": "input://audio/highmid", "type": "float", "default": 0.0},
     {"id": "input://audio/treble", "type": "float", "default": 0.0},
-    {"id": "input://audio/beat", "type": "bool", "default": false}
+    {"id": "input://audio/beat", "type": "bool", "default": false},
+    {"id": "input://audio/spectrum", "type": "vec4", "default": [0.0, 0.0, 0.0, 0.0]}
   ],
   "bindings": [
     {

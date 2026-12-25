@@ -16,6 +16,7 @@
 #include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
 #include "whaledesk/WidgetDataActionContract.h"
+#include "whaledesk/WhaleWidgetLayoutPolicy.h"
 #include "whaledesk/WidgetFeatureRuntime.h"
 #include "whaledesk/WidgetRefreshPolicy.h"
 #include "whaledesk/VideoWallpaperPlayer.h"
@@ -255,6 +256,7 @@ struct NativeSlot {
     DesktopWidget dragStartWidget_{};
     float dragPreviewX_{};
     float dragPreviewY_{};
+    std::vector<::whaledesk::desktop::WidgetNormRect> dragSiblings_;
     float dragMonitorWidthPx_{};
     float dragMonitorHeightPx_{};
     ULONGLONG geometryGraceUntil{};
@@ -903,7 +905,76 @@ struct NativeWidgetHostApp {
         definition.requiresWritePermission = true;
         definition.idempotent = true;
         taskActions.Register(std::move(definition));
+
+        for (const auto& [actionId, summary] : std::array<std::pair<const wchar_t*, const wchar_t*>, 3>{{
+                 {::whaledesk::desktop::kMediaPrevActionId, L"切换上一首媒体"},
+                 {::whaledesk::desktop::kMediaToggleActionId, L"播放或暂停媒体"},
+                 {::whaledesk::desktop::kMediaNextActionId, L"切换下一首媒体"},
+             }}) {
+            ::whaledesk::desktop::WidgetActionDefinition mediaDef;
+            mediaDef.id = actionId;
+            mediaDef.targetProviderId = L"music";
+            mediaDef.summary = summary;
+            mediaDef.requiresWritePermission = true;
+            mediaDef.idempotent = true;
+            taskActions.Register(std::move(mediaDef));
+        }
         taskActionsRegistered = true;
+    }
+
+    bool TryHandleNowPlayingClick(NativeSlot& slot, LPARAM lParam) {
+        if (slot.preset != NativeWidgetPreset::NowPlaying) return false;
+        if (!slot.hwnd || !IsWindow(slot.hwnd)) return false;
+        RECT client{};
+        if (!GetClientRect(slot.hwnd, &client)) return false;
+
+        const UINT dpi = std::max<UINT>(USER_DEFAULT_SCREEN_DPI, GetDpiForWindow(slot.hwnd));
+        const float toDip = 96.0f / static_cast<float>(dpi);
+        const float x = static_cast<float>(GET_X_LPARAM(lParam)) * toDip;
+        const float y = static_cast<float>(GET_Y_LPARAM(lParam)) * toDip;
+        const float width = static_cast<float>(std::max<LONG>(1, client.right - client.left)) * toDip;
+        const float height = static_cast<float>(std::max<LONG>(1, client.bottom - client.top)) * toDip;
+        const float scale = NativeWidgetCardScale(slot.preset, width, height);
+
+        const auto control = ::whaledesk::desktop::NowPlayingControlAtPoint(width, height, x, y, scale);
+        if (control == ::whaledesk::desktop::NowPlayingControl::None) return false;
+
+        const wchar_t* actionId = ::whaledesk::desktop::kMediaToggleActionId;
+        ::whaledesk::widgets::MusicTransportCommand command =
+            ::whaledesk::widgets::MusicTransportCommand::TogglePlayPause;
+        if (control == ::whaledesk::desktop::NowPlayingControl::Previous) {
+            actionId = ::whaledesk::desktop::kMediaPrevActionId;
+            command = ::whaledesk::widgets::MusicTransportCommand::Previous;
+        } else if (control == ::whaledesk::desktop::NowPlayingControl::Next) {
+            actionId = ::whaledesk::desktop::kMediaNextActionId;
+            command = ::whaledesk::widgets::MusicTransportCommand::Next;
+        }
+
+        EnsureTaskActions();
+        ::whaledesk::desktop::WidgetActionRequest request;
+        request.actionId = actionId;
+        request.targetId = slot.widgetId;
+        request.operationId = std::wstring(actionId) + L"/" + slot.widgetId + L"/" +
+                              std::to_wstring(++taskOperationCounter) + L"/" +
+                              std::to_wstring(GetTickCount64());
+        const bool revoked = TaskWriteRevoked(slot);
+        std::wstring mediaStatus;
+        const auto result = taskActions.Dispatch(
+            request,
+            [&](const ::whaledesk::desktop::WidgetActionRequest&) {
+                return ::whaledesk::widgets::InvokeMusicTransportCommand(command, &mediaStatus);
+            },
+            revoked);
+        if (!result.succeeded) {
+            LogSlot(whaledesk::log::Level::Warn, L"媒体控制失败", slot,
+                    L"action=" + std::wstring(actionId) + L" code=" + result.code +
+                        L" detail=" + (mediaStatus.empty() ? result.message : mediaStatus));
+        } else {
+            LogSlot(whaledesk::log::Level::Info, L"媒体控制成功", slot,
+                    L"action=" + std::wstring(actionId) + L" detail=" + mediaStatus);
+            PaintSlot(slot);
+        }
+        return true;
     }
 
     // 完成待办是否已被撤销:组件被禁用或已从桌面移除后,常驻卡片还在的那一小段时间里
@@ -987,6 +1058,16 @@ struct NativeWidgetHostApp {
         slot.dragStartWidget_ = *found;
         slot.dragPreviewX_ = found->x;
         slot.dragPreviewY_ = found->y;
+        slot.dragSiblings_.clear();
+        for (const auto& raw : store.Items()) {
+            const DesktopWidget item = DesktopWidgetStore::Normalize(raw);
+            if (!item.enabled || item.id == found->id ||
+                _wcsicmp(item.monitorId.c_str(), found->monitorId.c_str()) != 0) {
+                continue;
+            }
+            slot.dragSiblings_.push_back(
+                ::whaledesk::desktop::WidgetNormRect{item.x, item.y, item.width, item.height});
+        }
         const float widthPx = static_cast<float>(std::max<LONG>(1, slot.dragStartRegion_.right - slot.dragStartRegion_.left));
         const float heightPx = static_cast<float>(std::max<LONG>(1, slot.dragStartRegion_.bottom - slot.dragStartRegion_.top));
         slot.dragMonitorWidthPx_ = widthPx / found->width;
@@ -1003,8 +1084,17 @@ struct NativeWidgetHostApp {
         const int dy = cursor.y - slot.dragStartCursor_.y;
         const float maxX = std::max(0.0f, 1.0f - slot.dragStartWidget_.width);
         const float maxY = std::max(0.0f, 1.0f - slot.dragStartWidget_.height);
-        slot.dragPreviewX_ = std::clamp(slot.dragStartWidget_.x + static_cast<float>(dx) / slot.dragMonitorWidthPx_, 0.0f, maxX);
-        slot.dragPreviewY_ = std::clamp(slot.dragStartWidget_.y + static_cast<float>(dy) / slot.dragMonitorHeightPx_, 0.0f, maxY);
+        float nextX = std::clamp(slot.dragStartWidget_.x + static_cast<float>(dx) / slot.dragMonitorWidthPx_, 0.0f, maxX);
+        float nextY = std::clamp(slot.dragStartWidget_.y + static_cast<float>(dy) / slot.dragMonitorHeightPx_, 0.0f, maxY);
+        if ((GetKeyState(VK_MENU) & 0x8000) == 0) {
+            const auto snapped = ::whaledesk::desktop::SnapWidgetPosition(
+                nextX, nextY, slot.dragStartWidget_.width, slot.dragStartWidget_.height,
+                slot.dragMonitorWidthPx_, slot.dragMonitorHeightPx_, slot.dragSiblings_);
+            nextX = snapped.x;
+            nextY = snapped.y;
+        }
+        slot.dragPreviewX_ = nextX;
+        slot.dragPreviewY_ = nextY;
         const LONG appliedX = static_cast<LONG>(std::lround((slot.dragPreviewX_ - slot.dragStartWidget_.x) * slot.dragMonitorWidthPx_));
         const LONG appliedY = static_cast<LONG>(std::lround((slot.dragPreviewY_ - slot.dragStartWidget_.y) * slot.dragMonitorHeightPx_));
         const LONG width = slot.dragStartRegion_.right - slot.dragStartRegion_.left;
@@ -1084,6 +1174,7 @@ struct NativeWidgetHostApp {
             // 命中待办行时这次点击属于"完成待办",不再当作拖动起点:
             // 卡片上的复选框若点不动,它就不是复选框,只是一块画上去的圆。
             if (slot->owner->TryCompleteTaskAt(*slot, lParam)) return 0;
+            if (slot->owner->TryHandleNowPlayingClick(*slot, lParam)) return 0;
             if (slot->owner->BeginDrag(*slot)) SetCapture(hwnd);
             return 0;
         case WM_MOUSEMOVE:

@@ -1,0 +1,196 @@
+{
+  "schema": 1,
+  "id": "scene://template-widget-system-telemetry",
+  "kind": "widget",
+  "profile": "widget",
+  "spatial": "2d",
+  "rootNodeId": "node://root",
+  "nodes": [
+    {
+      "id": "node://root",
+      "name": "Root",
+      "parentId": "",
+      "enabled": true,
+      "components": []
+    },
+    {
+      "id": "node://card",
+      "name": "GlassCard",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://card/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 0.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://card/bg",
+          "kind": "spriteRenderer",
+          "properties": [
+            {"name": "opacity", "type": "float", "default": 0.85},
+            {"name": "cornerRadius", "type": "float", "default": 20.0},
+            {"name": "materialId", "type": "string", "default": "material://glass"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://cpu",
+      "name": "CpuMetric",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://cpu/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, -40.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://cpu/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "CPU {{system.cpuPercent}}%"},
+            {"name": "fontSize", "type": "float", "default": 30.0},
+            {"name": "fontWeight", "type": "int", "default": 700},
+            {"name": "align", "type": "string", "default": "center"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "color", "type": "color", "default": [0.24, 0.88, 1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://memory",
+      "name": "MemoryMetric",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://memory/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 2.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://memory/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "RAM {{system.memoryPercent}}% · {{system.memoryUsedGb}}/{{system.memoryTotalGb}} GB"},
+            {"name": "fontSize", "type": "float", "default": 14.0},
+            {"name": "fontWeight", "type": "int", "default": 500},
+            {"name": "align", "type": "string", "default": "center"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "color", "type": "color", "default": [0.92, 0.96, 1.0, 0.96]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://network",
+      "name": "NetworkMetric",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://network/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 30.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://network/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "↓ {{system.netDown}}  ↑ {{system.netUp}}"},
+            {"name": "fontSize", "type": "float", "default": 12.0},
+            {"name": "fontWeight", "type": "int", "default": 400},
+            {"name": "align", "type": "string", "default": "center"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "color", "type": "color", "default": [0.70, 0.84, 0.98, 0.90]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node://uptime",
+      "name": "UptimeMetric",
+      "parentId": "node://root",
+      "enabled": true,
+      "components": [
+        {
+          "id": "component://uptime/transform",
+          "kind": "transform",
+          "properties": [
+            {"name": "position", "type": "vec2", "default": [0.0, 56.0]},
+            {"name": "scale", "type": "vec2", "default": [1.0, 1.0]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        },
+        {
+          "id": "component://uptime/text",
+          "kind": "textRenderer",
+          "properties": [
+            {"name": "value", "type": "string", "default": "运行 {{system.uptime}}"},
+            {"name": "fontSize", "type": "float", "default": 11.0},
+            {"name": "fontWeight", "type": "int", "default": 400},
+            {"name": "align", "type": "string", "default": "center"},
+            {"name": "verticalAlign", "type": "string", "default": "center"},
+            {"name": "color", "type": "color", "default": [0.58, 0.72, 0.90, 0.82]},
+            {"name": "opacity", "type": "float", "default": 1.0}
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": [],
+  "shaders": [],
+  "materials": [
+    {
+      "id": "material://glass",
+      "model": "builtin",
+      "builtinName": "solidColor",
+      "properties": [
+        {"name": "color", "type": "color", "default": [0.05, 0.08, 0.16, 1.0]}
+      ],
+      "textures": []
+    }
+  ],
+  "inputs": [],
+  "bindings": [
+    {
+      "id": "binding://card-opacity",
+      "sourceKind": "parameter",
+      "sourceId": "param://cardOpacity",
+      "target": {"componentId": "component://card/bg", "propertyName": "opacity"},
+      "scale": 1.0,
+      "offset": 0.0
+    },
+    {
+      "id": "binding://cpu-color",
+      "sourceKind": "parameter",
+      "sourceId": "param://accentColor",
+      "target": {"componentId": "component://cpu/text", "propertyName": "color"},
+      "scale": 1.0,
+      "offset": 0.0
+    }
+  ],
+  "animations": []
+}

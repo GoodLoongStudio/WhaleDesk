@@ -58,7 +58,7 @@
           "id": "component://clock/text",
           "kind": "textRenderer",
           "properties": [
-            {"name": "value", "type": "string", "default": "{{data.time.hhmm}}"},
+            {"name": "value", "type": "string", "default": "{{time.hhmm}}"},
             {"name": "fontSize", "type": "float", "default": 44.0},
             {"name": "fontWeight", "type": "int", "default": 700},
             {"name": "align", "type": "string", "default": "center"},
@@ -88,7 +88,7 @@
           "id": "component://nowplaying/text",
           "kind": "textRenderer",
           "properties": [
-            {"name": "value", "type": "string", "default": "{{data.music.title}} · {{data.music.artist}}"},
+            {"name": "value", "type": "string", "default": "{{music.title}} · {{music.artist}}"},
             {"name": "fontSize", "type": "float", "default": 14.0},
             {"name": "fontWeight", "type": "int", "default": 500},
             {"name": "align", "type": "string", "default": "center"},

@@ -121,7 +121,7 @@ scene.json 的 components[].kind 有 10 种,选型前先看这一张:
 | --- | --- | --- | --- |
 | transform | 画 | 画 | 位置/缩放/旋转/锚点/透明度/clipRect/parallaxDepth，父链相乘。**每个节点都要有它** |
 | spriteRenderer | 画 | 画（多精灵分层） | D3D11 完整支持多图层顺序合成、4 种混合模式、遮罩、2.5D 特效与 Puppet 网格 |
-| textRenderer | 画 | 画 | 双后端均支持 DirectWrite、节点 Transform、对齐/字重与包内 `asset.font`（`{{data.*}}` 模板优先走 D2D） |
+| textRenderer | 画 | 画 | 双后端均支持 DirectWrite、节点 Transform、对齐/字重、包内 `asset.font` 以及 `{{time.*}}` / 已声明宿主数据模板（不加 `data.` 前缀） |
 | videoRenderer | 拒绝 | 画 | D3D11 Media Foundation 逐帧解码动态视频纹理，支持混合/遮罩/裁切/特效/后处理 |
 | particleSystem | 分析型粒子画 | 模拟型+分析型均画 | 把包路由到 GPU 后端；粒子参数由顶层 `particleEmitters[]` 描述 |
 | material / animator / inputBinding | 顶层资源 | 顶层资源 | 数据分别在顶层 materials / animations / bindings |

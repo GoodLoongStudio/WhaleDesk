@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "com.goodloong.data-system",
+  "name": "Data System",
+  "author": "GoodLoong",
+  "version": "1.0.0",
+  "kind": "widget",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "parameters": "parameters.json",
+  "capabilities": ["system.read"],
+  "geometry": {
+    "defaultWidth": 0.26,
+    "defaultHeight": 0.18,
+    "resize": true,
+    "minWidth": 0.18,
+    "maxWidth": 0.45,
+    "minHeight": 0.14,
+    "maxHeight": 0.36,
+    "aspectRatio": "free"
+  }
+}

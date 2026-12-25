@@ -14,7 +14,7 @@ Pick **one** format based on what the user wants:
 | Goal | Final Deliverable | Runtime | When to Choose |
 | --- | --- | --- | --- |
 | **Native Dynamic Wallpaper** | `<name>.wdwall` (ZIP archive built from source folder) | `scene` (D3D11 / D2D) | Layered art, 2.5D depth parallax, water/ripple/foliage effects, 2D Puppet sway/breathe/spring, textured/force-field particles, 13 post-process effects, video layers, 3D `.obj`/`.glb` scenes with 12 lights & fog, audio-reactive visuals, custom HLSL |
-| **Desktop Data Widget** | `<name>.wdwidget` (ZIP archive built from source folder) | `scene` (D2D) | Interactive floating card above desktop icons showing live `time.*`, `weather.*`, `tasks.*`, `music.*`, or `stock.*` via `{{data.*}}` |
+| **Desktop Data Widget** | `<name>.wdwidget` (ZIP archive built from source folder) | `scene` (D2D / D3D11 text templates) | Interactive floating card above desktop icons showing live `time.*`, `weather.*`, `tasks.*`, `music.*`, `stock.*`, or `system.*` via `{{prefix.key}}` (NO `data.` prefix!) |
 | **Web / Shader / Canvas Wallpaper** | `<name>.wdwall` (`manifest.json` + `index.html` + `parameters.json`) | WebView2 (read-only WE bridge) | Procedural HTML5 Canvas / WebGL2 / Three.js visuals, interactive typography, or Wallpaper Engine compatible web themes |
 
 ## 2. Standard Authoring Workflow (5 Steps)
@@ -29,7 +29,8 @@ Pick **one** format based on what the user wants:
    - `templates/wallpaper-audio-postfx/` — audio-reactive spectrum + spritesheet particles + bloom/colorGrading
    - `templates/wallpaper-puppet-sway/` — 2D Puppet control-point deformation & spring physics
    - `templates/wallpaper-3d-lit/` — `spatial: "3d"` `.obj` mesh + directional light + linear fog
-   - `templates/widget-data-card/` — `.mdwidget` card with `clock.read` / `weather.read` / `tasks.read` / `music.read` / `stock.read`
+   - `templates/widget-data-card/` — `.mdwidget` card with `clock.read` / `music.read` (also supports `weather.read` / `tasks.read` / `stock.read`)
+   - `templates/widget-system-telemetry/` — resizable `.wdwidget` card with `system.read` (CPU / RAM / network / uptime)
 3. **Generate real visual assets** whenever the design calls for imagery, masks, depth maps, spritesheets, or 3D meshes:
    - Use your image-generation tool or a Python script (Pillow / numpy / procedural SVG-to-PNG / procedural `.obj` generator) to create crisp local assets inside the package's media subfolder.
    - Keep images `<= 25 MiB`, videos `<= 250 MiB`, custom HLSL `<= 256 KiB`.
@@ -66,4 +67,4 @@ Pick **one** format based on what the user wants:
 - **3D gating**: `lights[]` and `fog[]` are ONLY valid when `"spatial": "3d"`.
 - **Click-through discipline**: Wallpapers stay click-through; read `input://pointer/x`, `input://pointer/y`, `input://pointer/inside` for parallax/effects, and never require clicks (`input://pointer/down` / `input://event/pointer/click` are for interactive widgets, not normal wallpapers).
 - **Audio fallback**: Audio-reactive wallpapers MUST look complete and alive even when audio is silent (`0.0`).
-- **Data capability honesty**: Only declare `capabilities` from the closed set (`clock.read`, `weather.read`, `tasks.read`, `music.read`, `stock.read`) when the package actually reads matching `{{data.*}}` paths. Audio and pointer inputs use `inputs[]`, never `capabilities`.
+- **Data capability honesty**: Only declare `capabilities` from the closed set (`clock.read`, `weather.read`, `tasks.read`, `music.read`, `stock.read`, `system.read`) when the package actually reads matching `{{prefix.key}}` paths (`time.`, `weather.`, `tasks.`, `music.`, `stock.`, `system.` — never `data.`). Audio and pointer inputs use `inputs[]`, never `capabilities`.

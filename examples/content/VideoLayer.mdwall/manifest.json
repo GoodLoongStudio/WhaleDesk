@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "com.goodloong.video-layer",
+  "name": "Video Layer",
+  "author": "GoodLoong",
+  "version": "1.0.0",
+  "kind": "wallpaper",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "capabilities": []
+}

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "com.goodloong.custom-font-card",
+  "name": "Custom Font Card",
+  "author": "GoodLoong",
+  "version": "1.0.0",
+  "kind": "widget",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "capabilities": [],
+  "geometry": {
+    "defaultWidth": 0.24,
+    "defaultHeight": 0.14,
+    "resize": false,
+    "aspectRatio": "free"
+  }
+}

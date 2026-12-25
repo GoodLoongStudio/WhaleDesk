@@ -29,7 +29,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | --- | --- | --- | --- | --- | --- | --- |
 | `transform` | 是 | 是 | 是 | 是 | 是（本轮补） | 两后端一致；`cornerRadius` 只有 D2D 一份实现（`WhaleSceneD2DRenderer.cpp` 的 `maxCornerRadius` 计算，:657-661） |
 | `spriteRenderer` | 是 | 是（多实例，仅 `normal` 混合，支持 `clipRect`） | 是（多实例，支持 `normal`/`additive`/`multiply`/`screen` 混合、`t1` `maskTexture` 遮罩、`clipRect` Scissor 裁切与 2.5D 精灵特效 `depthParallax`/`waterFlow`/`ripple`/`foliageSway`；`WhaleSceneSpriteOrder.h` + `WhaleSpriteBlendMode.h` + `WhaleSpriteMaskPolicy.h` + `WhaleSpriteEffectPolicy.h` + `WhaleSceneD3D11Renderer.cpp`） | 是 | 是 | D3D11 `cornerRadius` 缺失 |
-| `textRenderer` | 是 | 是（`{{data.path}}` 模板 + `asset.font`） | 是（支持节点 Transform、对齐/字重/`clipRect` 与 `asset.font`；`WhaleDWritePackageFonts.h` + `WhaleSceneD3D11Renderer.cpp`） | 是 | 是（本轮补） | 模板数据绑定暂在 D2D 主链，D3D11 文字侧待后续接入宿主数据快照 |
+| `textRenderer` | 是 | 是（`{{prefix.key}}` 模板 + `asset.font`） | 是（支持节点 Transform、对齐/字重/`clipRect`、`asset.font` 与 `{{time.*}}`/已声明宿主数据模板；`WhaleDWritePackageFonts.h` + `WhaleSceneD3D11Renderer.cpp`） | 是 | 是（本轮补） | 双后端已统一支持模板解析与包内字体 |
 | `videoRenderer` | 是 | **否**（显式报缺口） | 是（D3D11 Media Foundation `IMFSourceReader` 逐帧解码动态纹理，完整支持 Transform/混合/遮罩/裁切/特效/后处理；`WhaleD3D11VideoTexture.h` + `WhaleVideoAssetPolicy.h`） | 是 | 阶段 5 补充 | D2D 显式拒绝并由宿主自动路由至 D3D11 |
 | `material` | 是 | 否 | 否 | 否 | 否 | 材质是顶层资源，本 kind 无数据 |
 | `particleSystem` | 是 | 否（分析型粒子除外） | 是（模拟型） | 是 | 是（本轮补） | 该 kind 只用于把包路由到 D3D11（`IndependentWallpaperHost.cpp` 的 `CanonicalSceneUsesGpu`，:55-77） |
@@ -65,18 +65,18 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | --- | --- | --- | --- |
 | 内容包尺寸 | 每个包**一个固定尺寸**（归一化分数），`resize:false` | `WhaleContentDefinitionLoader.cpp:510-581` | 尺寸族、切尺寸保留配置缺失（WPRO-01） |
 | 布局系统 | **缺失**，节点只带绝对 `position/scale` | `WhaleSceneModel.h` | 无行列/对齐/间距/溢出规则 |
-| 三个内容组件（时钟/天气/待办） | 真实数据 | `assets/widgets/*.mdwidget`、`ContentWidgetHost.cpp:604-648` | 待办仅暴露 4 个槽位（`kPublishedTaskSlots=4`） |
-| 时钟刷新 | 对齐分钟边界 | `NativeWidgetHost.cpp:700-712` | 秒针样式没有单独的刷新档 |
+| 三个内容组件（时钟/天气/待办） | 真实数据 | `assets/widgets/*.mdwidget`、`ContentWidgetHost.cpp:660-764` | 待办仅暴露 4 个槽位（`kPublishedTaskSlots=4`）；另新增 `music`/`stock`/`system` 示例组件 |
+| 时钟刷新 | 对齐分钟边界 | `NativeWidgetHost.cpp:732-745` | 秒针样式没有单独的刷新档 |
 | 天气 | 真实网络（Open-Meteo + IP 定位）、缓存 + 90s 重试；取数时刻持久化，六态快照 + 20 分钟有效期 | `NativeWeatherService.cpp:217-369`、`WeatherProviderSnapshot.h` | Scene 内容侧仍只读 `valid`（未与原生卡片同源） |
 | 原生 `native:today-tasks` 预设 | 真实数据（2026-10-03 修复）：读 `TodayTaskStore` 快照，行数上限 4，读不到时显示"任务数据暂不可用"而不是零项 | `NativeWidgetPainter.h` 的 `PaintTodayTasks`、`TodayTaskPresentation.cpp` | 修复前是硬编码三条待办（D-2）；旧快照与行数规则见 `TodayTaskPresentationTest` |
-| 交互 | 拖动；完成待办已可点击（CAP-05，仅原生待办卡片）；仍无计时/媒体控制/右键/键盘 | `NativeWidgetHost.cpp:812-884,886-976` | WPRO-03（Scene 内容无 hit-test） |
+| 交互 | 拖动；待办完成点击；`NowPlaying` 媒体上一首/播放暂停/下一首（经 `WidgetActionRegistry` + MTA SMTC）；Content `resize: true` 右下角拖角缩放 | `NativeWidgetHost.cpp:925-1070`、`ContentWidgetHost.cpp`、`WhaleWidgetLayoutPolicy.h` | Scene 内部自定义 hit-test 与悬停态待补 |
 | Provider 抽象 | **部分**：tasks 与 weather 已统一到 `ProviderSnapshot`（六态 + `observedAtUnixMs` + 有效期）；time 仍是各自结构 | `WidgetDataActionContract.h:48-67`、`TodayTaskPresentation.cpp`、`WeatherProviderSnapshot.h` | WPRO-04（time 未接线） |
-| 能力 broker | 已实现，闭集 3 个（`time.*/weather.*/tasks.*`） | `WhaleContentDataBinding.cpp:96-117` | 无撤销/取消；无 media/agenda/timer/focus/photos |
-| Action 注册表 | **部分**：`tasks.complete` 是唯一实现，经 `WidgetActionRegistry::Dispatch` 落地（幂等 + 撤销拒绝）；其余动作无 | `WidgetDataActionContract.h:127`、`TodayTaskPresentation.cpp:221` | WPRO-03 |
-| 无障碍 | **缺失**（窗口 `WS_EX_NOACTIVATE`，无焦点/键盘/UIA） | `NativeWidgetHost.cpp:1327` | WPRO-06 |
+| 能力 broker | 已实现，闭集 6 个（`time.*/weather.*/tasks.*/music.*/stock.*/system.*`） | `WhaleContentDataBinding.cpp:108-120` | 无撤销/取消；无 agenda/timer/focus/photos |
+| Action 注册表 | **部分**：已接入 `tasks.complete`、`media.prev`、`media.toggle`、`media.next`（幂等 + 撤销拒绝） | `WidgetDataActionContract.h:127`、`TodayTaskPresentation.cpp:221`、`NativeWidgetHost.cpp:899-975` | 通用打开动作待补 |
+| 无障碍 | **缺失**（窗口 `WS_EX_NOACTIVATE`，无焦点/键盘/UIA） | `NativeWidgetHost.cpp:1418` | WPRO-06 |
 | 多实例 | 内容包支持；原生预设按显示器刻意单例 | `DesktopWidgetStore.cpp:134-141`、`WidgetService.cpp:134-135` | — |
 | 显示器分配 | 已实现 + 健康遥测 | `WidgetService.cpp:167-180,223-352` | 真机未验 |
-| 吸附对齐 | **缺失** | `NativeWidgetHost.cpp:784-800` | 仅新建时有粗粒度避让 |
+| 吸附对齐 | 已实现（16px 边距、屏幕中心、相邻组件与 16px 网格吸附；按住 `Alt` 自由放置） | `WhaleWidgetLayoutPolicy.h`、`NativeWidgetHost.cpp:1042-1095` | 吸附参考线绘制待补 |
 
 ## 4. 创作（Creator / AI）能力台账
 

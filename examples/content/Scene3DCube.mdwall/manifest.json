@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "com.goodloong.scene-3d-cube",
+  "name": "Scene 3D Cube",
+  "author": "GoodLoong",
+  "version": "1.0.0",
+  "kind": "wallpaper",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "capabilities": []
+}

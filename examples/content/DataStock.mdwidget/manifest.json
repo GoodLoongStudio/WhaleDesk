@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "com.goodloong.data-stock",
+  "name": "Data Stock",
+  "author": "GoodLoong",
+  "version": "1.0.0",
+  "kind": "widget",
+  "runtime": "scene",
+  "entry": "scene.json",
+  "parameters": "parameters.json",
+  "capabilities": ["stock.read"],
+  "geometry": {
+    "defaultWidth": 0.24,
+    "defaultHeight": 0.16,
+    "resize": false,
+    "aspectRatio": "free"
+  }
+}

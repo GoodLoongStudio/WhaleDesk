@@ -10,6 +10,7 @@
 //
 // 全部在本机实跑:契约是纯逻辑,不需要 Windows。
 #include "whaledesk/WidgetDataActionContract.h"
+#include "whaledesk/WhaleWidgetLayoutPolicy.h"
 #include "whaledesk/TodayTaskPresentation.h"
 #include "whaledesk/UiRegionState.h"
 #include "whaledesk/WeatherProviderSnapshot.h"
@@ -707,6 +708,56 @@ int wmain() {
                   idxPrompt.find(L"pc-specs") != std::wstring::npos,
               "记忆索引摘要块可注入对话上下文。");
         std::filesystem::remove_all(memRoot, ec);
+    }
+
+    // NowPlaying 媒体控制按钮几何命中测试与动作注册表分发/回放/撤销契约。
+    {
+        const auto hidden = ComputeNowPlayingButtonLayout(100.0f, 60.0f, 0.5f);
+        Check(!hidden.visible, "过小的 NowPlaying 卡片隐藏媒体控制按钮。");
+        Check(NowPlayingControlAtPoint(100.0f, 60.0f, 50.0f, 30.0f, 0.5f) == NowPlayingControl::None,
+              "隐藏状态下点击不命中任何媒体按钮。");
+
+        const auto layout = ComputeNowPlayingButtonLayout(420.0f, 200.0f, 0.75f);
+        Check(layout.visible, "正常尺寸的 NowPlaying 卡片显示三颗媒体控制按钮。");
+        Check(NowPlayingControlAtPoint(420.0f, 200.0f, layout.prev.cx, layout.prev.cy, 0.75f) ==
+                  NowPlayingControl::Previous,
+              "命中上一首按钮。");
+        Check(NowPlayingControlAtPoint(420.0f, 200.0f, layout.toggle.cx, layout.toggle.cy, 0.75f) ==
+                  NowPlayingControl::PlayPause,
+              "命中播放/暂停按钮。");
+        Check(NowPlayingControlAtPoint(420.0f, 200.0f, layout.next.cx, layout.next.cy, 0.75f) ==
+                  NowPlayingControl::Next,
+              "命中下一首按钮。");
+        Check(NowPlayingControlAtPoint(420.0f, 200.0f, 40.0f, 40.0f, 0.75f) == NowPlayingControl::None,
+              "空白区域不命中媒体按钮。");
+
+        WidgetActionRegistry mediaRegistry;
+        for (const wchar_t* id : {kMediaPrevActionId, kMediaToggleActionId, kMediaNextActionId}) {
+            WidgetActionDefinition def;
+            def.id = id;
+            def.targetProviderId = L"music";
+            def.requiresWritePermission = true;
+            def.idempotent = true;
+            mediaRegistry.Register(std::move(def));
+        }
+        int mediaCalls = 0;
+        auto mediaHandler = [&mediaCalls](const WidgetActionRequest&) {
+            ++mediaCalls;
+            return true;
+        };
+        WidgetActionRequest req;
+        req.actionId = kMediaToggleActionId;
+        req.targetId = L"now-playing-1";
+        req.operationId = L"media-op-1";
+        const auto m1 = mediaRegistry.Dispatch(req, mediaHandler);
+        const auto m2 = mediaRegistry.Dispatch(req, mediaHandler);
+        Check(m1.accepted && m1.succeeded && !m1.replayed && m2.replayed && mediaCalls == 1,
+              "media.toggle 满足幂等派发与回放语义。");
+        WidgetActionRequest revokedReq = req;
+        revokedReq.operationId = L"media-op-2";
+        const auto mRevoked = mediaRegistry.Dispatch(revokedReq, mediaHandler, true);
+        Check(!mRevoked.accepted && mRevoked.code == L"Revoked" && mediaCalls == 1,
+              "权限撤销时拒绝执行 media.toggle。");
     }
 
     if (g_failures != 0) {

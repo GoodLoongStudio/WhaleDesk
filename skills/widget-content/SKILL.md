@@ -28,9 +28,10 @@ description: 生成 WhaleDesK 小组件内容包(.wdwidget)。在 content-packag
 - 参考既有内置组件的量级:0.22 ~ 0.30 区间,不要做到接近 1.0 的全屏尺寸。
 - **一个包只有一档尺寸**:没有 small/medium/large 尺寸族,也没有"切换尺寸"这一说。
   需要不同尺寸就交付不同的包。切尺寸保留配置属于后续工作,当前做不到 —— 别承诺。
-- `resize` 现在是**惰性字段**:写 true 校验得过,但产品里没有任何入口能改变一个组件的
-  尺寸(拖动只改 x/y;通用 Update 能带上宽高,却没有任何调用方那么做)。所以把它当 false 处理:
-  预留的最小/最大约束是正确的做法,但不要指望用户在桌面上拖边缘。
+- `resize`:Content 组件若声明 `"resize": true` 并给出 `minWidth`/`maxWidth`/`minHeight`/`maxHeight`,
+  `ContentWidgetHost` 已支持右下角拖角缩放(`IDC_SIZENWSE` 光标)并强制约束范围与可选 `aspectRatio`;
+  原生 preset 组件的宽高仍由 preset 拥有。
+- 拖动吸附:原生与 Content 组件拖动时均自动吸附屏幕边距(16px)、屏幕中心、相邻组件与 16px 网格(按住 `Alt` 自由放置)。
 - `aspectRatio` 声明宽高比;不需要固定比例时写 `"free"` 或留空。
   **但它当前没有被任何渲染器或宿主编译出来**:校验只拿 `defaultWidth / defaultHeight`
   (归一化之比)去比声明值,于是 0.30 / 0.30 = 1.0 一路绿灯;而宿主要的像素盒是
@@ -61,12 +62,13 @@ description: 生成 WhaleDesK 小组件内容包(.wdwidget)。在 content-packag
 - 任务 / 列表类:内容无变化不重绘。
 - 不为"看起来在动"而加入无意义的逐帧动画。
 
-【可用数据能力与模板路径({{data.*}})】
-- `clock.read` → `time.*`（时钟、日期、星期等 9 个路径）
+【可用数据能力与模板路径(直接使用 `{{prefix.key}}`,不要加 `data.` 前缀)】
+- `clock.read` → `time.*`（时钟、日期、星期等 10 个路径，D2D 与 D3D11 均支持）
 - `weather.read` → `weather.*`（温度、天气描述、体感等缓存快照）
 - `tasks.read` → `tasks.*`（今日待办列表，最多 4 个槽位）
-- `music.read` → `music.title`、`music.artist`（读取 Windows 系统媒体会话当前曲目，无播放时显式提示）
-- `stock.read` → `stock.price`、`stock.change`（单只证券行情与涨跌幅，60 秒缓存）
+- `music.read` → `music.available`、`music.playing`、`music.title`、`music.artist`、`music.status`（读取 Windows 系统媒体会话当前曲目，无播放时显式提示）
+- `stock.read` → `stock.available`、`stock.symbol`、`stock.name`、`stock.price`、`stock.change`、`stock.status`（单只证券行情与涨跌幅，60 秒缓存）
+- `system.read` → `system.*`（本机 CPU/内存/显存/磁盘/网络/电池/运行时长快照；自动按 2 秒周期刷新，采样中显式返回 `available=false`）
 - 任何需要读取上述路径的组件，必须在 `manifest.json` 的 `capabilities` 中声明对应能力，漏声明会被拒。
 
 【资源】

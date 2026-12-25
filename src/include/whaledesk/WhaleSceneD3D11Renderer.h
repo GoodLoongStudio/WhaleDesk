@@ -3,7 +3,10 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#include "whaledesk/WhaleSceneModel.h"
 
 struct HWND__;
 using HWND = HWND__*;
@@ -25,6 +28,8 @@ public:
     bool Load(const std::filesystem::path& packageRoot, HWND window, std::wstring* error = nullptr);
     bool Draw(float timeSeconds, std::wstring* error = nullptr);
     bool Resize(unsigned width, unsigned height, std::wstring* error = nullptr);
+    bool SetDataValue(std::wstring_view path, PropertyValue value, std::wstring* error = nullptr);
+    void ClearDataValues() noexcept;
     void Reset() noexcept;
 
     bool Loaded() const noexcept;

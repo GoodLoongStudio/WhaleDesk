@@ -26,6 +26,7 @@ VALID_CAPABILITIES = {
     "tasks.read",
     "music.read",
     "stock.read",
+    "system.read",
     "theme.wallpaper",
 }
 BUILTIN_IDS = {
@@ -182,8 +183,39 @@ def validate_scene_package(root, errors, warnings, original_ext=None):
         else:
             for dim in ("defaultWidth", "defaultHeight"):
                 val = geom.get(dim)
-                if not isinstance(val, (int, float)) or not (0.05 <= val <= 0.95):
+                if not isinstance(val, (int, float)) or isinstance(val, bool) or not (0.05 <= val <= 0.95):
                     errors.append(f"manifest.json: geometry.{dim} must be normalized in [0.05, 0.95]")
+            dw, dh = geom.get("defaultWidth"), geom.get("defaultHeight")
+            for lo_key, hi_key, def_key in (
+                ("minWidth", "maxWidth", "defaultWidth"),
+                ("minHeight", "maxHeight", "defaultHeight"),
+            ):
+                lo, hi, dv = geom.get(lo_key), geom.get(hi_key), geom.get(def_key)
+                if lo is not None:
+                    if not isinstance(lo, (int, float)) or isinstance(lo, bool) or not (0.0 < lo <= 1.0):
+                        errors.append(f"manifest.json: geometry.{lo_key} must be in (0, 1]")
+                if hi is not None:
+                    if not isinstance(hi, (int, float)) or isinstance(hi, bool) or not (0.0 < hi <= 1.0):
+                        errors.append(f"manifest.json: geometry.{hi_key} must be in (0, 1]")
+                if (isinstance(lo, (int, float)) and not isinstance(lo, bool) and
+                        isinstance(hi, (int, float)) and not isinstance(hi, bool) and lo > hi):
+                    errors.append(f"manifest.json: geometry.{lo_key} > geometry.{hi_key}")
+                if (isinstance(lo, (int, float)) and not isinstance(lo, bool) and
+                        isinstance(dv, (int, float)) and not isinstance(dv, bool) and dv < lo):
+                    errors.append(f"manifest.json: geometry.{def_key} < geometry.{lo_key}")
+                if (isinstance(hi, (int, float)) and not isinstance(hi, bool) and
+                        isinstance(dv, (int, float)) and not isinstance(dv, bool) and dv > hi):
+                    errors.append(f"manifest.json: geometry.{def_key} > geometry.{hi_key}")
+            ar = geom.get("aspectRatio")
+            if ar is not None and ar != "free":
+                if not isinstance(ar, (int, float)) or isinstance(ar, bool) or ar <= 0:
+                    errors.append("manifest.json: geometry.aspectRatio must be a positive number or 'free'")
+                elif (isinstance(dw, (int, float)) and not isinstance(dw, bool) and
+                      isinstance(dh, (int, float)) and not isinstance(dh, bool) and dh > 0):
+                    if abs((dw / dh) - ar) > 0.001:
+                        errors.append(
+                            f"manifest.json: geometry defaultWidth/defaultHeight ({dw / dh:.4f}) != aspectRatio ({ar})"
+                        )
 
     param_rel = manifest.get("parameters")
     param_ids = set()
@@ -342,17 +374,44 @@ def validate_scene_package(root, errors, warnings, original_ext=None):
                 uses_gpu = True
                 if not props.get("mesh") and not props.get("meshPrimitive"):
                     errors.append(f"scene.json component '{cid}': meshRenderer requires mesh or meshPrimitive")
+            elif ckind == "custom":
+                mesh_asset = props.get("meshAsset")
+                if mesh_asset:
+                    uses_gpu = True
+                    if mesh_asset not in asset_map:
+                        errors.append(f"scene.json component '{cid}': unknown meshAsset '{mesh_asset}'")
             elif ckind == "textRenderer":
-                tmpl = props.get("template") or props.get("text") or ""
+                if "value" not in props and ("template" in props or "text" in props):
+                    warnings.append(
+                        f"scene.json component '{cid}': textRenderer reads property 'value', not 'template'/'text'"
+                    )
+                tmpl = props.get("value") if isinstance(props.get("value"), str) else (
+                    props.get("template") or props.get("text") or ""
+                )
                 if isinstance(tmpl, str):
-                    for m in re.findall(r"\{\{data\.([a-z]+)\.", tmpl):
-                        used_cap_prefixes.add(m)
+                    if re.search(r"\{\{\s*data\.", tmpl):
+                        errors.append(
+                            f"scene.json component '{cid}': drop the 'data.' prefix in textRenderer placeholders "
+                            "— use '{{time.hhmm}}', not '{{data.time.hhmm}}'"
+                        )
+                    else:
+                        for m in re.findall(r"\{\{\s*([a-z]+)\.", tmpl):
+                            used_cap_prefixes.add(m)
 
-    prefix_to_cap = {"time": "clock.read", "weather": "weather.read", "tasks": "tasks.read", "music": "music.read", "stock": "stock.read"}
+    prefix_to_cap = {
+        "time": "clock.read",
+        "weather": "weather.read",
+        "tasks": "tasks.read",
+        "music": "music.read",
+        "stock": "stock.read",
+        "system": "system.read",
+    }
     for pref in used_cap_prefixes:
         req = prefix_to_cap.get(pref)
-        if req and req not in caps:
-            errors.append(f"scene.json uses '{{{{data.{pref}.*}}}}' but manifest.json did not declare capability '{req}'")
+        if not req:
+            errors.append(f"scene.json uses unknown placeholder prefix '{{{{{pref}.*}}}}'")
+        elif req not in caps:
+            errors.append(f"scene.json uses '{{{{{pref}.*}}}}' but manifest.json did not declare capability '{req}'")
 
     # Inputs & Bindings
     input_ids = set()
