@@ -130,8 +130,7 @@ std::string ContentCapabilitiesText() {
             entry.carrier != whaledesk::content::CapabilityCarrier::InputChannel &&
             entry.carrier != whaledesk::content::CapabilityCarrier::ManifestCapability)
             continue;
-        const auto query = whaledesk::content::QueryCapability(
-            entry.id, whaledesk::content::BackendBit(whaledesk::content::ContentBackend::D2D));
+        const auto query = whaledesk::content::QueryCapability(entry.id);
         out += "  [";
         out += whaledesk::content::ToString(query.klass);
         out += "] ";

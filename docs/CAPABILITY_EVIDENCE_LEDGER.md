@@ -69,7 +69,7 @@ Scene 组件共 10 类（`src/include/whaledesk/WhaleSceneModel.h:33-44`）。�
 | 时钟刷新 | 对齐分钟边界 | `NativeWidgetHost.cpp:732-745` | 秒针样式没有单独的刷新档 |
 | 天气 | 真实网络（Open-Meteo + IP 定位）、缓存 + 90s 重试；取数时刻持久化，六态快照 + 20 分钟有效期 | `NativeWeatherService.cpp:217-369`、`WeatherProviderSnapshot.h` | Scene 内容侧仍只读 `valid`（未与原生卡片同源） |
 | 原生 `native:today-tasks` 预设 | 真实数据（2026-10-03 修复）：读 `TodayTaskStore` 快照，行数上限 4，读不到时显示"任务数据暂不可用"而不是零项 | `NativeWidgetPainter.h` 的 `PaintTodayTasks`、`TodayTaskPresentation.cpp` | 修复前是硬编码三条待办（D-2）；旧快照与行数规则见 `TodayTaskPresentationTest` |
-| 交互 | 拖动；待办完成点击；`NowPlaying` 媒体上一首/播放暂停/下一首（经 `WidgetActionRegistry` + MTA SMTC）；Content `resize: true` 右下角拖角缩放 | `NativeWidgetHost.cpp:925-1070`、`ContentWidgetHost.cpp`、`WhaleWidgetLayoutPolicy.h` | Scene 内部自定义 hit-test 与悬停态待补 |
+| 交互 | 拖动；待办完成点击；`NowPlaying` 媒体上一首/播放暂停/下一首（经 `WidgetActionRegistry` `NativeWidgetHost.cpp:322` + MTA SMTC，`TryHandleNowPlayingClick` `NativeWidgetHost.cpp:925-1070`）；Content `resize: true` 右下角拖角缩放 | `ContentWidgetHost.cpp`、`WhaleWidgetLayoutPolicy.h` | Scene 内部自定义 hit-test 与悬停态待补 |
 | Provider 抽象 | **部分**：tasks 与 weather 已统一到 `ProviderSnapshot`（六态 + `observedAtUnixMs` + 有效期）；time 仍是各自结构 | `WidgetDataActionContract.h:48-67`、`TodayTaskPresentation.cpp`、`WeatherProviderSnapshot.h` | WPRO-04（time 未接线） |
 | 能力 broker | 已实现，闭集 6 个（`time.*/weather.*/tasks.*/music.*/stock.*/system.*`） | `WhaleContentDataBinding.cpp:108-120` | 无撤销/取消；无 agenda/timer/focus/photos |
 | Action 注册表 | **部分**：已接入 `tasks.complete`、`media.prev`、`media.toggle`、`media.next`（幂等 + 撤销拒绝） | `WidgetDataActionContract.h:127`、`TodayTaskPresentation.cpp:221`、`NativeWidgetHost.cpp:899-975` | 通用打开动作待补 |

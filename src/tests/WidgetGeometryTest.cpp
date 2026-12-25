@@ -963,6 +963,7 @@ int wmain() {
         const auto arOut = ComputeResizedWidgetRect(lockedDef.geometry, 0.10f, 0.10f, 0.30f, 0.20f, 0.09f, 0.01f);
         CheckNear(arOut.width / arOut.height, 1.5f, 1e-4f, "aspect-locked resize preserves ratio");
         ContentInstance arInst = At(arOut.x, arOut.y, arOut.width, arOut.height);
+        arInst.instanceId = L"resize-1";
         arInst.definitionId = lockedDef.id;
         std::wstring arErr;
         Check(WhaleContentModel::ValidateInstance(lockedDef, arInst, &arErr),
