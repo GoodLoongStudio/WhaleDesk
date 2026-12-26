@@ -194,10 +194,14 @@ void WallpaperApp::InitializeLibraryAssignmentsAndAutomation() {
     error.clear();
     if (!automation_.Load(&error)) automationError_ = error;
 
-    for (const auto& scene : whaledesk::wallpaper::BuiltinWallpapers()) {
-        error.clear();
-        library_.UpsertScene(std::wstring(scene.id), std::wstring(scene.title), &error);
-        if (libraryError_.empty() && !error.empty()) libraryError_ = error;
+    const auto existingItems = library_.Items();
+    for (const auto& item : existingItems) {
+        if (item.kind == whaledesk::wallpaper::LibraryWallpaperKind::Scene &&
+            item.source.empty() &&
+            whaledesk::wallpaper::FindBuiltinWallpaper(item.id) != nullptr) {
+            std::wstring removeError;
+            library_.Remove(item.id, false, &removeError);
+        }
     }
     if (!config_.image.empty() && fs::exists(config_.image)) {
         error.clear();

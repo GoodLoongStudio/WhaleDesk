@@ -47,11 +47,17 @@ void WallpaperApp::ShowAdvancedSettings() {
     label(L"场景", 20, 62, 72, 24);
     sceneCombo_ = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
                                   116, 58, 350, 180, settings_, ControlId(kSceneComboId), instance_, nullptr);
-    for (const auto& scene : whaledesk::wallpaper::BuiltinWallpapers()) {
-        const std::wstring label = std::wstring(scene.title) + L" · " +
-                                   std::wstring(scene.description);
+    const auto builtins = whaledesk::wallpaper::BuiltinWallpapers();
+    if (builtins.empty()) {
         SendMessageW(sceneCombo_, CB_ADDSTRING, 0,
-                     reinterpret_cast<LPARAM>(label.c_str()));
+                     reinterpret_cast<LPARAM>(L"保持当前壁纸（在壁纸库切换）"));
+    } else {
+        for (const auto& scene : builtins) {
+            const std::wstring label = std::wstring(scene.title) + L" · " +
+                                       std::wstring(scene.description);
+            SendMessageW(sceneCombo_, CB_ADDSTRING, 0,
+                         reinterpret_cast<LPARAM>(label.c_str()));
+        }
     }
     SendMessageW(sceneCombo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"图片壁纸"));
     SendMessageW(sceneCombo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"视频壁纸 · Media Foundation"));
@@ -375,32 +381,38 @@ void WallpaperApp::ApplyFromSettings() {
     if (selectedVolume >= 0 && selectedVolume < static_cast<int>(std::size(volumeValues))) next.videoVolume = volumeValues[selectedVolume];
     if (selectedRate >= 0 && selectedRate < static_cast<int>(std::size(rateValues))) next.videoRate = rateValues[selectedRate];
 
-    if (selectedScene == 1) {
-        next.scene = L"neon";
-        next.image.clear();
-        next.video.clear();
-    } else if (selectedScene == 2) {
-        next.scene = L"grid";
-        next.image.clear();
-        next.video.clear();
-    } else if (selectedScene == 3) {
+    const auto builtins = whaledesk::wallpaper::BuiltinWallpapers();
+    const int builtinCount = builtins.empty() ? 1 : static_cast<int>(builtins.size());
+    const int imageIndex = builtinCount;
+    const int videoIndex = builtinCount + 1;
+    if (selectedScene == imageIndex) {
         next.scene = L"image";
         if (next.image.empty()) {
             if (status_) SetWindowTextW(status_, L"请先从壁纸库选择或导入一张图片。");
             ShowLibrary();
             return;
         }
-    } else if (selectedScene == 4) {
+    } else if (selectedScene == videoIndex) {
         next.scene = L"video";
         if (next.video.empty()) {
             if (status_) SetWindowTextW(status_, L"请先从壁纸库选择或导入一个视频。");
             ShowLibrary();
             return;
         }
-    } else {
-        next.scene = L"aurora";
-        next.image.clear();
-        next.video.clear();
+    } else if (!builtins.empty()) {
+        if (selectedScene == 1) {
+            next.scene = L"neon";
+            next.image.clear();
+            next.video.clear();
+        } else if (selectedScene == 2) {
+            next.scene = L"grid";
+            next.image.clear();
+            next.video.clear();
+        } else {
+            next.scene = L"aurora";
+            next.image.clear();
+            next.video.clear();
+        }
     }
     lastAutomationNote_.clear();
     ApplyConfig(next);
@@ -408,11 +420,15 @@ void WallpaperApp::ApplyFromSettings() {
 
 void WallpaperApp::RefreshSettings() {
     if (!settings_ || !IsWindow(settings_) || !sceneCombo_) return;
+    const auto builtins = whaledesk::wallpaper::BuiltinWallpapers();
+    const int builtinCount = builtins.empty() ? 1 : static_cast<int>(builtins.size());
+    const int imageIndex = builtinCount;
+    const int videoIndex = builtinCount + 1;
     int selectedScene = 0;
-    if (config_.scene == L"video") selectedScene = 4;
-    else if (config_.scene == L"image") selectedScene = 3;
-    else if (config_.scene == L"neon") selectedScene = 1;
-    else if (config_.scene == L"grid") selectedScene = 2;
+    if (config_.scene == L"video") selectedScene = videoIndex;
+    else if (config_.scene == L"image") selectedScene = imageIndex;
+    else if (!builtins.empty() && config_.scene == L"neon") selectedScene = 1;
+    else if (!builtins.empty() && config_.scene == L"grid") selectedScene = 2;
     SendMessageW(sceneCombo_, CB_SETCURSEL, selectedScene, 0);
 
     const auto layoutMode = whaledesk::wallpaper::ParseLayoutMode(config_.layout);
@@ -460,11 +476,14 @@ void WallpaperApp::RefreshSettings() {
         status = L"应用失败：" + (lastMountError_.empty() ? L"没有挂载到 Windows 桌面层" : lastMountError_);
     } else {
         std::wstring scene;
-        const auto builtins = whaledesk::wallpaper::BuiltinWallpapers();
         if (selectedScene >= 0 && static_cast<std::size_t>(selectedScene) < builtins.size())
             scene = builtins[static_cast<std::size_t>(selectedScene)].title;
+        else if (selectedScene == imageIndex)
+            scene = L"图片壁纸";
+        else if (selectedScene == videoIndex)
+            scene = L"视频壁纸";
         else
-            scene = selectedScene == 3 ? L"图片壁纸" : L"视频壁纸";
+            scene = config_.scene == L"web" ? L"Web 壁纸" : L"动态场景壁纸";
         status = scene + L" · " + whaledesk::wallpaper::LayoutModeDisplayName(layoutMode) + L" · " +
                  whaledesk::wallpaper::ScaleModeDisplayName(scaleMode) + L" · " + std::to_wstring(topology_.monitors.size()) + L" 屏";
         status += L"\r\n性能：" + std::wstring(whaledesk::wallpaper::PerformanceActionDisplayName(currentPerformance_.action));
@@ -476,7 +495,7 @@ void WallpaperApp::RefreshSettings() {
             const auto missing = assignments_.MissingFrom(topology_);
             status += L" · 已保存分配 " + std::to_wstring(assignments_.Items().size()) + L" 项";
             if (!missing.empty()) status += L" · 离线显示器 " + std::to_wstring(missing.size()) + L" 项（保留配置）";
-        } else if (selectedScene == 4) {
+        } else if (selectedScene == videoIndex) {
             status += L"\r\n" + videoSet_.DiagnosticsText();
             if (scaleMode == whaledesk::wallpaper::ScaleMode::Tile) status += L" · 视频 Tile 当前安全降级为 Center";
         }

@@ -29,21 +29,9 @@ constexpr std::array<BuiltinWallpaperDefinition, 3> kRuntimeWallpapers{{
      L"月影秘境", L"月湖秘境 · 萤火薄雾"},
 }};
 
-// Library/UI enumeration is canonical. The legacy runtime identity is still
-// available through FindBuiltinWallpaper() and LegacyBuiltinWallpaperId(). This
-// lets bootstrap/upsert stop creating new visible scene-* library rows without
-// rewriting any existing monitor assignment on disk.
-constexpr std::array<BuiltinWallpaperDefinition, 3> kLibraryWallpapers{{
-    {L"content:com.goodloong.whaledesk.theme.whale-cloud", L"aurora", L"aurora_flow", L"WhaleCloud.mdwall",
-     L"content:com.goodloong.whaledesk.theme.whale-cloud",
-     L"鲸鱼云境", L"云端鲸鱼 · 星光花瓣"},
-    {L"content:com.goodloong.whaledesk.theme.neon-city", L"neon", L"neon_flow", L"NeonCity.mdwall",
-     L"content:com.goodloong.whaledesk.theme.neon-city",
-     L"霓虹之城", L"未来都市 · 雨夜光轨"},
-    {L"content:com.goodloong.whaledesk.theme.mystic-moon", L"grid", L"ocean_flow", L"MysticMoon.mdwall",
-     L"content:com.goodloong.whaledesk.theme.mystic-moon",
-     L"月影秘境", L"月湖秘境 · 萤火薄雾"},
-}};
+// Library/UI enumeration no longer ships built-in themes. The legacy runtime
+// identities remain in kRuntimeWallpapers above so historical monitor
+// assignments and alias lookups continue to resolve cleanly.
 
 bool Same(std::wstring_view left, std::wstring_view right) noexcept {
     if (left.empty() || left.size() != right.size()) return false;
@@ -155,7 +143,7 @@ bool UnicodeProfileRoundTripSelfTest() noexcept {
 
 std::span<const BuiltinWallpaperDefinition> BuiltinWallpapers() noexcept {
     PrepareUnicodeWallpaperLibrary();
-    return kLibraryWallpapers;
+    return {};
 }
 
 const BuiltinWallpaperDefinition* FindBuiltinWallpaper(std::wstring_view key) noexcept {
@@ -193,17 +181,12 @@ const BuiltinWallpaperDefinition& DefaultBuiltinWallpaper() noexcept {
 }
 
 bool BuiltinWallpaperCatalogSelfTest() noexcept {
-    if (kRuntimeWallpapers.size() != 3 || kLibraryWallpapers.size() != 3 ||
-        !UnicodeProfileRoundTripSelfTest()) return false;
+    if (kRuntimeWallpapers.size() != 3 || !UnicodeProfileRoundTripSelfTest()) return false;
 
     for (std::size_t i = 0; i < kRuntimeWallpapers.size(); ++i) {
         const auto& runtime = kRuntimeWallpapers[i];
-        const auto& library = kLibraryWallpapers[i];
         if (runtime.id.empty() || runtime.runtimeKey.empty() || runtime.previewKey.empty() ||
             runtime.packageName.empty() || runtime.contentSource.empty() || runtime.title.empty()) return false;
-        if (library.id != runtime.contentSource || library.contentSource != runtime.contentSource ||
-            library.runtimeKey != runtime.runtimeKey || library.previewKey != runtime.previewKey ||
-            library.packageName != runtime.packageName || library.title != runtime.title) return false;
         if (FindBuiltinWallpaper(runtime.id) != &runtime ||
             FindBuiltinWallpaper(runtime.runtimeKey) != &runtime ||
             FindBuiltinWallpaper(runtime.previewKey) != &runtime ||
@@ -225,12 +208,7 @@ bool BuiltinWallpaperCatalogSelfTest() noexcept {
         }
     }
 
-    const auto libraryEntries = BuiltinWallpapers();
-    if (libraryEntries.size() != kLibraryWallpapers.size()) return false;
-    for (std::size_t i = 0; i < libraryEntries.size(); ++i) {
-        if (libraryEntries[i].id != kRuntimeWallpapers[i].contentSource ||
-            LegacyBuiltinWallpaperId(libraryEntries[i].id) != kRuntimeWallpapers[i].id) return false;
-    }
+    if (!BuiltinWallpapers().empty()) return false;
 
     return FindBuiltinWallpaper(L"ocean") == &kRuntimeWallpapers[2] &&
            FindLegacyBuiltinWallpaper(L"ocean") == nullptr &&

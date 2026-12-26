@@ -97,6 +97,7 @@ LegacyGozUpgradeStopped:
 IndexUpgradeStopped:
     Sleep 500
     RMDir /r "$INSTDIR\Goz"
+    RMDir /r "$INSTDIR\Wallpapers"
 
     SetOutPath "$INSTDIR"
     File /r "${STAGE_DIR}\*.*"

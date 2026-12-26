@@ -2,18 +2,14 @@ import fs from "node:fs";
 import assert from "node:assert/strict";
 
 const source = fs.readFileSync("src/include/whaledesk/LayeredSceneRenderer.h", "utf8");
-const whaleCloud = fs.readFileSync("assets/wallpapers/WhaleCloud.mdwall/manifest.json", "utf8");
-const neonCity = fs.readFileSync("assets/wallpapers/NeonCity.mdwall/manifest.json", "utf8");
-const mysticMoon = fs.readFileSync("assets/wallpapers/MysticMoon.mdwall/manifest.json", "utf8");
 
-for (const [name, manifestText] of [
-  ["WhaleCloud", whaleCloud],
-  ["NeonCity", neonCity],
-  ["MysticMoon", mysticMoon],
-]) {
-  const manifest = JSON.parse(manifestText);
-  assert.equal(manifest.entry, "scene.json", `${name} must stay on canonical scene.json`);
-  assert.equal(manifest.runtime, "scene", `${name} must stay a Scene runtime package`);
+// The four retired shipped built-in themes must stay out of assets/wallpapers/.
+for (const retired of ["WhaleCloud", "NeonCity", "MysticMoon", "FrameworkDesk"]) {
+  assert.equal(
+    fs.existsSync(`assets/wallpapers/${retired}.mdwall`),
+    false,
+    `${retired}.mdwall must stay removed from shipped assets/wallpapers/`,
+  );
 }
 
 assert.match(source, /#include "whaledesk\/WhaleSceneD2DRenderer\.h"/);

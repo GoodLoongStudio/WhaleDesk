@@ -15,13 +15,7 @@ foreach ($relative in @(
     'WhaleDesK.exe',
     'WhaleDesKWallpaper.exe',
     'WhaleDesKHarness.exe',
-    'Assets\WhaleWhale.ico',
-    'Wallpapers\WhaleCloud.mdwall\manifest.json',
-    'Wallpapers\WhaleCloud.mdwall\scene.json',
-    'Wallpapers\NeonCity.mdwall\manifest.json',
-    'Wallpapers\NeonCity.mdwall\scene.json',
-    'Wallpapers\MysticMoon.mdwall\manifest.json',
-    'Wallpapers\MysticMoon.mdwall\scene.json'
+    'Assets\WhaleWhale.ico'
 )) { Assert-File $relative }
 
 & (Join-Path $PSScriptRoot 'prepare-runtime-base.ps1') -DeployDir $Destination -Architecture $Architecture
@@ -41,33 +35,6 @@ foreach ($relative in @(
     'AI\node_modules\pi\dist\cli.js',
     'Index\WhaleDesKIndex.exe',
     'Index\WhaleDesKIndexd.exe',
-    # 这里列出的是**断言**,不是拷贝清单 —— 真正的拷贝是根 CMakeLists 的
-    # install(DIRECTORY assets/wallpapers/ DESTINATION Wallpapers),整目录。
-    # scripts/verify-staged-wallpaper-assets.sh 从每个包 manifest 的 canonical entry
-    # 推出应有的集合与这里
-    # 比对:少列一项,该文件是否真的进了打包产物就没有检查兜底。cloud.png 就是在
-    # WhaleCloud scene.json 从空壳填成 5 层的同一天补上的 —— 前面四项一直在,
-    # 第五项被漏掉了整整一天。
-    # 2026-09-22:NeonCity 与 MysticMoon 的 10 个资产此前一条都没列。原因不是谁忘了
-    # 写,而是那个门此前读错了运行时入口。现在三个内置包只保留 scene.json,
-    # stage 清单与产品入口都从同一个 canonical manifest entry 推导。
-    'Wallpapers\WhaleCloud.mdwall\assets\background.jpg',
-    'Wallpapers\WhaleCloud.mdwall\assets\cat.png',
-    'Wallpapers\WhaleCloud.mdwall\assets\cloud.png',
-    'Wallpapers\WhaleCloud.mdwall\assets\tail.png',
-    'Wallpapers\WhaleCloud.mdwall\assets\blink.png',
-    'Wallpapers\NeonCity.mdwall\assets\background.jpg',
-    'Wallpapers\NeonCity.mdwall\assets\city_glow.png',
-    'Wallpapers\NeonCity.mdwall\assets\haze.png',
-    'Wallpapers\NeonCity.mdwall\assets\rain_2.png',
-    'Wallpapers\NeonCity.mdwall\assets\rain_1.png',
-    'Wallpapers\MysticMoon.mdwall\assets\background.jpg',
-    'Wallpapers\MysticMoon.mdwall\assets\moon_glow.png',
-    'Wallpapers\MysticMoon.mdwall\assets\water_glow.png',
-    'Wallpapers\MysticMoon.mdwall\assets\fog.png',
-    'Wallpapers\MysticMoon.mdwall\assets\fireflies.png',
-    'Wallpapers\NeonCity.mdwall\manifest.json',
-    'Wallpapers\MysticMoon.mdwall\manifest.json',
     'skills\README.md',
     'skills\whaledesk-creator\SKILL.md',
     'skills\whaledesk-creator\references\recipes-and-craft.md',
@@ -117,14 +84,19 @@ Write-Host "Content skills staged and allowlist-consistent: $($expectedSkills -j
 # list. The previous version named 4 of the 15 wallpaper images, so a botched LFS
 # pull in the other 11 was invisible; a list that has to be updated by hand every
 # time a package gains a layer is a list that will not be.
-$wallpaperImages = @(Get-ChildItem (Join-Path $Destination 'Wallpapers') -Recurse -File |
-    Where-Object { $_.Extension -in '.png', '.jpg', '.jpeg', '.webp', '.gif' })
-foreach ($image in $wallpaperImages) {
-    if ($image.Length -lt 1024) {
-        throw "Wallpaper image still looks like an LFS pointer: $($image.FullName)"
+$wallpapersDir = Join-Path $Destination 'Wallpapers'
+if (Test-Path $wallpapersDir -PathType Container) {
+    $wallpaperImages = @(Get-ChildItem $wallpapersDir -Recurse -File |
+        Where-Object { $_.Extension -in '.png', '.jpg', '.jpeg', '.webp', '.gif' })
+    foreach ($image in $wallpaperImages) {
+        if ($image.Length -lt 1024) {
+            throw "Wallpaper image still looks like an LFS pointer: $($image.FullName)"
+        }
     }
+    Write-Host "Wallpaper images all real, not LFS pointers: $($wallpaperImages.Count)" -ForegroundColor Cyan
+} else {
+    Write-Host 'No built-in Wallpapers directory staged.' -ForegroundColor Cyan
 }
-Write-Host "Wallpaper images all real, not LFS pointers: $($wallpaperImages.Count)" -ForegroundColor Cyan
 
 if (Test-Path (Join-Path $Destination 'node_modules')) {
     throw 'Install-root node_modules must not exist.'

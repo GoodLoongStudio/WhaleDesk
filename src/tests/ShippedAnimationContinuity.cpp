@@ -46,7 +46,7 @@ static fs::path FindRepoRoot() {
     fs::path here = __FILE__;
     for (std::size_t depth = 0; depth < 8 && !here.empty(); ++depth) {
         const fs::path candidate =
-            here.parent_path().parent_path().parent_path() / "assets" / "wallpapers";
+            here.parent_path().parent_path().parent_path() / "assets" / "widgets";
         std::error_code ec;
         if (fs::exists(candidate, ec)) return here.parent_path().parent_path().parent_path();
         here = here.parent_path();
@@ -70,13 +70,13 @@ static fs::path FindRepoRoot() {
 // 契约是紧的:多一条、少一条都会红。多一条说明有人新写了看不见的位移,
 // 少一条说明登记的问题已经不在了而这张表没跟着更新。
 static std::set<std::wstring> RegisteredSubFrameTracks() {
-    return {L"animation://whale-cloud/blink-blink"};
+    return {};
 }
 
 int wmain() {
     const fs::path root = FindRepoRoot();
     if (root.empty()) {
-        std::printf("\n[FAIL] 找不到含 assets/wallpapers 的仓库根(从 %s 向上找了 8 层)\n",
+        std::printf("\n[FAIL] 找不到含 assets/widgets 的仓库根(从 %s 向上找了 8 层)\n",
                     __FILE__);
         return 1;
     }

@@ -153,7 +153,7 @@ assert.match(host, /return IsHtmlPath\(path\) && fs::exists\(path, ec\) && fs::i
 // that same state, or each of those guards is a dropped click on a live button.
 for (const gate of [
   /EnableWindow\(favoriteButton, selected \? TRUE : FALSE\);/,
-  /EnableWindow\(removeButton, selected && selected->kind != LibraryWallpaperKind::Scene \? TRUE : FALSE\);/,
+  /EnableWindow\(removeButton, selected \? TRUE : FALSE\);/,
   /EnableWindow\(widgetToggleButton, widget \? TRUE : FALSE\);/,
   /EnableWindow\(widgetRemoveButton, widget \? TRUE : FALSE\);/,
 ]) {

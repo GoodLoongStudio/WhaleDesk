@@ -71,7 +71,7 @@ static fs::path FindRepoRoot() {
     fs::path here = __FILE__;
     for (std::size_t depth = 0; depth < 8 && !here.empty(); ++depth) {
         const fs::path candidate = here.parent_path().parent_path().parent_path() / "assets" /
-                                   "wallpapers";
+                                   "widgets";
         std::error_code ec;
         if (fs::exists(candidate, ec)) return here.parent_path().parent_path().parent_path();
         here = here.parent_path();
@@ -180,7 +180,7 @@ static bool SelfCheck() {
 int wmain() {
     const fs::path root = FindRepoRoot();
     if (root.empty()) {
-        std::printf("\n[FAIL] 找不到含 assets/wallpapers 的仓库根(从 %s 向上找了 8 层)\n", __FILE__);
+        std::printf("\n[FAIL] 找不到含 assets/widgets 的仓库根(从 %s 向上找了 8 层)\n", __FILE__);
         return 1;
     }
 

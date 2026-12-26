@@ -88,7 +88,7 @@ void WallpaperLibraryWindow::Impl::UpdateFooter() {
         const bool usable = selected && !SourceMissing(*selected);
         EnableWindow(applyButton, usable ? TRUE : FALSE);
         EnableWindow(favoriteButton, selected ? TRUE : FALSE);
-        EnableWindow(removeButton, selected && selected->kind != LibraryWallpaperKind::Scene ? TRUE : FALSE);
+        EnableWindow(removeButton, selected ? TRUE : FALSE);
         if (!selected) SetStatus(L"选择一个桌面；双击卡片可直接应用。");
         else {
             std::wstring text = selected->title + L" · " + KindLabel(selected->kind);

@@ -387,7 +387,7 @@ void WallpaperLibraryWindow::Impl::ToggleFavorite() {
 
 void WallpaperLibraryWindow::Impl::RemoveSelected() {
     const auto selected = SelectedWallpaper();
-    if (!selected || !library || selected->kind == LibraryWallpaperKind::Scene) return;
+    if (!selected || !library) return;
     whaledesk::log::Info(L"UI.Library", L"用户请求移除壁纸: \"" + selected->title + L"\" (id=" + selected->id + L")");
     if (MessageBoxW(window, (L"从桌面库移除“" + selected->title + L"”？").c_str(), L"鲸鱼",
                     MB_YESNO | MB_ICONQUESTION) != IDYES) return;
@@ -667,8 +667,7 @@ void WallpaperLibraryWindow::Impl::ShowWallpaperContextMenu(POINT screenPoint) {
     AppendMenuW(menu, MF_STRING, kMenuFavorite, selected->favorite ? L"取消收藏" : L"收藏");
     if (selected->kind == LibraryWallpaperKind::Web)
         AppendMenuW(menu, MF_STRING, kMenuWebParameters, L"参数设置...");
-    if (selected->kind != LibraryWallpaperKind::Scene)
-        AppendMenuW(menu, MF_STRING, kMenuRemove, L"移出库");
+    AppendMenuW(menu, MF_STRING, kMenuRemove, L"移出库");
     TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN, screenPoint.x, screenPoint.y, 0, window, nullptr);
     DestroyMenu(menu);
 }

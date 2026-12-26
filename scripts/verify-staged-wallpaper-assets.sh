@@ -187,42 +187,43 @@ def declared_assets(package_dir, entry):
 
 declared = {}
 resolved = {}
-for name in sorted(os.listdir(wallpapers)):
-    package = os.path.join(wallpapers, name)
-    if not os.path.isdir(package):
-        continue
-    manifest = os.path.join(package, 'manifest.json')
-    if not os.path.isfile(manifest):
-        continue
-    try:
-        manifest_doc = load_json(manifest)
-    except (OSError, ValueError) as exc:
-        problems.append(f"{name}/manifest.json 读不了:{exc}")
-        continue
-    if name in BUILTIN_SCENE_PACKAGES:
-        if (manifest_doc.get('legacy_entry') or '').strip():
-            problems.append(f"{name} 又声明了 legacy_entry —— 内置壁纸必须只走 canonical scene.json")
-        if os.path.isfile(os.path.join(package, 'scene.ini')):
-            problems.append(f"{name} 又携带了 scene.ini —— legacy 运行时文件不得重新进入发货包")
-    try:
-        entry, why = effective_entry(package)
-    except (OSError, ValueError) as exc:
-        problems.append(f"{name}/manifest.json 读不了:{exc}")
-        continue
-    if not entry:
-        problems.append(f"{name} 的 manifest.json 没有 entry 也没有 legacy_entry")
-        continue
-    entry_path = os.path.join(package, entry)
-    if not os.path.isfile(entry_path):
-        problems.append(f"{name} 的生效入口 {entry} 不存在 —— 产品会在这里失败")
-        continue
-    try:
-        pairs, basis = declared_assets(package, entry)
-    except (OSError, ValueError) as exc:
-        problems.append(f"{name} 的生效入口 {entry} 读不了:{exc}")
-        continue
-    declared[name] = pairs
-    resolved[name] = (entry, why, basis)
+if os.path.isdir(wallpapers):
+    for name in sorted(os.listdir(wallpapers)):
+        package = os.path.join(wallpapers, name)
+        if not os.path.isdir(package):
+            continue
+        manifest = os.path.join(package, 'manifest.json')
+        if not os.path.isfile(manifest):
+            continue
+        try:
+            manifest_doc = load_json(manifest)
+        except (OSError, ValueError) as exc:
+            problems.append(f"{name}/manifest.json 读不了:{exc}")
+            continue
+        if name in BUILTIN_SCENE_PACKAGES:
+            if (manifest_doc.get('legacy_entry') or '').strip():
+                problems.append(f"{name} 又声明了 legacy_entry —— 内置壁纸必须只走 canonical scene.json")
+            if os.path.isfile(os.path.join(package, 'scene.ini')):
+                problems.append(f"{name} 又携带了 scene.ini —— legacy 运行时文件不得重新进入发货包")
+        try:
+            entry, why = effective_entry(package)
+        except (OSError, ValueError) as exc:
+            problems.append(f"{name}/manifest.json 读不了:{exc}")
+            continue
+        if not entry:
+            problems.append(f"{name} 的 manifest.json 没有 entry 也没有 legacy_entry")
+            continue
+        entry_path = os.path.join(package, entry)
+        if not os.path.isfile(entry_path):
+            problems.append(f"{name} 的生效入口 {entry} 不存在 —— 产品会在这里失败")
+            continue
+        try:
+            pairs, basis = declared_assets(package, entry)
+        except (OSError, ValueError) as exc:
+            problems.append(f"{name} 的生效入口 {entry} 读不了:{exc}")
+            continue
+        declared[name] = pairs
+        resolved[name] = (entry, why, basis)
 
 for name, pairs in sorted(declared.items()):
     for source, asset_id in pairs:
@@ -234,6 +235,15 @@ for name, pairs in sorted(declared.items()):
 
 # 反向:清单里有、包里没有声明的路径(不是错误,但要报出来 —— 它说明清单在描述一个
 # 已不存在的资产,或者清单比入口文件更权威,两种情况都需要人确认)。
+asserted_mdwall = {p for p in asserted if '.mdwall' in p}
+for path in sorted(asserted_mdwall):
+    parts = path.split('\\')
+    if len(parts) < 3:
+        problems.append(f"stage.ps1 里的壁纸包路径形状不认识:{path}")
+        continue
+    name = parts[1]
+    if name not in declared:
+        problems.append(f"stage.ps1 断言了 {path},但 assets/wallpapers/{name} 不存在或没有 manifest.json")
 asserted_asset_paths = {p for p in asserted if re.search(r'\.mdwall\\assets\\', p)}
 for path in sorted(asserted_asset_paths):
     parts = path.split('\\')
@@ -246,7 +256,6 @@ for path in sorted(asserted_asset_paths):
     # 每一条既有断言都会被误报成"没有引用它"。
     source = '/'.join(parts[2:])
     if name not in declared:
-        problems.append(f"stage.ps1 断言了 {path},但 assets/wallpapers/{name} 不存在或没有 manifest.json")
         continue
     if not any(source == s for s, _ in declared[name]):
         problems.append(f"stage.ps1 断言了 {path},而 {name} 的生效入口并没有引用它 "

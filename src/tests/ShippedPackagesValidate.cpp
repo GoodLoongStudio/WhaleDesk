@@ -45,7 +45,7 @@ fs::path FindRepoRoot() {
     fs::path here = __FILE__;
     for (std::size_t depth = 0; depth < 8 && !here.empty(); ++depth) {
         if (fs::exists(here.parent_path().parent_path().parent_path() / "assets" /
-                       "wallpapers")) {
+                       "widgets")) {
             return here.parent_path().parent_path().parent_path();
         }
         here = here.parent_path();
@@ -135,7 +135,7 @@ int wmain() {
 
     const fs::path root = FindRepoRoot();
     if (root.empty()) {
-        std::printf("\n[FAIL] 找不到含 assets/wallpapers 的仓库根(从 %s 向上找了 8 层)\n", __FILE__);
+        std::printf("\n[FAIL] 找不到含 assets/widgets 的仓库根(从 %s 向上找了 8 层)\n", __FILE__);
         return 1;
     }
 
@@ -156,7 +156,9 @@ int wmain() {
                              Where{"assets/widgets", "官方组件"},
                              Where{"examples/content", "示例包"}}) {
         std::error_code ec;
-        for (fs::directory_iterator it(root / where.dir, ec), end; it != end; it.increment(ec)) {
+        const fs::path base = root / where.dir;
+        if (!fs::exists(base, ec)) continue;
+        for (fs::directory_iterator it(base, ec), end; it != end; it.increment(ec)) {
             if (ec || !it->is_directory(ec) || ec) continue;
             if (!isPackage(it->path())) continue;
             ValidateShipped(it->path(),

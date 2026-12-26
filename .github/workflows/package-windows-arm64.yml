@@ -8,7 +8,6 @@ on:
       - CMakePresets.json
       - src/**
       - assets/app/**
-      - assets/wallpapers/**
       - config/**
       - runtime/arm64/**
       - runtime/agent/**
@@ -23,7 +22,6 @@ on:
       - CMakePresets.json
       - src/**
       - assets/app/**
-      - assets/wallpapers/**
       - config/**
       - runtime/arm64/**
       - runtime/agent/**

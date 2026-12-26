@@ -155,7 +155,6 @@ jobs:
             Invoke-WallpaperGate 'verify-wallpaper-theme-canonical-gate.ps1' @{
               LibraryIni = $libraryIni
               AssignmentsIni = $assignmentsIni
-              CanonicalNeonPackage = 'assets\wallpapers\NeonCity.mdwall'
             }
           } catch {
             Write-Host ("::error::STEP canonical-package-identity -> {0}" -f $_.Exception.Message)

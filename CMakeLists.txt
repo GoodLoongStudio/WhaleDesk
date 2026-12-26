@@ -69,14 +69,6 @@ install(DIRECTORY
     FILES_MATCHING PATTERN "*.ini"
 )
 
-# Packaged wallpaper scenes contain only runtime manifests and assets. Their
-# maximum product-owned nesting remains shallow and portable.
-install(DIRECTORY
-    "${CMAKE_SOURCE_DIR}/assets/wallpapers/"
-    DESTINATION "Wallpapers"
-    PATTERN "README.md" EXCLUDE
-)
-
 # Built-in widgets use the same external Whale Content Package contract as user
 # content. Keep them as real .mdwidget directories in the staged product so the
 # host can dogfood package discovery instead of embedding a second private

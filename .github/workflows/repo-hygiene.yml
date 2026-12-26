@@ -44,14 +44,6 @@ jobs:
           fetch-depth: 0
           lfs: true
 
-      # The builtin wallpaper-art gate reads committed LFS images and re-encodes
-      # JPEG layers through Pillow.  The old job checked out LFS pointers only and
-      # had no Pillow installed, so Linux fell through to the macOS-only `sips`
-      # fallback before it could verify a single JPEG byte.
-      - name: Prepare wallpaper art verifier
-        shell: bash
-        run: python3 -m pip install --disable-pip-version-check --no-cache-dir Pillow
-
       - name: Verify Windows PowerShell scripts parse
         shell: pwsh
         run: |
@@ -198,53 +190,6 @@ jobs:
         shell: bash
         run: |
           out=$(bash scripts/verify-skill-teaches-executable-capabilities.sh 2>&1) || {
-            echo "$out" | tail -20 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
-            exit 1
-          }
-
-      # 三个内置壁纸运行时现在只携带 scene.json。旧 scene.ini 被移到 tests/fixtures
-      # 作为冻结的迁移基准,不再进入 .mdwall 或安装包。这个门仍用那份基准复核几何,
-      # 生成器内部还会对每层做一次逆合成 assert。
-      - name: Verify builtin scene.json matches frozen legacy migration fixtures
-        shell: bash
-        run: |
-          out=$(python3 scripts/generate-whale-cloud-scene.py --check 2>&1) || {
-            echo "$out" | tail -20 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
-            exit 1
-          }
-
-      # NeonCity 与 MysticMoon 的美术资产是脚本产物,不是手绘源。WhaleCloud 有上面
-      # 那个门(它的 scene.json 从 scene.ini 生成),这两个包一直**没有任何门**:
-      # 唯一的检查写在脚本自己身上,而那个检查跑不起来。
-      # 具体到 2026-09-22:at HEAD,`--check` 第一行就死 —— configparser.read() 打不开
-      # 不存在的 scene.ini 却静默返回空,于是每个图层都被报成"scene.ini 里没有对应图层",
-      # 一个字节的资产都没比过。修好之后才走到下一层,那里 JPEG 路径崩在
-      # `_FakePath` 没有 write()(PIL 的 Image.save 先试 fileno(),失败才把参数当流用),
-      # 所以 **JPEG 这一半也是一次都没跑完过**。拿一个已知失效验过它会响:改 JPEG 中间
-      # 一个字节,立刻报两个 digest 并非零退出。
-      # 它挡的是:有人手改了一层、或者改了 LAYER_PLANS 而忘了重新生成、或者升级了 PIL
-      # (PIL/libjpeg 换版本会在同样 quality 下产出不同字节)。最后一种不是资产变了,
-      # 所以门会把编码器身份连同结果一起打出来,免得对着没人动过的图去 bisect。
-      - name: Verify builtin wallpaper art still reproduces from its generator
-        shell: bash
-        run: |
-          out=$(python3 scripts/generate-builtin-wallpaper-art.py --check 2>&1) || {
-            echo "$out" | tail -20 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
-            exit 1
-          }
-
-      # 动画从旧解析式迁到 scene.json 的关键帧轨是一次有损迁移。旧解析式输入现在
-      # 只保存在 tests/fixtures;这个脚本逐点比对,上界是 A*(1-cos(pi/15))。
-      - name: Verify migrated wallpaper animations match frozen legacy fixtures
-        shell: bash
-        run: |
-          out=$(python3 scripts/verify-builtin-wallpaper-animation-parity.py 2>&1) || {
             echo "$out" | tail -20 | while IFS= read -r line; do
               echo "::error::$line"
             done

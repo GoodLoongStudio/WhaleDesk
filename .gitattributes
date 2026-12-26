@@ -7,13 +7,6 @@
 
 # Wallpaper/widget media assets use Git LFS so .mdwall/.mdwidget packs can grow
 # without bloating Git history.
-assets/wallpapers/**/*.png filter=lfs diff=lfs merge=lfs -text
-assets/wallpapers/**/*.jpg filter=lfs diff=lfs merge=lfs -text
-assets/wallpapers/**/*.jpeg filter=lfs diff=lfs merge=lfs -text
-assets/wallpapers/**/*.webp filter=lfs diff=lfs merge=lfs -text
-assets/wallpapers/**/*.gif filter=lfs diff=lfs merge=lfs -text
-assets/wallpapers/**/*.mp4 filter=lfs diff=lfs merge=lfs -text
-assets/wallpapers/**/*.webm filter=lfs diff=lfs merge=lfs -text
 assets/widgets/**/*.png filter=lfs diff=lfs merge=lfs -text
 assets/widgets/**/*.jpg filter=lfs diff=lfs merge=lfs -text
 assets/widgets/**/*.jpeg filter=lfs diff=lfs merge=lfs -text
