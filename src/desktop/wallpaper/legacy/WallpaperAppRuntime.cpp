@@ -897,6 +897,25 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
         whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kShowAdvancedSettings，显示性能与高级设置");
         ShowAdvancedSettings();
         return 0;
+    case whaledesk::wallpaper::kWallpaperShowAutomationMessage:
+        whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kWallpaperShowAutomationMessage，显示自动化规则");
+        ShowAutomation();
+        return 0;
+    case whaledesk::wallpaper::kWallpaperVideoActionMessage: {
+        const int action = static_cast<int>(wParam);
+        if (action == 0) {
+            if (IsIndependent()) independentHost_.RestartVideos();
+            else videoSet_.Restart();
+        } else if (action == 1) {
+            if (IsIndependent()) independentHost_.SeekVideosRelativeSeconds(-10.0);
+            else videoSet_.SeekRelativeSeconds(-10.0);
+        } else if (action == 2) {
+            if (IsIndependent()) independentHost_.SeekVideosRelativeSeconds(10.0);
+            else videoSet_.SeekRelativeSeconds(10.0);
+        }
+        RefreshSettings();
+        return 0;
+    }
     case kSetEnabled:
         whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kSetEnabled: " + std::wstring(wParam != 0 ? L"启用" : L"停用"));
         SetEnabled(wParam != 0);

@@ -369,7 +369,7 @@ LRESULT CALLBACK WallpaperLibraryWindow::Impl::WndProc(HWND hwnd, UINT message, 
             L", 字体有效 DPI=" + std::to_wstring(ui::EffectiveFontDpi(hwnd)));
         self->RebuildFonts();
         self->ApplyFonts();
-        self->Layout();
+        self->Layout(); if (self->webUi) self->webUi->SyncBounds();
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
     }
@@ -385,7 +385,7 @@ LRESULT CALLBACK WallpaperLibraryWindow::Impl::WndProc(HWND hwnd, UINT message, 
         const wchar_t* stateStr = wParam == SIZE_MAXIMIZED ? L"最大化" : (wParam == SIZE_MINIMIZED ? L"最小化" : L"正常自由缩放");
         whaledesk::log::Info(L"UI.Library", L"设置页面窗口尺寸变更: 宽=" + std::to_wstring(width) +
                               L", 高=" + std::to_wstring(height) + L", 状态=" + stateStr);
-        self->Layout();
+        self->Layout(); if (self->webUi) self->webUi->SyncBounds();
         return 0;
     }
     case WM_DRAWITEM: {
@@ -492,6 +492,11 @@ LRESULT CALLBACK WallpaperLibraryWindow::Impl::WndProc(HWND hwnd, UINT message, 
         HDC dc = BeginPaint(hwnd, &ps);
         RECT client{};
         GetClientRect(hwnd, &client);
+        if (self->webUi && self->webUi->IsOverlayActive()) {
+            FillSolid(dc, client, ui::ResolveDarkModeActive() ? RGB(13, 17, 23) : RGB(245, 247, 251));
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
         const int sidebarW = self->S(208);
         const int topH = self->S(58);
         const bool showFooter = self->page != Page::AI;
@@ -517,8 +522,22 @@ LRESULT CALLBACK WallpaperLibraryWindow::Impl::WndProc(HWND hwnd, UINT message, 
         EndPaint(hwnd, &ps);
         return 0;
     }
-    case WM_CLOSE: ShowWindow(hwnd, SW_HIDE); return 0;
-    case WM_DESTROY: self->window = nullptr; return 0;
+    case WM_CTLCOLORSTATIC: {
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        HWND ctrl = reinterpret_cast<HWND>(lParam);
+        const bool inSidebar = ctrl == self->title;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(28, 36, 52));
+        static HBRUSH sidebarBrush = CreateSolidBrush(RGB(241, 247, 255));
+        static HBRUSH canvasBrush = CreateSolidBrush(RGB(248, 251, 255));
+        return reinterpret_cast<LRESULT>(inSidebar ? sidebarBrush : canvasBrush);
+    }
+    case WM_CLOSE: ShowWindow(hwnd, SW_HIDE); if (self->webUi) self->webUi->OnWindowHidden(); return 0;
+    case WM_DESTROY: self->webUi.reset(); self->webUiDelegate.reset(); self->window = nullptr; return 0;
+    }
+    if (const UINT themeMsg = ui::UiThemeChangedMessage(); themeMsg != 0 && message == themeMsg) {
+        self->OnThemeChanged();
+        return 0;
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
 }
@@ -625,11 +644,530 @@ bool WallpaperLibraryWindow::Impl::CreateWindowUi() {
     logsButton = button(L"运行日志 ↗", kOpenLogsId, 0, true);
 
     ApplyFonts();
+    ui::ApplyModernWindowChrome(window, ui::ResolveDarkModeActive());
     RebuildTargets();
     RefreshWallpapers();
     SetPage(Page::Installed);
     Layout();
+    EnsureWebUi();
     return true;
+}
+
+namespace {
+
+std::wstring UrlEncodePathSegments(std::wstring_view raw) {
+    std::string utf8;
+    const int needed = WideCharToMultiByte(CP_UTF8, 0, raw.data(), static_cast<int>(raw.size()), nullptr, 0, nullptr, nullptr);
+    if (needed > 0) {
+        utf8.resize(static_cast<std::size_t>(needed));
+        WideCharToMultiByte(CP_UTF8, 0, raw.data(), static_cast<int>(raw.size()), utf8.data(), needed, nullptr, nullptr);
+    }
+    std::wstring out;
+    out.reserve(utf8.size() * 2);
+    static constexpr wchar_t kHex[] = L"0123456789ABCDEF";
+    for (unsigned char ch : utf8) {
+        if (ch == '\\' || ch == '/') { out.push_back(L'/'); continue; }
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+            ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+            out.push_back(static_cast<wchar_t>(ch));
+        } else {
+            out.push_back(L'%');
+            out.push_back(kHex[(ch >> 4) & 0xF]);
+            out.push_back(kHex[ch & 0xF]);
+        }
+    }
+    return out;
+}
+
+std::uint64_t HashText64(std::wstring_view text) noexcept {
+    std::uint64_t h = 14695981039346656037ULL;
+    for (wchar_t ch : text) {
+        h ^= static_cast<std::uint64_t>(ch);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+std::wstring BuildCachedImageThumbUrl(IWICImagingFactory* wic, const fs::path& source) {
+    if (source.empty()) return {};
+    std::error_code ec;
+    if (!fs::is_regular_file(source, ec)) return {};
+
+    const fs::path libRoot = paths::WallpaperLibraryRoot();
+    if (!libRoot.empty()) {
+        std::error_code relEc;
+        const fs::path rel = fs::relative(source, libRoot, relEc);
+        if (!relEc && !rel.empty()) {
+            const std::wstring relText = rel.wstring();
+            if (relText.rfind(L"..", 0) != 0) {
+                return L"https://whaledesk.lib/" + UrlEncodePathSegments(relText);
+            }
+        }
+    }
+
+    if (!wic) return {};
+    const fs::path cacheDir = paths::EnsureDirectory(paths::StateRoot() / L"ThumbCache");
+    if (cacheDir.empty()) return {};
+    wchar_t nameBuf[64]{};
+    swprintf_s(nameBuf, L"wp_%016llx.jpg", static_cast<unsigned long long>(HashText64(LowerCopy(source.wstring()))));
+    const fs::path dest = cacheDir / nameBuf;
+    std::error_code cacheEc;
+    if (fs::is_regular_file(dest, cacheEc) &&
+        fs::last_write_time(dest, cacheEc) >= fs::last_write_time(source, ec) && !cacheEc && !ec) {
+        return std::wstring(L"https://whaledesk.thumbs/") + nameBuf;
+    }
+
+    Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(wic->CreateDecoderFromFilename(source.c_str(), nullptr, GENERIC_READ,
+                                              WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return {};
+    Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return {};
+    UINT w = 0, h = 0;
+    if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0) return {};
+
+    constexpr UINT kMaxThumb = 480;
+    const double scale = std::min(1.0, std::min(static_cast<double>(kMaxThumb) / w, static_cast<double>(kMaxThumb) / h));
+    const UINT tw = std::max<UINT>(1, static_cast<UINT>(std::lround(w * scale)));
+    const UINT th = std::max<UINT>(1, static_cast<UINT>(std::lround(h * scale)));
+
+    IWICBitmapSource* src = frame.Get();
+    Microsoft::WRL::ComPtr<IWICBitmapScaler> scaler;
+    if (tw != w || th != h) {
+        if (FAILED(wic->CreateBitmapScaler(scaler.GetAddressOf())) ||
+            FAILED(scaler->Initialize(frame.Get(), tw, th, WICBitmapInterpolationModeFant))) return {};
+        src = scaler.Get();
+    }
+    Microsoft::WRL::ComPtr<IWICFormatConverter> conv;
+    if (FAILED(wic->CreateFormatConverter(conv.GetAddressOf())) ||
+        FAILED(conv->Initialize(src, GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone,
+                                nullptr, 0.0, WICBitmapPaletteTypeCustom))) return {};
+
+    Microsoft::WRL::ComPtr<IWICStream> stream;
+    if (FAILED(wic->CreateStream(stream.GetAddressOf())) ||
+        FAILED(stream->InitializeFromFilename(dest.c_str(), GENERIC_WRITE))) return {};
+    Microsoft::WRL::ComPtr<IWICBitmapEncoder> encoder;
+    if (FAILED(wic->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, encoder.GetAddressOf())) ||
+        FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache))) return {};
+    Microsoft::WRL::ComPtr<IWICBitmapFrameEncode> outFrame;
+    if (FAILED(encoder->CreateNewFrame(outFrame.GetAddressOf(), nullptr)) ||
+        FAILED(outFrame->Initialize(nullptr)) ||
+        FAILED(outFrame->SetSize(tw, th))) return {};
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+    if (FAILED(outFrame->SetPixelFormat(&fmt)) ||
+        FAILED(outFrame->WriteSource(conv.Get(), nullptr)) ||
+        FAILED(outFrame->Commit()) ||
+        FAILED(encoder->Commit())) return {};
+
+    return std::wstring(L"https://whaledesk.thumbs/") + nameBuf;
+}
+
+std::wstring BuildWidgetThumbUrl(WallpaperLibraryWindow::Impl* impl, const DesktopWidget& widget) {
+    if (!impl) return {};
+    if (!impl->wallpaperPreviewWic) {
+        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                         IID_PPV_ARGS(impl->wallpaperPreviewWic.GetAddressOf()));
+    }
+    auto* wic = impl->wallpaperPreviewWic.Get();
+    if (!wic) return {};
+    const fs::path cacheDir = paths::EnsureDirectory(paths::StateRoot() / L"ThumbCache");
+    if (cacheDir.empty()) return {};
+
+    constexpr int kW = 320;
+    constexpr int kH = 200;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = kW;
+    bi.bmiHeader.biHeight = -kH;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HDC memDc = CreateCompatibleDC(nullptr);
+    HBITMAP bmp = memDc ? CreateDIBSection(memDc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    if (!memDc || !bmp || !bits) {
+        if (bmp) DeleteObject(bmp);
+        if (memDc) DeleteDC(memDc);
+        return {};
+    }
+    HGDIOBJ oldBmp = SelectObject(memDc, bmp);
+    RECT rect{0, 0, kW, kH};
+    FillSolid(memDc, rect, RGB(17, 24, 39));
+
+    bool ok = false;
+    if (widget.kind == DesktopWidgetKind::Content) {
+        std::wstring ignored;
+        ok = impl->widgetContentPreview.Draw(memDc, rect, widget, impl->widgetController, &ignored);
+    } else if (widget.kind == DesktopWidgetKind::Native) {
+        NativeWidgetPreset preset{};
+        ok = ParseNativePreset(widget.source.wstring(), &preset) &&
+             impl->DrawNativeWidgetPreview(memDc, rect, widget, preset);
+    }
+    if (!ok) {
+        SelectObject(memDc, oldBmp);
+        DeleteObject(bmp);
+        DeleteDC(memDc);
+        return {};
+    }
+
+    // Ensure opaque alpha for PNG display.
+    auto* px = static_cast<std::uint8_t*>(bits);
+    for (int i = 0; i < kW * kH; ++i) px[i * 4 + 3] = 255;
+
+    wchar_t nameBuf[64]{};
+    swprintf_s(nameBuf, L"wg_%016llx.png", static_cast<unsigned long long>(HashText64(LowerCopy(widget.id))));
+    const fs::path dest = cacheDir / nameBuf;
+
+    Microsoft::WRL::ComPtr<IWICStream> stream;
+    Microsoft::WRL::ComPtr<IWICBitmapEncoder> encoder;
+    Microsoft::WRL::ComPtr<IWICBitmapFrameEncode> frame;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    const bool saved =
+        SUCCEEDED(wic->CreateStream(stream.GetAddressOf())) &&
+        SUCCEEDED(stream->InitializeFromFilename(dest.c_str(), GENERIC_WRITE)) &&
+        SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.GetAddressOf())) &&
+        SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) &&
+        SUCCEEDED(encoder->CreateNewFrame(frame.GetAddressOf(), nullptr)) &&
+        SUCCEEDED(frame->Initialize(nullptr)) &&
+        SUCCEEDED(frame->SetSize(kW, kH)) &&
+        SUCCEEDED(frame->SetPixelFormat(&fmt)) &&
+        SUCCEEDED(frame->WritePixels(kH, kW * 4, kW * kH * 4, px)) &&
+        SUCCEEDED(frame->Commit()) &&
+        SUCCEEDED(encoder->Commit());
+
+    SelectObject(memDc, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(memDc);
+    if (!saved) return {};
+    return std::wstring(L"https://whaledesk.thumbs/") + nameBuf + L"?t=" + std::to_wstring(GetTickCount64() / 5000);
+}
+
+std::wstring KindKeyForJs(LibraryWallpaperKind kind) {
+    switch (kind) {
+    case LibraryWallpaperKind::Image: return L"image";
+    case LibraryWallpaperKind::Video: return L"video";
+    case LibraryWallpaperKind::Web: return L"web";
+    case LibraryWallpaperKind::Scene: return L"scene";
+    case LibraryWallpaperKind::Unknown: break;
+    }
+    return L"unknown";
+}
+
+bool ParseWidgetPresetKey(std::wstring_view key, desktop::WidgetFixedPreset* out) {
+    if (!out) return false;
+    if (key == L"glass-clock") { *out = desktop::WidgetFixedPreset::GlassClock; return true; }
+    if (key == L"today-tasks") { *out = desktop::WidgetFixedPreset::TodayTasks; return true; }
+    if (key == L"weather-glass") { *out = desktop::WidgetFixedPreset::WeatherGlass; return true; }
+    if (key == L"calendar") { *out = desktop::WidgetFixedPreset::CalendarMonth; return true; }
+    if (key == L"battery") { *out = desktop::WidgetFixedPreset::BatteryStatus; return true; }
+    if (key == L"system") { *out = desktop::WidgetFixedPreset::SystemMeter; return true; }
+    if (key == L"pet") { *out = desktop::WidgetFixedPreset::DeskPet; return true; }
+    if (key == L"music") { *out = desktop::WidgetFixedPreset::NowPlaying; return true; }
+    if (key == L"stock") { *out = desktop::WidgetFixedPreset::StockQuote; return true; }
+    if (key == L"web") { *out = desktop::WidgetFixedPreset::WebPanel; return true; }
+    if (key == L"video") { *out = desktop::WidgetFixedPreset::VideoPanel; return true; }
+    return false;
+}
+
+std::wstring ReadActiveWallpaperSource() {
+    const fs::path path = paths::StateFile(L"wallpaper.ini");
+    if (path.empty()) return {};
+    wchar_t scene[64]{};
+    GetPrivateProfileStringW(L"Wallpaper", L"Scene", L"", scene, 64, path.c_str());
+    const std::wstring s(scene);
+    wchar_t buf[1024]{};
+    if (s == L"video") GetPrivateProfileStringW(L"Wallpaper", L"Video", L"", buf, 1024, path.c_str());
+    else GetPrivateProfileStringW(L"Wallpaper", L"Image", L"", buf, 1024, path.c_str());
+    return LowerCopy(buf);
+}
+
+class ControlCenterDelegate final : public WallpaperControlCenterWebUi::Delegate {
+public:
+    explicit ControlCenterDelegate(WallpaperLibraryWindow::Impl* impl) : impl_(impl) {}
+
+    std::wstring BuildBootstrapJson() override {
+        if (!impl_) return L"{}";
+        if (impl_->library) {
+            std::wstring ignored;
+            impl_->library->Load(&ignored);
+        }
+        if (!impl_->wallpaperPreviewWic) {
+            CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                             IID_PPV_ARGS(impl_->wallpaperPreviewWic.GetAddressOf()));
+        }
+        const auto themeMode = ui::LoadUiThemeMode();
+        const bool resolvedDark = ui::ResolveDarkModeActive(themeMode);
+        desktop::DesktopState deskState{};
+        const bool wpEnabled = impl_->desktopControl.GetState(&deskState).success ? deskState.enabled : true;
+        const std::wstring activeSource = ReadActiveWallpaperSource();
+
+        std::wstring out = L"{\"themeMode\":" + ControlCenterJsonEscape(ui::UiThemeModeKey(themeMode))
+            + L",\"resolvedDark\":" + (resolvedDark ? L"true" : L"false")
+            + L",\"version\":\"0.1.3\""
+            + L",\"wallpaperEnabled\":" + (wpEnabled ? L"true" : L"false")
+            + L",\"monitors\":[";
+        for (std::size_t i = 0; i < impl_->targets.size(); ++i) {
+            if (i > 0) out.push_back(L',');
+            const auto& t = impl_->targets[i];
+            out += L"{\"id\":" + ControlCenterJsonEscape(t.monitorId)
+                + L",\"name\":" + ControlCenterJsonEscape(t.displayName)
+                + L",\"primary\":" + (t.primary ? L"true" : L"false") + L"}";
+        }
+        out += L"],\"wallpapers\":[";
+        if (impl_->library) {
+            const auto& items = impl_->library->Items();
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                if (i > 0) out.push_back(L',');
+                const auto& item = items[i];
+                const bool missing = SourceMissing(item);
+                const bool active = !activeSource.empty() && !item.source.empty() &&
+                                    LowerCopy(item.source.wstring()) == activeSource;
+                fs::path preview = item.thumbnail;
+                if (preview.empty() && item.kind == LibraryWallpaperKind::Image) preview = item.source;
+                const std::wstring thumbUrl = BuildCachedImageThumbUrl(impl_->wallpaperPreviewWic.Get(), preview);
+                out += L"{\"id\":" + ControlCenterJsonEscape(item.id)
+                    + L",\"kind\":" + ControlCenterJsonEscape(KindKeyForJs(item.kind))
+                    + L",\"title\":" + ControlCenterJsonEscape(item.title)
+                    + L",\"description\":" + ControlCenterJsonEscape(DescriptionFor(item))
+                    + L",\"source\":" + ControlCenterJsonEscape(item.source.wstring())
+                    + L",\"thumbUrl\":" + ControlCenterJsonEscape(thumbUrl)
+                    + L",\"favorite\":" + (item.favorite ? L"true" : L"false")
+                    + L",\"missing\":" + (missing ? L"true" : L"false")
+                    + L",\"active\":" + (active ? L"true" : L"false")
+                    + L",\"lastUsed\":" + std::to_wstring(item.lastUsedUnixSeconds) + L"}";
+            }
+        }
+        out += L"],\"widgets\":" + BuildWidgetsArrayJson()
+            + L",\"performance\":" + ControlCenterPerformanceJson()
+            + L",\"diagnostics\":" + ControlCenterJsonEscape(ControlCenterDiagnosticsSummary())
+            + L"}";
+        return out;
+    }
+
+    std::wstring BuildWidgetsArrayJson() {
+        if (!impl_) return L"[]";
+        impl_->LoadWidgetList();
+        impl_->RefreshWidgetHealth();
+        std::wstring out = L"[";
+        std::vector<DesktopWidget> widgets;
+        impl_->widgetController.Refresh(&widgets);
+        for (std::size_t i = 0; i < widgets.size(); ++i) {
+            if (i > 0) out.push_back(L',');
+            const auto& w = widgets[i];
+            const auto* health = impl_->HealthFor(w.id);
+            const bool healthy = health && health->renderingHealthy;
+            desktop::UiRegionPresentation region;
+            std::wstring statusText = L"已停用";
+            if (w.enabled) {
+                if (impl_->WidgetRegionFor(w, &region)) statusText = region.title;
+                else if (healthy) statusText = L"运行正常";
+                else if (health && !health->detail.empty()) statusText = health->detail;
+                else statusText = L"等待运行时";
+            }
+            bool hasSettings = w.kind == DesktopWidgetKind::Content;
+            if (!hasSettings && w.kind == DesktopWidgetKind::Native) {
+                NativeWidgetPreset preset{};
+                hasSettings = ParseNativePreset(w.source.wstring(), &preset) &&
+                              !desktop::WidgetSettingsForPreset(preset).empty();
+            }
+            const std::wstring thumbUrl = BuildWidgetThumbUrl(impl_, w);
+            out += L"{\"id\":" + ControlCenterJsonEscape(w.id)
+                + L",\"kind\":" + ControlCenterJsonEscape(w.kind == DesktopWidgetKind::Content ? L"content" : L"native")
+                + L",\"title\":" + ControlCenterJsonEscape(w.title)
+                + L",\"source\":" + ControlCenterJsonEscape(w.source.wstring())
+                + L",\"monitor\":" + ControlCenterJsonEscape(impl_->FriendlyMonitor(w.monitorId))
+                + L",\"enabled\":" + (w.enabled ? L"true" : L"false")
+                + L",\"healthy\":" + (healthy ? L"true" : L"false")
+                + L",\"hasSettings\":" + (hasSettings ? L"true" : L"false")
+                + L",\"statusText\":" + ControlCenterJsonEscape(statusText)
+                + L",\"thumbUrl\":" + ControlCenterJsonEscape(thumbUrl) + L"}";
+        }
+        out.push_back(L']');
+        return out;
+    }
+
+    std::wstring BuildWidgetsJson() override {
+        return L"{\"widgets\":" + BuildWidgetsArrayJson() + L"}";
+    }
+
+    bool ApplyWallpaperById(const std::wstring& id, const std::wstring& monitorId, std::wstring* message) override {
+        if (!impl_ || !impl_->library) return false;
+        const auto item = impl_->library->Find(id);
+        if (!item) { if (message) *message = L"未找到该壁纸。"; return false; }
+        if (SourceMissing(*item)) {
+            if (message) *message = L"“" + item->title + L"”的资源已不存在，移出库后重新导入。";
+            return false;
+        }
+        bool applied = true;
+        std::wstring failure;
+        if (impl_->applyCallback) {
+            failure = impl_->applyCallback(*item, monitorId);
+            applied = failure.empty();
+        } else {
+            const auto res = monitorId.empty()
+                ? impl_->desktopControl.ApplyLibraryItem(*item)
+                : impl_->desktopControl.AssignLibraryItemToMonitor(*item, monitorId, impl_->FriendlyMonitor(monitorId));
+            applied = res.success;
+            failure = res.message;
+        }
+        std::wstring ignored;
+        if (applied) impl_->library->MarkUsed(item->id, &ignored);
+        if (message) *message = applied ? (L"已应用到桌面：" + item->title) : (failure.empty() ? L"应用壁纸失败。" : failure);
+        return applied;
+    }
+
+    bool ToggleWallpaperFavorite(const std::wstring& id, std::wstring* message) override {
+        if (!impl_ || !impl_->library) return false;
+        const auto item = impl_->library->Find(id);
+        if (!item) return false;
+        std::wstring error;
+        const bool ok = impl_->library->SetFavorite(item->id, !item->favorite, &error);
+        if (!ok && message) *message = error;
+        return ok;
+    }
+
+    bool RemoveWallpaperById(const std::wstring& id, std::wstring* message) override {
+        if (!impl_ || !impl_->library) return false;
+        const auto item = impl_->library->Find(id);
+        if (!item) return false;
+        std::wstring error;
+        const bool ok = impl_->library->Remove(item->id, item->managedCopy, &error);
+        if (!ok && message) *message = error;
+        return ok;
+    }
+
+    bool ToggleWallpaperEnabled(bool* enabled, std::wstring* message) override {
+        if (!impl_) return false;
+        desktop::DesktopState deskState{};
+        const bool cur = impl_->desktopControl.GetState(&deskState).success ? deskState.enabled : true;
+        const bool next = !cur;
+        const auto res = impl_->desktopControl.SetWallpaperEnabled(next);
+        impl_->SetWallpaperEnabledState(res.success ? next : cur);
+        if (enabled) *enabled = res.success ? next : cur;
+        if (message) *message = res.message.empty() ? (next ? L"壁纸已启用。" : L"壁纸已停止。") : res.message;
+        return res.success;
+    }
+
+    bool ImportWallpaperWebUrl(const std::wstring& url, std::wstring* message) override {
+        if (!impl_ || !impl_->library) return false;
+        std::wstring error;
+        const auto imported = impl_->library->ImportWebUrl(Trim(url), {}, &error);
+        if (!imported) { if (message) *message = error.empty() ? L"网页壁纸导入失败。" : error; return false; }
+        if (message) *message = L"已导入 Web 壁纸：" + imported->title;
+        return true;
+    }
+
+    void ImportWallpaperFileDeferred() override { if (impl_) impl_->ImportFile(); }
+    void ImportPathDeferred(const std::wstring& path) override { if (impl_) impl_->ImportPath(path); }
+
+    void OpenWallpaperFolder(const std::wstring& id) override {
+        if (!impl_ || !impl_->library) return;
+        const auto item = impl_->library->Find(id);
+        if (!item || item->source.empty()) return;
+        const std::wstring arg = L"/select,\"" + item->source.wstring() + L"\"";
+        ShellExecuteW(impl_->window, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+
+    void ConfigureWebWallpaperDeferred(const std::wstring& id) override {
+        if (!impl_) return;
+        impl_->selectedWallpaperId = id;
+        impl_->ConfigureWebWallpaper();
+    }
+
+    bool CreateWidgetPresetByKey(const std::wstring& presetKey, std::wstring* message) override {
+        if (!impl_) return false;
+        DesktopWidget created;
+        desktop::DesktopControlResult res{false, {}};
+        desktop::WidgetFixedPreset preset{};
+        if (presetKey == L"auto") res = impl_->widgetController.CreateClock(impl_->PrimaryMonitorId(), &created);
+        else if (ParseWidgetPresetKey(presetKey, &preset)) res = impl_->widgetController.CreatePreset(preset, impl_->PrimaryMonitorId(), &created);
+        else { if (message) *message = L"未知小组件预设。"; return false; }
+        if (!res.success) { if (message) *message = res.message.empty() ? L"创建小组件失败。" : res.message; return false; }
+        if (message) *message = L"已创建桌面小组件：" + created.title;
+        return true;
+    }
+
+    bool ToggleWidgetById(const std::wstring& id, bool enabled, std::wstring* message) override {
+        if (!impl_) return false;
+        const auto res = impl_->widgetController.SetEnabled(id, enabled);
+        if (!res.success && message) *message = res.message;
+        return res.success;
+    }
+
+    bool RemoveWidgetById(const std::wstring& id, std::wstring* message) override {
+        if (!impl_) return false;
+        const auto res = impl_->widgetController.Remove(id);
+        if (!res.success && message) *message = res.message;
+        return res.success;
+    }
+
+    void ConfigureWidgetDeferred(const std::wstring& id) override {
+        if (!impl_) return;
+        impl_->selectedWidgetId = id;
+        impl_->ConfigureWidget();
+    }
+
+    void OpenCreatorDeferred(const std::wstring& domain) override {
+        if (!impl_) return;
+        const auto kind = domain == L"widget"
+            ? whaledesk::creator::ContentCreatorKind::Widget
+            : whaledesk::creator::ContentCreatorKind::Wallpaper;
+        std::wstring error;
+        if (!whaledesk::creator::OpenConversation(kind, impl_->window, &error) && impl_->webUi) {
+            impl_->webUi->NotifyToast(error.empty() ? L"无法打开 AI 创作窗口。" : error, false);
+        }
+    }
+
+    void OpenLiveLogDeferred() override { if (impl_) impl_->OpenLogs(); }
+
+    void OnWebUiAvailabilityChanged(bool active) override {
+        if (impl_) impl_->SetLegacyControlsVisible(!active);
+    }
+
+    void OnThemeModeUpdated(bool darkMode) override {
+        if (impl_ && impl_->window) {
+            ui::ApplyModernWindowChrome(impl_->window, darkMode);
+            InvalidateRect(impl_->window, nullptr, TRUE);
+        }
+    }
+
+private:
+    WallpaperLibraryWindow::Impl* impl_{};
+};
+
+} // namespace
+
+void WallpaperLibraryWindow::Impl::SetLegacyControlsVisible(bool visible) {
+    if (legacyControlsVisible == visible) return;
+    legacyControlsVisible = visible;
+    const int cmd = visible ? SW_SHOW : SW_HIDE;
+    for (HWND ctrl : {title, sectionTitle, search, addButton, wallpaperGrid, widgetGrid,
+                      status, targetCombo, applyButton, favoriteButton, removeButton,
+                      widgetCreateButton, widgetToggleButton, widgetRemoveButton, widgetRefreshButton,
+                      webUrl, webConfirm, webCancel, wallpaperToggleButton, logsButton,
+                      creatorButton, performanceSettingsButton, skillBrowserButton}) {
+        if (ctrl && IsWindow(ctrl)) ShowWindow(ctrl, visible ? SW_SHOW : SW_HIDE);
+    }
+    for (HWND btn : nav) if (btn && IsWindow(btn)) ShowWindow(btn, cmd);
+    for (HWND chip : wallpaperFilters) if (chip && IsWindow(chip)) ShowWindow(chip, cmd);
+    for (HWND chip : widgetFilters) if (chip && IsWindow(chip)) ShowWindow(chip, cmd);
+    if (visible) {
+        SetPage(page);
+    } else if (window) {
+        HideDesktopAiSettingsPage(window);
+    }
+}
+
+void WallpaperLibraryWindow::Impl::OnThemeChanged() {
+    if (!window) return;
+    ui::ApplyModernWindowChrome(window, ui::ResolveDarkModeActive());
+    if (webUi) webUi->NotifyThemeChanged();
+    InvalidateRect(window, nullptr, TRUE);
+}
+
+void WallpaperLibraryWindow::Impl::EnsureWebUi() {
+    if (!window || webUi) return;
+    webUiDelegate = std::make_unique<ControlCenterDelegate>(this);
+    webUi = std::make_unique<WallpaperControlCenterWebUi>(window, webUiDelegate.get());
 }
 
 WallpaperLibraryWindow::WallpaperLibraryWindow() : impl_(std::make_unique<Impl>()) {}
@@ -647,6 +1185,8 @@ bool WallpaperLibraryWindow::Show(HINSTANCE instance, WallpaperLibrary* library,
     // First CreateWindowUi() already loaded local wallpaper list. Re-showing must
     // not refresh wallpaper, probe widget runtime, or touch Explorer attachment.
     impl_->RebuildTargets();
+    ui::ApplyModernWindowChrome(impl_->window, ui::ResolveDarkModeActive());
+    if (impl_->webUi) impl_->webUi->OnWindowShown();
     ShowWindow(impl_->window, SW_SHOWNORMAL);
     SetForegroundWindow(impl_->window);
     return true;
@@ -656,10 +1196,12 @@ void WallpaperLibraryWindow::SetTargets(const std::vector<WallpaperLibraryTarget
     impl_->targets = targets;
     if (!impl_->window || !IsWindow(impl_->window)) return;
     impl_->RebuildTargets();
+    if (impl_->webUi) impl_->webUi->NotifyStateChanged();
 }
 
 void WallpaperLibraryWindow::Close() {
     if (impl_->window) ShowWindow(impl_->window, SW_HIDE);
+    if (impl_->webUi) impl_->webUi->OnWindowHidden();
 }
 
 void WallpaperLibraryWindow::Refresh() {
@@ -668,6 +1210,7 @@ void WallpaperLibraryWindow::Refresh() {
     impl_->RefreshWallpaperToggle();
     impl_->RefreshWallpapers();
     if (impl_->page == Impl::Page::Widgets) impl_->RefreshWidgets();
+    if (impl_->webUi) impl_->webUi->NotifyStateChanged();
 }
 
 void WallpaperLibraryWindow::SetWallpaperEnabledState(const bool enabled) {

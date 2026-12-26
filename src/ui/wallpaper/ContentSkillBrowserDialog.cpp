@@ -4,6 +4,7 @@
 #include "whaledesk/ContentCreatorBridge.h"
 #include "whaledesk/NativeTools.h"
 #include "whaledesk/NativeUiScale.h"
+#include "whaledesk/NativeWindowTheme.h"
 
 #include <shellapi.h>
 
@@ -433,6 +434,7 @@ bool ShowContentSkillBrowserDialog(
         outer.right - outer.left, outer.bottom - outer.top,
         owner, nullptr, instance, &state);
     if (!window) return false;
+    ui::ApplyModernWindowChrome(window, ui::ResolveDarkModeActive());
 
     if (owner && IsWindow(owner)) EnableWindow(owner, FALSE);
     ShowWindow(window, SW_SHOW);

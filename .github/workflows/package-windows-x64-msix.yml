@@ -8,6 +8,7 @@ on:
       - CMakePresets.json
       - src/**
       - assets/app/**
+      - assets/ui/**
       - assets/widgets/**
       - config/**
       - runtime/x64/**
@@ -23,6 +24,7 @@ on:
       - CMakePresets.json
       - src/**
       - assets/app/**
+      - assets/ui/**
       - assets/widgets/**
       - config/**
       - runtime/x64/**

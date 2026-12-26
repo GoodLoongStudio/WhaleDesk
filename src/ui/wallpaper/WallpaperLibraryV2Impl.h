@@ -28,6 +28,8 @@
 #include "whaledesk/WhaleApplyRestorePlan.h"
 #include "whaledesk/WallpaperRuntimeControl.h"
 #include "whaledesk/WhaleWebSourcePolicy.h"
+#include "whaledesk/NativeWindowTheme.h"
+#include "WallpaperControlCenterWebUi.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -381,6 +383,9 @@ struct WallpaperLibraryWindow::Impl {
     Microsoft::WRL::ComPtr<IDWriteFactory> widgetPreviewDWrite;
     Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> widgetPreviewTarget;
     ContentWidgetPreviewRenderer widgetContentPreview;
+    std::unique_ptr<WallpaperControlCenterWebUi::Delegate> webUiDelegate;
+    std::unique_ptr<WallpaperControlCenterWebUi> webUi;
+    bool legacyControlsVisible{true};
 
     ~Impl();
     UINT Dpi() const;
@@ -452,6 +457,9 @@ struct WallpaperLibraryWindow::Impl {
     void HandleNav(int id);
     void ShowWallpaperContextMenu(POINT screenPoint);
     void ConfigureWebWallpaper();
+    void SetLegacyControlsVisible(bool visible);
+    void OnThemeChanged();
+    void EnsureWebUi();
     void Layout();
     LRESULT DrawPrimaryButton(const DRAWITEMSTRUCT* draw) const;
     LRESULT DrawNavButton(const DRAWITEMSTRUCT* draw);

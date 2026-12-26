@@ -15,7 +15,11 @@ foreach ($relative in @(
     'WhaleDesK.exe',
     'WhaleDesKWallpaper.exe',
     'WhaleDesKHarness.exe',
-    'Assets\WhaleWhale.ico'
+    'Assets\WhaleWhale.ico',
+    'Assets\WhaleWhale.png',
+    'UI\index.html',
+    'UI\styles.css',
+    'UI\app.js'
 )) { Assert-File $relative }
 
 & (Join-Path $PSScriptRoot 'prepare-runtime-base.ps1') -DeployDir $Destination -Architecture $Architecture

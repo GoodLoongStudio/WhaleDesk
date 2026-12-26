@@ -1,6 +1,7 @@
 #include "whaledesk/NativeWidgetSettingsDialog.h"
 
 #include "whaledesk/WidgetSettingsStore.h"
+#include "whaledesk/NativeWindowTheme.h"
 
 #include <commdlg.h>
 #include <windowsx.h>
@@ -494,6 +495,7 @@ bool ShowNativeWidgetSettingsDialog(
         CW_USEDEFAULT, CW_USEDEFAULT, width, height,
         owner, nullptr, instance, &state);
     if (!window) return false;
+    ui::ApplyModernWindowChrome(window, ui::ResolveDarkModeActive());
 
     const HFONT font = reinterpret_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
     const int margin = S(window, 18);

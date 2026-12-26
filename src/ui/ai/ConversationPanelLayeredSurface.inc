@@ -152,9 +152,9 @@ void LayerMic(ID2D1RenderTarget* target, ID2D1Brush* brush, float x, float y) {
 }
 
 void LayerHeaderIcon(ID2D1RenderTarget* target, IDWriteTextFormat* format, ID2D1Brush* brush,
-                     const RECT& rect, const wchar_t* glyph, bool active = false) {
+                     const RECT& rect, const wchar_t* glyph, bool active = false, bool dark = false) {
     if (active) {
-        auto activeFill = LayerBrush(target, 0xDDEAFF, 0.72f);
+        auto activeFill = LayerBrush(target, dark ? 0x2563EB : 0xDDEAFF, dark ? 0.34f : 0.72f);
         target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
             static_cast<float>(rect.left), static_cast<float>(rect.top),
             static_cast<float>(rect.right), static_cast<float>(rect.bottom)), 11.0f, 11.0f), activeFill.Get());
@@ -168,7 +168,7 @@ void LayerHeaderIcon(ID2D1RenderTarget* target, IDWriteTextFormat* format, ID2D1
 
 void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RECT& viewport,
                    IDWriteTextFormat* body, IDWriteTextFormat* bold, IDWriteTextFormat* small,
-                   ID2D1Brush* text, ID2D1Brush* secondary) {
+                   ID2D1Brush* text, ID2D1Brush* secondary, bool dark) {
     const int viewportWidth = viewport.right - viewport.left;
     state.contentHeight = ComputeContentHeight(gConversationSurface.dc, state, viewportWidth);
     const int maxScroll = std::max(0, state.contentHeight - (viewport.bottom - viewport.top));
@@ -183,11 +183,13 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
     const float avatarR = avatar * 0.5f;
     const float gap = static_cast<float>(Px(state, 10));
     const float maxBubble = std::max(static_cast<float>(Px(state, 180)), viewportWidth * 0.72f);
-    auto aiFill = LayerBrush(target, 0xFFFFFF, 0.86f);
-    auto userFill = LayerBrush(target, 0xD8E9FF, 0.88f);
-    auto border = LayerBrush(target, 0xD7E0ED, 0.82f);
-    auto shadow = LayerBrush(target, 0x8290A5, 0.12f);
-    auto systemFill = LayerBrush(target, 0xE8F4EB, 0.82f);
+    auto aiFill = LayerBrush(target, dark ? 0x1A2334 : 0xFFFFFF, dark ? 0.94f : 0.86f);
+    auto userFill = LayerBrush(target, dark ? 0x2563EB : 0xD8E9FF, dark ? 0.92f : 0.88f);
+    auto userText = LayerBrush(target, dark ? 0xFFFFFF : 0x29303D, 0.98f);
+    auto userMeta = LayerBrush(target, dark ? 0xDBEAFE : 0x68768C, 0.94f);
+    auto border = LayerBrush(target, dark ? 0x334155 : 0xD7E0ED, dark ? 0.65f : 0.82f);
+    auto shadow = LayerBrush(target, dark ? 0x000000 : 0x8290A5, dark ? 0.28f : 0.12f);
+    auto systemFill = LayerBrush(target, dark ? 0x162925 : 0xE8F4EB, dark ? 0.90f : 0.82f);
     float y = static_cast<float>(viewport.top + Px(state, 8) - state.scrollOffset);
     state.artifactHits.clear();
 
@@ -225,15 +227,15 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
             bubble.rect.right + 1.5f, bubble.rect.bottom + 2.5f), bubble.radiusX, bubble.radiusY);
         target->FillRoundedRectangle(bubbleShadow, shadow.Get());
         target->FillRoundedRectangle(bubble, user ? userFill.Get() : aiFill.Get());
-        target->DrawRoundedRectangle(bubble, border.Get(), 0.8f);
+        target->DrawRoundedRectangle(bubble, user && dark ? userFill.Get() : border.Get(), 0.8f);
         LayerAvatar(target, avatarX, y + avatarR + Px(state, 2), avatarR, user);
-        LayerText(target, display, body, text,
+        LayerText(target, display, body, user && dark ? userText.Get() : text,
                   bubble.rect.left + Px(state, 16), bubble.rect.top + Px(state, 11),
                   bubbleW - Px(state, 32), bubbleH - Px(state, 28));
         auto timeLayout = LayerLayout(entry.time, small, bubbleW - Px(state, 28), Px(state, 18));
         if (timeLayout) {
             timeLayout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-            target->DrawTextLayout(D2D1::Point2F(bubble.rect.left + Px(state, 14), bubble.rect.bottom - Px(state, 19)), timeLayout.Get(), secondary);
+            target->DrawTextLayout(D2D1::Point2F(bubble.rect.left + Px(state, 14), bubble.rect.bottom - Px(state, 19)), timeLayout.Get(), user && dark ? userMeta.Get() : secondary);
         }
 
         float stackY = bubble.rect.bottom + static_cast<float>(Px(state, 6));
@@ -243,7 +245,7 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
                 const auto chip = D2D1::RoundedRect(D2D1::RectF(
                     bubble.rect.left, stackY, bubble.rect.left + bubbleW, stackY + chipH),
                     static_cast<float>(Px(state, 10)), static_cast<float>(Px(state, 10)));
-                auto chipFill = LayerBrush(target, user ? 0xCFE4FF : 0xEEF3FA, 0.92f);
+                auto chipFill = LayerBrush(target, dark ? 0x1E293B : (user ? 0xCFE4FF : 0xEEF3FA), dark ? 0.95f : 0.92f);
                 target->FillRoundedRectangle(chip, chipFill.Get());
                 LayerText(target, L"📎 " + FileNameOnly(path), small, secondary,
                           chip.rect.left + Px(state, 10), chip.rect.top + Px(state, 4),
@@ -252,9 +254,9 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
             }
         }
 
-        auto artifactFill = LayerBrush(target, 0xEFF5FF, 0.94f);
-        auto artifactOutline = LayerBrush(target, 0xBFD0EA, 0.90f);
-        auto artifactAccent = LayerBrush(target, 0x5B8BF4, 0.96f);
+        auto artifactFill = LayerBrush(target, dark ? 0x182336 : 0xEFF5FF, 0.94f);
+        auto artifactOutline = LayerBrush(target, dark ? 0x334155 : 0xBFD0EA, 0.90f);
+        auto artifactAccent = LayerBrush(target, dark ? 0x60A5FA : 0x5B8BF4, 0.96f);
         for (std::size_t artifactIndex = 0; artifactIndex < entry.artifacts.size(); ++artifactIndex) {
             const auto& artifact = entry.artifacts[artifactIndex];
             const float cardH = static_cast<float>(Px(state, 52));
@@ -285,8 +287,8 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
         const float cardW = viewportWidth * 0.76f;
         const float cardH = static_cast<float>(ActivityHeight(state));
         const float left = viewport.left + avatar + Px(state, 10);
-        auto fill = LayerBrush(target, state.activity.failed ? 0xFFF5F2 : 0xFBFDFF, 0.92f);
-        auto outline = LayerBrush(target, state.activity.failed ? 0xF0C3BB : 0xDCE5F1, 0.90f);
+        auto fill = LayerBrush(target, state.activity.failed ? (dark ? 0x2A1718 : 0xFFF5F2) : (dark ? 0x172030 : 0xFBFDFF), dark ? 0.95f : 0.92f);
+        auto outline = LayerBrush(target, state.activity.failed ? (dark ? 0x7F1D1D : 0xF0C3BB) : (dark ? 0x334155 : 0xDCE5F1), 0.90f);
         const auto card = D2D1::RoundedRect(D2D1::RectF(left, y, left + cardW, y + cardH), Px(state, 16.0f), Px(state, 16.0f));
         target->FillRoundedRectangle(card, fill.Get());
         target->DrawRoundedRectangle(card, outline.Get(), 0.85f);
@@ -308,8 +310,8 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
         const float cardW = viewportWidth * 0.78f;
         const float cardH = static_cast<float>(ConfirmationHeight(state));
         const float left = viewport.left + avatar + Px(state, 10);
-        auto fill = LayerBrush(target, 0xFFF9F1, 0.95f);
-        auto outline = LayerBrush(target, 0xEFCF9E, 0.92f);
+        auto fill = LayerBrush(target, dark ? 0x292018 : 0xFFF9F1, dark ? 0.96f : 0.95f);
+        auto outline = LayerBrush(target, dark ? 0x92400E : 0xEFCF9E, 0.92f);
         const auto card = D2D1::RoundedRect(D2D1::RectF(left, y, left + cardW, y + cardH), Px(state, 16.0f), Px(state, 16.0f));
         target->FillRoundedRectangle(card, fill.Get());
         target->DrawRoundedRectangle(card, outline.Get(), 0.85f);
@@ -319,7 +321,7 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
         const int buttonW = Px(state, 92), buttonH = Px(state, 34);
         state.confirmRect = {static_cast<LONG>(left + cardW - buttonW - Px(state, 16)), static_cast<LONG>(y + cardH - buttonH - Px(state, 14)), static_cast<LONG>(left + cardW - Px(state, 16)), static_cast<LONG>(y + cardH - Px(state, 14))};
         state.cancelRect = {state.confirmRect.left - buttonW - Px(state, 10), state.confirmRect.top, state.confirmRect.left - Px(state, 10), state.confirmRect.bottom};
-        auto cancelFill = LayerBrush(target, 0xEEF1F5, 0.96f);
+        auto cancelFill = LayerBrush(target, dark ? 0x273244 : 0xEEF1F5, 0.96f);
         auto confirmFill = LayerBrush(target, 0xED684E, 0.96f);
         target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(state.cancelRect.left, state.cancelRect.top, state.cancelRect.right, state.cancelRect.bottom), Px(state, 10.0f), Px(state, 10.0f)), cancelFill.Get());
         target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(state.confirmRect.left, state.confirmRect.top, state.confirmRect.right, state.confirmRect.bottom), Px(state, 10.0f), Px(state, 10.0f)), confirmFill.Get());
@@ -374,15 +376,16 @@ bool RenderConversationLayerSurface(ConversationState& state) {
     target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     target->Clear(D2D1::ColorF(0x000000, 0.0f));
 
+    const bool dark = ui::ResolveDarkModeActive();
     const float w = static_cast<float>(width), h = static_cast<float>(height);
-    auto panelFill = LayerBrush(target, 0xEEF4FC, 0.86f);
-    auto headerFill = LayerBrush(target, 0xF8FAFD, 0.64f);
-    auto outline = LayerBrush(target, 0xFFFFFF, 0.82f);
-    auto divider = LayerBrush(target, 0xAAB9CE, 0.30f);
-    auto text = LayerBrush(target, 0x29303D, 0.98f);
-    auto secondary = LayerBrush(target, 0x68768C, 0.94f);
-    auto inputFill = LayerBrush(target, 0xFFFFFF, 0.78f);
-    auto inputOutline = LayerBrush(target, 0xD5DFEC, 0.84f);
+    auto panelFill = LayerBrush(target, dark ? 0x111622 : 0xEEF4FC, dark ? 0.92f : 0.86f);
+    auto headerFill = LayerBrush(target, dark ? 0x171F2E : 0xF8FAFD, dark ? 0.84f : 0.64f);
+    auto outline = LayerBrush(target, 0xFFFFFF, dark ? 0.12f : 0.82f);
+    auto divider = LayerBrush(target, dark ? 0xFFFFFF : 0xAAB9CE, dark ? 0.09f : 0.30f);
+    auto text = LayerBrush(target, dark ? 0xE6EDF3 : 0x29303D, 0.98f);
+    auto secondary = LayerBrush(target, dark ? 0x94A3B8 : 0x68768C, dark ? 0.95f : 0.94f);
+    auto inputFill = LayerBrush(target, dark ? 0x182131 : 0xFFFFFF, dark ? 0.92f : 0.78f);
+    auto inputOutline = LayerBrush(target, dark ? 0x334155 : 0xD5DFEC, dark ? 0.88f : 0.84f);
 
     const float radius = static_cast<float>(Px(state, 24));
     const auto panel = D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), radius, radius);
@@ -424,9 +427,9 @@ bool RenderConversationLayerSurface(ConversationState& state) {
             static_cast<float>(state.apiProfileRect.right),
             static_cast<float>(state.apiProfileRect.bottom)),
         static_cast<float>(Px(state, 9)), static_cast<float>(Px(state, 9)));
-    auto selectorFill = LayerBrush(target, 0xFFFFFF, state.busy ? 0.30f : 0.54f);
-    auto selectorOutline = LayerBrush(target, 0xAFC0D7, state.busy ? 0.34f : 0.72f);
-    auto selectorText = LayerBrush(target, state.busy ? 0x8895A8 : 0x44546C, 0.96f);
+    auto selectorFill = LayerBrush(target, dark ? 0x1C2638 : 0xFFFFFF, state.busy ? (dark ? 0.45f : 0.30f) : (dark ? 0.85f : 0.54f));
+    auto selectorOutline = LayerBrush(target, dark ? 0x334155 : 0xAFC0D7, state.busy ? 0.34f : (dark ? 0.85f : 0.72f));
+    auto selectorText = LayerBrush(target, dark ? (state.busy ? 0x64748B : 0xCBD5E1) : (state.busy ? 0x8895A8 : 0x44546C), 0.96f);
     target->FillRoundedRectangle(selector, selectorFill.Get());
     target->DrawRoundedRectangle(selector, selectorOutline.Get(), 0.9f);
 
@@ -451,15 +454,15 @@ bool RenderConversationLayerSurface(ConversationState& state) {
         D2D1::Point2F(arrowX, arrowY + Px(state, 2.0f)),
         D2D1::Point2F(arrowX + Px(state, 4.0f), arrowY - Px(state, 2.0f)), selectorText.Get(), 1.3f);
 
-    LayerHeaderIcon(target, symbolFormat.Get(), secondary.Get(), state.pinRect, L"⌖", state.pinned);
-    LayerHeaderIcon(target, symbolFormat.Get(), secondary.Get(), state.historyRect, L"↶");
-    LayerHeaderIcon(target, symbolFormat.Get(), secondary.Get(), state.moreRect, L"•••");
-    LayerHeaderIcon(target, symbolFormat.Get(), secondary.Get(), state.closeRect, L"×");
+    LayerHeaderIcon(target, symbolFormat.Get(), secondary.Get(), state.pinRect, L"⌖", state.pinned, dark);
+    LayerHeaderIcon(target, symbolFormat.Get(), secondary.Get(), state.historyRect, L"↶", false, dark);
+    LayerHeaderIcon(target, symbolFormat.Get(), secondary.Get(), state.moreRect, L"•••", false, dark);
+    LayerHeaderIcon(target, symbolFormat.Get(), secondary.Get(), state.closeRect, L"×", false, dark);
 
     const int inputContainerH = Px(state, 64);
     const int inputTop = static_cast<int>(height) - inputContainerH - Px(state, 16);
     state.viewport = {Px(state, 22), static_cast<LONG>(headerH) + Px(state, 6), static_cast<LONG>(width) - Px(state, 22), inputTop - Px(state, 10)};
-    LayerTimeline(target, state, state.viewport, bodyFormat.Get(), boldFormat.Get(), smallFormat.Get(), text.Get(), secondary.Get());
+    LayerTimeline(target, state, state.viewport, bodyFormat.Get(), boldFormat.Get(), smallFormat.Get(), text.Get(), secondary.Get(), dark);
 
     const auto inputBox = D2D1::RoundedRect(D2D1::RectF(
         static_cast<float>(Px(state, 22)), static_cast<float>(inputTop), w - Px(state, 22.0f), static_cast<float>(inputTop + inputContainerH)),
@@ -503,7 +506,7 @@ bool RenderConversationLayerSurface(ConversationState& state) {
             const float chipH = static_cast<float>(Px(state, 20));
             const auto chip = D2D1::RoundedRect(D2D1::RectF(inputLeft, chipY, inputRight, chipY + chipH),
                                                 static_cast<float>(Px(state, 9)), static_cast<float>(Px(state, 9)));
-            auto chipFill = LayerBrush(target, 0xE8F1FF, 0.95f);
+            auto chipFill = LayerBrush(target, dark ? 0x1E293B : 0xE8F1FF, 0.95f);
             target->FillRoundedRectangle(chip, chipFill.Get());
             LayerText(target, L"📎 " + FileNameOnly(path), smallFormat.Get(), secondary.Get(),
                       inputLeft + Px(state, 8.0f), chipY + Px(state, 2.0f), inputRight - inputLeft - Px(state, 12.0f), chipH);

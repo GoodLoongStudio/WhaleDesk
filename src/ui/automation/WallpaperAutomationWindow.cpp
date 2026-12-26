@@ -1,6 +1,7 @@
 #include "whaledesk/WallpaperAutomationWindow.h"
 #include "whaledesk/WallpaperApplicationRulesWindow.h"
 #include "whaledesk/SurfaceKeyboardFocus.h"
+#include "whaledesk/NativeWindowTheme.h"
 
 #include <algorithm>
 #include <array>
@@ -652,6 +653,7 @@ struct WallpaperAutomationWindow::Impl {
                                  CW_USEDEFAULT, CW_USEDEFAULT, 960, 790,
                                  nullptr, nullptr, instance, this);
         if (!window) return false;
+        ui::ApplyModernWindowChrome(window, ui::ResolveDarkModeActive());
 
         const HFONT font = reinterpret_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
         auto controlFont = [&](HWND control) {

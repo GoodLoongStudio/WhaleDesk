@@ -1,5 +1,6 @@
 #include "whaledesk/TodayTaskEditorDialog.h"
 #include "whaledesk/NativeUiScale.h"
+#include "whaledesk/NativeWindowTheme.h"
 
 #include <commctrl.h>
 
@@ -143,6 +144,7 @@ bool EditTaskItem(HINSTANCE instance, HWND owner, std::wstring* title, std::wstr
         CW_USEDEFAULT, CW_USEDEFAULT, S(owner, 560), S(owner, 300),
         owner, nullptr, instance, &state);
     if (!state.window) return false;
+    ui::ApplyModernWindowChrome(state.window, ui::ResolveDarkModeActive());
 
     const int margin = S(state.window, 18);
     const int width = S(state.window, 520);
@@ -468,6 +470,7 @@ bool ShowTodayTaskEditorDialog(
         CW_USEDEFAULT, CW_USEDEFAULT, S(owner, 780), S(owner, 560),
         owner, nullptr, instance, &state);
     if (!state.window) return false;
+    ui::ApplyModernWindowChrome(state.window, ui::ResolveDarkModeActive());
 
     state.font = CreateFontW(-S(state.window, 14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,

@@ -2,6 +2,7 @@
 
 #include "whaledesk/ContentCreatorBridge.h"
 #include "whaledesk/L3Agent.h"
+#include "whaledesk/NativeWindowTheme.h"
 
 #include <windows.h>
 

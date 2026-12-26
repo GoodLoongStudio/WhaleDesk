@@ -17,6 +17,7 @@ on:
       - CMakeLists.txt
       - CMakePresets.json
       - assets/app/**
+      - assets/ui/**
       - assets/widgets/**
       - config/**
       - packaging/windows/verify-widget-visibility.ps1
@@ -39,6 +40,7 @@ on:
       - CMakeLists.txt
       - CMakePresets.json
       - assets/app/**
+      - assets/ui/**
       - assets/widgets/**
       - config/**
       - packaging/windows/verify-widget-visibility.ps1

@@ -8,6 +8,7 @@ on:
       - CMakePresets.json
       - src/**
       - assets/app/**
+      - assets/ui/**
       - config/**
       - runtime/x64/**
       - runtime/agent/**

@@ -601,7 +601,7 @@ LRESULT CALLBACK SearchWindow::HelperProc(HWND hwnd, UINT message,
         return 0;
     }
 
-    // 壁纸变化:WallpaperEngine 或控制台切完壁纸后发广播通知搜索条同步重绘。
+    if (const UINT themeMsg = ui::UiThemeChangedMessage(); themeMsg != 0 && message == themeMsg) { self->Draw(); return 0; }
     static const UINT wallpaperChangedMessage =
         RegisterWindowMessageW(search_band::kSearchBandWallpaperChangedMessageName);
     if (wallpaperChangedMessage != 0 && message == wallpaperChangedMessage) {
@@ -2659,40 +2659,40 @@ void SearchWindow::Draw() {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> accentBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> dividerBrush;
 
-    // mode 1 底下已经画了壁纸采样图:半透明白叠上去得到毛玻璃,壁纸隐约透出。
-    // 图源是鲸鱼壁纸包,永远不会透到原生桌面。mode 0 分层窗口同样用
-    // 抗锯齿的半透明白,由 D2D 像素 alpha 直接透出桌面。
-    const float glass = 0.58f;
-    const float glassHover = 0.66f;
-    const float glassFocus = 0.72f;
+    // mode 1 底下已经画了壁纸采样图:半透明叠上去得到毛玻璃,壁纸隐约透出。
+    // 图源是鲸鱼壁纸包,永远不会透到原生桌面。暗/亮主题随 ui.ini 实时联动。
+    const bool dark = ui::ResolveDarkModeActive();
+    const float glass = dark ? 0.80f : 0.58f;
+    const float glassHover = dark ? 0.86f : 0.66f;
+    const float glassFocus = dark ? 0.92f : 0.72f;
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, glass), defaultFill.GetAddressOf());
+        dark ? D2D1::ColorF(0x131924, glass) : D2D1::ColorF(D2D1::ColorF::White, glass), defaultFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, glassHover), hoverFill.GetAddressOf());
+        dark ? D2D1::ColorF(0x182030, glassHover) : D2D1::ColorF(D2D1::ColorF::White, glassHover), hoverFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, glassFocus), focusFill.GetAddressOf());
+        dark ? D2D1::ColorF(0x1A2336, glassFocus) : D2D1::ColorF(D2D1::ColorF::White, glassFocus), focusFill.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, 0.78f), panelBrush.GetAddressOf());
+        dark ? D2D1::ColorF(0x101520, 0.92f) : D2D1::ColorF(D2D1::ColorF::White, 0.78f), panelBrush.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(0x374151, 0.98f), textBrush.GetAddressOf());
+        D2D1::ColorF(dark ? 0xF1F5F9 : 0x374151, 0.98f), textBrush.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(0x6B7280, 0.96f), secondaryBrush.GetAddressOf());
+        D2D1::ColorF(dark ? 0x94A3B8 : 0x6B7280, dark ? 0.95f : 0.96f), secondaryBrush.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(0x5B9CFF, 0.12f), selectionBrush.GetAddressOf());
+        D2D1::ColorF(dark ? 0x3B82F6 : 0x5B9CFF, dark ? 0.22f : 0.12f), selectionBrush.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, 0.72f), defaultOutline.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, dark ? 0.14f : 0.72f), defaultOutline.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(D2D1::ColorF::White, 0.88f), hoverOutline.GetAddressOf());
+        D2D1::ColorF(D2D1::ColorF::White, dark ? 0.24f : 0.88f), hoverOutline.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(0x73A7FF, 0.82f), focusedOutline.GetAddressOf());
+        D2D1::ColorF(dark ? 0x60A5FA : 0x73A7FF, 0.82f), focusedOutline.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(0x5B9CFF, 0.96f), activeOutline.GetAddressOf());
+        D2D1::ColorF(dark ? 0x3B82F6 : 0x5B9CFF, 0.96f), activeOutline.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(0x4285F4, 0.12f), softGlow.GetAddressOf());
+        D2D1::ColorF(dark ? 0x3B82F6 : 0x4285F4, dark ? 0.20f : 0.12f), softGlow.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(0x4285F4, 0.90f), accentBrush.GetAddressOf());
+        D2D1::ColorF(dark ? 0x60A5FA : 0x4285F4, dark ? 0.96f : 0.90f), accentBrush.GetAddressOf());
     renderTarget_->CreateSolidColorBrush(
-        D2D1::ColorF(0x111827, 0.08f), dividerBrush.GetAddressOf());
+        D2D1::ColorF(dark ? 0xFFFFFF : 0x111827, 0.08f), dividerBrush.GetAddressOf());
 
     if (!defaultFill || !hoverFill || !focusFill || !panelBrush ||
         !textBrush || !secondaryBrush || !selectionBrush || !defaultOutline ||
@@ -2704,9 +2704,9 @@ void SearchWindow::Draw() {
 
     Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> edgeStops;
     const D2D1_GRADIENT_STOP stops[3] = {
-        {0.0f, D2D1::ColorF(D2D1::ColorF::White, 0.94f)},
-        {0.48f, D2D1::ColorF(D2D1::ColorF::White, 0.56f)},
-        {1.0f, D2D1::ColorF(D2D1::ColorF::White, 0.12f)}
+        {0.0f, D2D1::ColorF(D2D1::ColorF::White, dark ? 0.26f : 0.94f)},
+        {0.48f, D2D1::ColorF(D2D1::ColorF::White, dark ? 0.10f : 0.56f)},
+        {1.0f, D2D1::ColorF(D2D1::ColorF::White, dark ? 0.02f : 0.12f)}
     };
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> edgeHighlight;
     if (SUCCEEDED(renderTarget_->CreateGradientStopCollection(

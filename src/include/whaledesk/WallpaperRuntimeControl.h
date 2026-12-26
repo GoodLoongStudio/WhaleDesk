@@ -13,11 +13,26 @@ inline constexpr wchar_t kWebWallpaperRuntimeWakeEvent[] = L"Local\\WhaleDesK.We
 inline constexpr UINT kWallpaperSetEnabledMessage = WM_APP + 83;
 inline constexpr UINT kWallpaperReloadMessage = WM_APP + 84;
 inline constexpr UINT kWallpaperShowAdvancedSettingsMessage = WM_APP + 87;
+inline constexpr UINT kWallpaperShowAutomationMessage = WM_APP + 88;
+inline constexpr UINT kWallpaperVideoActionMessage = WM_APP + 89;
 
 inline bool NotifyWallpaperShowAdvancedSettings() {
     const HWND control = FindWindowW(kWallpaperControlWindowClass, nullptr);
     if (!control || !IsWindow(control)) return false;
     return PostMessageW(control, kWallpaperShowAdvancedSettingsMessage, 0, 0) != FALSE;
+}
+
+inline bool NotifyWallpaperShowAutomation() {
+    const HWND control = FindWindowW(kWallpaperControlWindowClass, nullptr);
+    if (!control || !IsWindow(control)) return false;
+    return PostMessageW(control, kWallpaperShowAutomationMessage, 0, 0) != FALSE;
+}
+
+// action: 0 = restart, 1 = seek back 10s, 2 = seek forward 10s.
+inline bool NotifyWallpaperVideoAction(int action) {
+    const HWND control = FindWindowW(kWallpaperControlWindowClass, nullptr);
+    if (!control || !IsWindow(control)) return false;
+    return PostMessageW(control, kWallpaperVideoActionMessage, static_cast<WPARAM>(action), 0) != FALSE;
 }
 
 inline void NotifyWebWallpaperRuntimeWake() {

@@ -1755,6 +1755,10 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
     }
     if (!state) return DefWindowProcW(hwnd, message, wParam, lParam);
+    if (const UINT themeMsg = ui::UiThemeChangedMessage(); themeMsg != 0 && message == themeMsg) {
+        InvalidateConversation(*state, true);
+        return 0;
+    }
 
     switch (message) {
     case WM_COMMAND:

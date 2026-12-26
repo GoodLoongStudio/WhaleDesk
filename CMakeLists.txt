@@ -54,7 +54,13 @@ install(TARGETS
 
 install(FILES
     "${CMAKE_SOURCE_DIR}/assets/app/WhaleWhale.ico"
+    "${CMAKE_SOURCE_DIR}/assets/app/WhaleWhale.png"
     DESTINATION "Assets"
+)
+
+install(DIRECTORY
+    "${CMAKE_SOURCE_DIR}/assets/ui/"
+    DESTINATION "UI"
 )
 
 install(FILES

@@ -3024,6 +3024,7 @@ bool ShowContentCreatorDialog(HINSTANCE instance, HWND owner, L3Agent& agent, Co
         // Z-order/minimize state and allowed the foreground Wallpaper Library to
         // cover them completely.
         nullptr, nullptr, instance, state);
+    if (window) ui::ApplyModernWindowChrome(window, ui::ResolveDarkModeActive());
     if (!window) {
         const DWORD error = GetLastError();
         // A failed creator must never leave the shared Pi runtime in Creator

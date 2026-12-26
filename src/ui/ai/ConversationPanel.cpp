@@ -1,4 +1,5 @@
 #include "whaledesk/ConversationPanel.h"
+#include "whaledesk/NativeWindowTheme.h"
 #include "whaledesk/InputImeAnchor.h"
 #include "whaledesk/WhaleSearchHandoff.h"
 #include "whaledesk/WindowPlacementStore.h"

@@ -1,6 +1,7 @@
 #include "whaledesk/ContentWidgetSettingsDialog.h"
 #include "whaledesk/TodayTaskEditorDialog.h"
 #include "whaledesk/NativeUiScale.h"
+#include "whaledesk/NativeWindowTheme.h"
 
 #include <windowsx.h>
 
@@ -571,6 +572,7 @@ bool ShowContentWidgetSettingsDialog(
         if (status) *status = L"无法创建 Content widget 设置窗口。";
         return false;
     }
+    ui::ApplyModernWindowChrome(window, ui::ResolveDarkModeActive());
 
     state.font = ui::CreateUiFont(window, 14, FW_NORMAL);
     BuildControls(state);

@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>鲸鱼 · WhaleDesK</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="sidebar">
+      <div class="brand">
+        <img class="brand-logo" src="https://whaledesk.assets/WhaleWhale.png" alt="WhaleDesK" />
+        <div class="brand-meta">
+          <div class="brand-name">鲸鱼</div>
+          <div class="brand-sub">WhaleDesK <span id="appVersion">v0.1.3</span></div>
+        </div>
+      </div>
+
+      <button class="runtime-pill" id="runtimeToggleBtn" type="button" title="点击停止或恢复桌面动态壁纸">
+        <span class="status-dot" id="runtimeDot"></span>
+        <span class="runtime-text">
+          <span class="runtime-label" id="runtimeLabel">动态壁纸运行中</span>
+          <span class="runtime-hint" id="runtimeHint">点击停止壁纸</span>
+        </span>
+        <svg class="icon icon-sm runtime-chevron" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+      </button>
+
+      <nav class="nav-list" aria-label="主导航">
+        <button class="nav-item active" data-tab="wallpapers" type="button">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></svg>
+          <span>壁纸库</span>
+          <span class="nav-count" id="navWallpaperCount">0</span>
+        </button>
+        <button class="nav-item" data-tab="widgets" type="button">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>桌面小组件</span>
+          <span class="nav-count" id="navWidgetCount">0</span>
+        </button>
+        <button class="nav-item" data-tab="performance" type="button">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+          <span>性能与显示</span>
+        </button>
+        <button class="nav-item" data-tab="ai" type="button">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+          <span>AI 模型配置</span>
+        </button>
+        <button class="nav-item" data-tab="skills" type="button">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="m10 13-2 2 2 2"/><path d="m14 13 2 2-2 2"/></svg>
+          <span>外部创作 Skill</span>
+        </button>
+        <button class="nav-item" data-tab="logs" type="button">
+          <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span>运行日志</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="sidebar-link" id="openAutomationBtn" type="button">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08 4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08 4.24-4.24"/></svg>
+          <span>自动化与播放列表</span>
+          <svg class="icon icon-xs ml-auto" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+        </button>
+
+        <div class="theme-switch" role="group" aria-label="外观主题">
+          <button class="theme-btn" data-theme-choice="dark" type="button" title="深色模式">暗</button>
+          <button class="theme-btn" data-theme-choice="light" type="button" title="浅色模式">亮</button>
+          <button class="theme-btn" data-theme-choice="system" type="button" title="跟随系统">自动</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="main-pane">
+      <!-- Wallpapers View -->
+      <section class="view active" id="view-wallpapers">
+        <header class="view-header">
+          <div class="header-title-group">
+            <h1>壁纸库</h1>
+            <span class="header-subtitle" id="wallpaperSubtitle">共 0 项 · 支持直接拖入图片、视频或 .wdwall 包</span>
+          </div>
+          <div class="header-actions">
+            <div class="search-box">
+              <svg class="icon icon-sm search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="wallpaperSearch" type="text" placeholder="搜索壁纸… (按 / 聚焦)" autocomplete="off" />
+              <button class="search-clear" id="wallpaperSearchClear" type="button" aria-label="清空搜索" hidden>×</button>
+            </div>
+            <button class="btn btn-primary-glow" id="createWallpaperAiBtn" type="button">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+              <span>AI 创作</span>
+            </button>
+            <div class="dropdown">
+              <button class="btn btn-secondary" id="importMenuBtn" type="button">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                <span>导入</span>
+                <svg class="icon icon-xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="dropdown-menu" id="importMenu" hidden>
+                <button class="dropdown-item" id="importFileBtn" type="button">
+                  <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <span>从本地导入文件 / .wdwall…</span>
+                </button>
+                <button class="dropdown-item" id="importWebBtn" type="button">
+                  <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                  <span>添加 HTTPS 网页壁纸地址…</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <div class="chip-bar" id="wallpaperChips"></div>
+
+        <div class="library-body">
+          <div class="grid-scroll" id="wallpaperGridScroll">
+            <div class="card-grid wallpaper-grid" id="wallpaperGrid"></div>
+            <div class="empty-state" id="wallpaperEmpty" hidden>
+              <div class="empty-icon">
+                <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></svg>
+              </div>
+              <h3 id="wallpaperEmptyTitle">壁纸库还是空的</h3>
+              <p id="wallpaperEmptyDesc">点击右上角「导入」添加图片、视频或 .wdwall 动态壁纸包，或者直接把文件拖进这个窗口。</p>
+              <div class="empty-actions">
+                <button class="btn btn-primary" id="emptyImportBtn" type="button">导入本地壁纸</button>
+                <button class="btn btn-secondary" id="emptyAiBtn" type="button">用 AI 创作一张</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Inspector Drawer -->
+          <aside class="inspector" id="wallpaperInspector" hidden>
+            <div class="inspector-head">
+              <span>壁纸详情</span>
+              <button class="icon-btn" id="closeInspectorBtn" type="button" title="收起详情 (Esc)">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+            <div class="inspector-scroll">
+              <div class="inspector-preview" id="inspectorPreview"></div>
+              <div class="inspector-title-row">
+                <h2 id="inspectorTitle">—</h2>
+                <button class="icon-btn fav-btn" id="inspectorFavBtn" type="button" title="收藏">
+                  <svg class="icon icon-sm" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                </button>
+              </div>
+              <div class="inspector-badges" id="inspectorBadges"></div>
+              <div class="inspector-warning" id="inspectorWarning" hidden></div>
+
+              <div class="inspector-field">
+                <label for="inspectorMonitor">应用目标显示器</label>
+                <select id="inspectorMonitor" class="input select"></select>
+              </div>
+
+              <button class="btn btn-primary btn-block btn-lg" id="inspectorApplyBtn" type="button">
+                应用到桌面
+              </button>
+
+              <div class="inspector-actions-grid">
+                <button class="btn btn-secondary btn-sm" id="inspectorParamsBtn" type="button" hidden>参数设置</button>
+                <button class="btn btn-secondary btn-sm" id="inspectorOpenFolderBtn" type="button">打开所在目录</button>
+                <button class="btn btn-danger-soft btn-sm" id="inspectorRemoveBtn" type="button">移出库</button>
+              </div>
+
+              <div class="inspector-divider"></div>
+
+              <div class="inspector-quick">
+                <div class="inspector-section-label">快捷显示参数</div>
+                <div class="quick-row">
+                  <span>多屏布局</span>
+                  <select id="quickLayoutSelect" class="input select select-sm">
+                    <option value="span">跨屏延展</option>
+                    <option value="clone">每屏同壁纸</option>
+                    <option value="primary">仅主显示器</option>
+                    <option value="independent">每屏独立</option>
+                  </select>
+                </div>
+                <div class="quick-row">
+                  <span>缩放模式</span>
+                  <select id="quickScaleSelect" class="input select select-sm">
+                    <option value="cover">填充裁切</option>
+                    <option value="contain">完整适应</option>
+                    <option value="stretch">拉伸铺满</option>
+                    <option value="center">居中原尺寸</option>
+                    <option value="tile">平铺</option>
+                  </select>
+                </div>
+                <div class="quick-row">
+                  <span>帧率上限</span>
+                  <select id="quickFpsSelect" class="input select select-sm">
+                    <option value="15">15 FPS</option>
+                    <option value="30">30 FPS</option>
+                    <option value="45">45 FPS</option>
+                    <option value="60">60 FPS</option>
+                    <option value="120">120 FPS</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Widgets View -->
+      <section class="view" id="view-widgets">
+        <header class="view-header">
+          <div class="header-title-group">
+            <h1>桌面小组件</h1>
+            <span class="header-subtitle">在桌面按住拖动（按住 Alt 关闭磁吸）· 支持拖入 .wdwidget 包</span>
+          </div>
+          <div class="header-actions">
+            <div class="search-box">
+              <svg class="icon icon-sm search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="widgetSearch" type="text" placeholder="搜索小组件…" autocomplete="off" />
+            </div>
+            <button class="icon-btn-bordered" id="refreshWidgetsBtn" type="button" title="刷新组件状态">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+            <button class="btn btn-primary-glow" id="createWidgetAiBtn" type="button">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+              <span>AI 创作</span>
+            </button>
+            <button class="btn btn-secondary" id="openWidgetCreateBtn" type="button">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <span>新建组件</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="chip-bar" id="widgetChips"></div>
+
+        <div class="grid-scroll">
+          <div class="card-grid widget-grid" id="widgetGrid"></div>
+          <div class="empty-state" id="widgetEmpty" hidden>
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+            </div>
+            <h3>还没有桌面小组件</h3>
+            <p>可以从内置预设一键添加时钟、天气、今日待办、系统监控等组件，也可以拖入 .wdwidget 包。</p>
+            <div class="empty-actions">
+              <button class="btn btn-primary" id="emptyWidgetAddBtn" type="button">＋ 添加预设组件</button>
+              <button class="btn btn-secondary" id="emptyWidgetAiBtn" type="button">AI 制作组件</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Performance & Display View -->
+      <section class="view" id="view-performance">
+        <header class="view-header">
+          <div class="header-title-group">
+            <h1>性能与显示</h1>
+            <span class="header-subtitle">对标 Wallpaper Engine 的自动暂停 / 降频规则、多屏布局与音频控制</span>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="perfAutomationBtn" type="button">打开自动化与播放列表</button>
+            <button class="btn btn-primary" id="savePerfBtn" type="button">保存并应用</button>
+          </div>
+        </header>
+
+        <div class="settings-scroll">
+          <div class="settings-grid">
+            <div class="settings-card">
+              <div class="card-head">
+                <h3>智能暂停与节能策略</h3>
+                <p>游戏或前台应用运行时自动释放 GPU / CPU 占用</p>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>全屏应用 / 游戏</strong><span>检测到独占或无边框全屏时</span></div>
+                <select id="perfFullscreen" class="input select">
+                  <option value="normal">继续运行</option><option value="throttle">降频运行</option><option value="pause">暂停渲染</option><option value="stop">停止并隐藏</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>其他窗口聚焦</strong><span>当前聚焦于其他软件窗口时</span></div>
+                <select id="perfFocused" class="input select">
+                  <option value="normal">继续运行</option><option value="throttle">降频运行</option><option value="pause">暂停渲染</option><option value="stop">停止并隐藏</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>非全屏游戏运行</strong><span>窗口化游戏进程运行时</span></div>
+                <select id="perfGameRunning" class="input select">
+                  <option value="normal">继续运行</option><option value="throttle">降频运行</option><option value="pause">暂停渲染</option><option value="stop">停止并隐藏</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>最大化应用</strong><span>窗口最大化遮挡桌面时</span></div>
+                <select id="perfMaximized" class="input select">
+                  <option value="normal">继续运行</option><option value="throttle">降频运行</option><option value="pause">暂停渲染</option><option value="stop">停止并隐藏</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>电池节能模式</strong><span>笔记本开启省电时</span></div>
+                <select id="perfBattery" class="input select">
+                  <option value="normal">继续运行</option><option value="throttle">降频运行</option><option value="pause">暂停渲染</option><option value="stop">停止并隐藏</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>远程桌面会话</strong><span>RDP 连接时自动省带宽</span></div>
+                <select id="perfRemote" class="input select">
+                  <option value="normal">继续运行</option><option value="throttle">降频运行</option><option value="pause">暂停渲染</option><option value="stop">停止并隐藏</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>锁屏状态</strong><span>Windows 锁屏期间</span></div>
+                <select id="perfLocked" class="input select">
+                  <option value="normal">继续运行</option><option value="throttle">降频运行</option><option value="pause">暂停渲染</option><option value="stop">停止并隐藏</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>键鼠闲置</strong><span>超过闲置阈值后</span></div>
+                <div class="inline-pair">
+                  <select id="perfIdle" class="input select">
+                    <option value="normal">继续运行</option><option value="throttle">降频运行</option><option value="pause">暂停渲染</option><option value="stop">停止并隐藏</option>
+                  </select>
+                  <select id="perfIdleSeconds" class="input select select-narrow">
+                    <option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>独立多屏策略</strong><span>副屏全屏游戏时仅暂停副屏</span></div>
+                <label class="switch"><input type="checkbox" id="perfPerMonitor" /><span class="slider"></span></label>
+              </div>
+            </div>
+
+            <div class="settings-col">
+              <div class="settings-card">
+                <div class="card-head">
+                  <h3>渲染与多屏布局</h3>
+                  <p>控制帧率上限、缩放方式与画面焦点</p>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>目标帧率上限</strong><span>正常桌面展示时</span></div>
+                  <select id="perfFpsCap" class="input select">
+                    <option value="15">15 FPS</option><option value="30">30 FPS</option><option value="45">45 FPS</option><option value="60">60 FPS</option><option value="120">120 FPS</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>降频目标帧率</strong><span>触发「降频」规则时</span></div>
+                  <select id="perfThrottleFps" class="input select">
+                    <option value="5">5 FPS</option><option value="10">10 FPS</option><option value="15">15 FPS</option><option value="24">24 FPS</option><option value="30">30 FPS</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>多屏布局模式</strong></div>
+                  <select id="perfLayout" class="input select">
+                    <option value="span">跨屏延展 (Span)</option>
+                    <option value="clone">每屏同壁纸 (Clone)</option>
+                    <option value="primary">仅主显示器 (Primary)</option>
+                    <option value="independent">每屏独立 (Independent)</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>缩放适应方式</strong></div>
+                  <select id="perfScale" class="input select">
+                    <option value="cover">填充裁切 (Cover)</option>
+                    <option value="contain">完整适应 (Contain)</option>
+                    <option value="stretch">拉伸铺满 (Stretch)</option>
+                    <option value="center">居中原尺寸 (Center)</option>
+                    <option value="tile">平铺 (Tile)</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>画面对齐焦点</strong><span>裁切时优先保留的区域</span></div>
+                  <div class="focal-grid" id="focalGrid" role="group" aria-label="画面焦点">
+                    <button type="button" data-fx="0" data-fy="0" title="左上"></button>
+                    <button type="button" data-fx="0.5" data-fy="0" title="中上"></button>
+                    <button type="button" data-fx="1" data-fy="0" title="右上"></button>
+                    <button type="button" data-fx="0" data-fy="0.5" title="左中"></button>
+                    <button type="button" data-fx="0.5" data-fy="0.5" title="正中"></button>
+                    <button type="button" data-fx="1" data-fy="0.5" title="右中"></button>
+                    <button type="button" data-fx="0" data-fy="1" title="左下"></button>
+                    <button type="button" data-fx="0.5" data-fy="1" title="中下"></button>
+                    <button type="button" data-fx="1" data-fy="1" title="右下"></button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-card">
+                <div class="card-head">
+                  <h3>视频壁纸与音频联动</h3>
+                  <p>控制视频音量、循环播放与系统强调色同步</p>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>其他应用播放音频时</strong></div>
+                  <select id="perfOtherAudio" class="input select">
+                    <option value="mute">自动静音</option>
+                    <option value="pause">自动暂停</option>
+                    <option value="keep">继续播放</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>循环播放视频</strong></div>
+                  <label class="switch"><input type="checkbox" id="perfVideoLoop" /><span class="slider"></span></label>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>静音视频壁纸</strong></div>
+                  <label class="switch"><input type="checkbox" id="perfVideoMute" /><span class="slider"></span></label>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>视频音量</strong><span id="perfVolumeText">0%</span></div>
+                  <input type="range" id="perfVideoVolume" class="range" min="0" max="100" step="5" value="0" />
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>播放倍速</strong></div>
+                  <div class="segmented" id="perfRatePills">
+                    <button type="button" data-rate="0.5">0.5×</button>
+                    <button type="button" data-rate="1">1.0×</button>
+                    <button type="button" data-rate="1.5">1.5×</button>
+                    <button type="button" data-rate="2">2.0×</button>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>快捷播放控制</strong></div>
+                  <div class="inline-pair">
+                    <button type="button" class="btn btn-secondary btn-sm" data-video-act="1">后退 10s</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-video-act="0">重播</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-video-act="2">前进 10s</button>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-label"><strong>同步 Windows 主题强调色</strong><span>根据当前壁纸主色更新系统色</span></div>
+                  <label class="switch"><input type="checkbox" id="perfSyncAccent" /><span class="slider"></span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card diag-card">
+            <div class="card-head-inline">
+              <div>
+                <h3>当前运行时与显示器诊断</h3>
+                <p id="perfDiagnosticsText">正在读取显示器拓扑与运行时状态…</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AI Profiles View -->
+      <section class="view" id="view-ai">
+        <header class="view-header">
+          <div class="header-title-group">
+            <h1>AI 模型配置</h1>
+            <span class="header-subtitle">密钥加密存储于 Windows 凭据管理器 · 列表首个已配置项为默认</span>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="newAiProfileBtn" type="button">＋ 新增配置</button>
+          </div>
+        </header>
+
+        <div class="ai-layout">
+          <aside class="ai-list-pane" id="aiProfileList"></aside>
+          <div class="ai-form-pane">
+            <div class="settings-card ai-card" id="aiFormCard">
+              <div class="form-grid-2">
+                <div class="field-group">
+                  <label for="aiName">配置名称</label>
+                  <input id="aiName" class="input" type="text" placeholder="例如：DeepSeek 官方" />
+                </div>
+                <div class="field-group">
+                  <label for="aiServiceType">协议类型</label>
+                  <select id="aiServiceType" class="input select">
+                    <option value="OpenAI Compatible">OpenAI Compatible</option>
+                    <option value="Anthropic Messages">Anthropic Messages</option>
+                    <option value="Ollama Local">Ollama Local</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="aiBaseUrl">Base URL</label>
+                <input id="aiBaseUrl" class="input mono" type="text" placeholder="https://api.openai.com/v1" />
+              </div>
+              <div class="field-group">
+                <label for="aiApiKey">API Key</label>
+                <div class="input-with-actions">
+                  <input id="aiApiKey" class="input mono" type="password" placeholder="sk-..." autocomplete="off" />
+                  <button class="btn btn-secondary btn-sm" id="aiRevealKeyBtn" type="button">显示</button>
+                  <button class="btn btn-secondary btn-sm" id="aiCopyKeyBtn" type="button">复制</button>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="aiModel">Model</label>
+                <div class="input-with-actions">
+                  <input id="aiModel" class="input mono" type="text" placeholder="gpt-4.1 / deepseek-chat / claude-sonnet-4" />
+                  <button class="btn btn-secondary btn-sm" id="aiProbeModelsBtn" type="button">探测模型</button>
+                </div>
+                <div class="model-chips" id="aiModelChips"></div>
+              </div>
+
+              <details class="advanced-details">
+                <summary>可选：独立图像生成接口（用于 AI 生成壁纸贴图）</summary>
+                <div class="advanced-body">
+                  <div class="field-group">
+                    <label for="aiImageBaseUrl">Image Base URL</label>
+                    <input id="aiImageBaseUrl" class="input mono" type="text" placeholder="留空表示与主接口一致或不使用" />
+                  </div>
+                  <div class="form-grid-2">
+                    <div class="field-group">
+                      <label for="aiImageModel">Image Model</label>
+                      <input id="aiImageModel" class="input mono" type="text" placeholder="gpt-image-1 / dall-e-3" />
+                    </div>
+                    <div class="field-group">
+                      <label for="aiImageApiKey">Image API Key</label>
+                      <input id="aiImageApiKey" class="input mono" type="password" placeholder="留空保持不变" autocomplete="off" />
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <div class="ai-status" id="aiStatusBanner">新增或选择一个配置开始编辑。</div>
+
+              <div class="ai-actions">
+                <button class="btn btn-danger-soft" id="aiDeleteBtn" type="button">删除配置</button>
+                <div class="ml-auto inline-pair">
+                  <button class="btn btn-secondary" id="aiTestBtn" type="button">测试连接</button>
+                  <button class="btn btn-primary" id="aiSaveBtn" type="button">保存配置</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- External Skills View -->
+      <section class="view" id="view-skills">
+        <header class="view-header">
+          <div class="header-title-group">
+            <h1>外部 AI 创作 Skill</h1>
+            <span class="header-subtitle">搭配 Claude Code / Codex / Cursor / Antigravity / Cindy，做出堪比甚至超越 Wallpaper Engine 的壁纸与组件</span>
+          </div>
+          <div class="header-actions">
+            <div class="segmented" id="skillDomainToggle">
+              <button type="button" class="active" data-domain="wallpaper">壁纸创作</button>
+              <button type="button" data-domain="widget">小组件创作</button>
+            </div>
+            <button class="btn btn-secondary" id="openSkillFolderBtn" type="button">打开 Skill 目录</button>
+            <button class="btn btn-primary-glow" id="skillOpenCreatorBtn" type="button">内置 AI 创作</button>
+          </div>
+        </header>
+
+        <div class="settings-scroll">
+          <div class="skill-cards">
+            <div class="settings-card">
+              <div class="card-head-inline">
+                <div>
+                  <h3>1. 一键复制给外部强 Agent（最推荐）</h3>
+                  <p>直接粘贴给任何支持联网或读取本地文件的 AI 工具，把【创意】改成你的想法即可。</p>
+                </div>
+                <button class="btn btn-primary btn-sm" id="copyPromptBtn" type="button">复制提示词</button>
+              </div>
+              <pre class="code-box" id="skillPromptBox">正在加载…</pre>
+            </div>
+
+            <div class="settings-card">
+              <div class="card-head-inline">
+                <div>
+                  <h3>2. 一条命令安装为常驻 Skill</h3>
+                  <p>安装后在任意对话里直接喊「用 whaledesk-creator 做一个…」即可自动套用规范与自检脚本。</p>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="copyInstallBtn" type="button">复制安装命令</button>
+              </div>
+              <pre class="code-box mono" id="skillInstallBox">正在加载…</pre>
+            </div>
+
+            <div class="settings-card">
+              <div class="card-head-inline">
+                <div>
+                  <h3>3. 完整创作规范（SKILL.md）</h3>
+                  <p>离线随包分发，包含目录结构、能力边界、渲染规范与打包自检流程。</p>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="copySpecBtn" type="button">复制全文</button>
+              </div>
+              <pre class="code-box code-box-tall mono" id="skillSpecBox">正在加载…</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Logs View -->
+      <section class="view" id="view-logs">
+        <header class="view-header">
+          <div class="header-title-group">
+            <h1>运行日志</h1>
+            <span class="header-subtitle" id="logsPathText">desktop-debug.log</span>
+          </div>
+          <div class="header-actions">
+            <div class="segmented" id="logLevelFilter">
+              <button type="button" class="active" data-level="ALL">全部</button>
+              <button type="button" data-level="INFO">INFO</button>
+              <button type="button" data-level="WARN">WARN</button>
+              <button type="button" data-level="ERROR">ERROR</button>
+            </div>
+            <button class="btn btn-secondary btn-sm" id="refreshLogsBtn" type="button">刷新</button>
+            <button class="btn btn-secondary btn-sm" id="openLogsFolderBtn" type="button">日志目录</button>
+            <button class="btn btn-secondary btn-sm" id="openLiveLogBtn" type="button">独立实时窗</button>
+          </div>
+        </header>
+        <div class="logs-toolbar">
+          <input id="logSearchInput" class="input" type="text" placeholder="按模块或关键字过滤日志…" autocomplete="off" />
+        </div>
+        <div class="logs-viewer mono" id="logsViewer"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Full-window Drag & Drop Overlay -->
+  <div class="drop-overlay" id="dropOverlay" hidden>
+    <div class="drop-box">
+      <svg class="icon-xl" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <h2>松开以导入到鲸鱼</h2>
+      <p>支持图片、视频、HTML、.wdwall 动态壁纸包 与 .wdwidget 桌面小组件包</p>
+    </div>
+  </div>
+
+  <!-- Add Web URL Modal -->
+  <div class="modal-backdrop" id="webModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="webModalTitle">
+      <div class="modal-head">
+        <h3 id="webModalTitle">添加网页壁纸</h3>
+        <button class="icon-btn" data-close-modal="webModal" type="button">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">输入 HTTPS 网页地址，或本地 HTML 文件路径。网页壁纸会在沙箱 WebView2 中安全运行并支持游戏时自动暂停。</p>
+        <input id="webUrlInput" class="input mono" type="text" placeholder="https://example.com/wallpaper" />
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" data-close-modal="webModal" type="button">取消</button>
+        <button class="btn btn-primary" id="webUrlConfirmBtn" type="button">添加壁纸</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Widget Preset Modal -->
+  <div class="modal-backdrop" id="widgetPresetModal" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="widgetPresetTitle">
+      <div class="modal-head">
+        <h3 id="widgetPresetTitle">新建桌面小组件</h3>
+        <button class="icon-btn" data-close-modal="widgetPresetModal" type="button">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="preset-grid" id="widgetPresetGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div class="modal-backdrop" id="confirmModal" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3 id="confirmTitle">确认操作</h3>
+        <button class="icon-btn" data-close-modal="confirmModal" type="button">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc" id="confirmMessage"></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" data-close-modal="confirmModal" type="button">取消</button>
+        <button class="btn btn-danger" id="confirmOkBtn" type="button">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

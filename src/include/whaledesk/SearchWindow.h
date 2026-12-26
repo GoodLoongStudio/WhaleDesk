@@ -3,6 +3,7 @@
 #include "whaledesk/ContentCreatorBridge.h"
 #include "whaledesk/GozSearch.h"
 #include "whaledesk/L3Agent.h"
+#include "whaledesk/NativeWindowTheme.h"
 #include "whaledesk/InputImeAnchor.h"
 #include "whaledesk/InputImeSession.h"
 #include "whaledesk/WhaleGozRecovery.h"

@@ -359,6 +359,7 @@ set(WHALEDESK_WALLPAPER_SOURCES
     ui/wallpaper/WallpaperLibraryWindowV2.cpp
     ui/wallpaper/WallpaperLibraryV2Cards.cpp
     ui/wallpaper/WallpaperLibraryV2Actions.cpp
+    ui/wallpaper/WallpaperControlCenterWebUi.cpp
     ui/wallpaper/ContentPackageUiBridge.cpp
     ui/wallpaper/ContentPackageManagerDialog.cpp
     ui/wallpaper/ContentSkillBrowserDialog.cpp
@@ -380,6 +381,7 @@ if(WIN32)
     enable_language(RC)
     list(APPEND WHALEDESK_WINDOWS_RESOURCES
         "${CMAKE_SOURCE_DIR}/assets/app/WhaleDesK.rc"
+        "${CMAKE_SOURCE_DIR}/assets/app/WhaleDesK.manifest"
     )
 endif()
 
@@ -599,6 +601,17 @@ add_custom_command(TARGET WhaleDesK POST_BUILD
     VERBATIM
 )
 
+add_custom_command(TARGET WhaleDesKWallpaper POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WhaleDesKWallpaper>/Assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/assets/app/WhaleWhale.png"
+            "$<TARGET_FILE_DIR:WhaleDesKWallpaper>/Assets/WhaleWhale.png"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/assets/ui"
+            "$<TARGET_FILE_DIR:WhaleDesKWallpaper>/UI"
+    VERBATIM
+)
+
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_CORE_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_HARNESS_CORE_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_APP_SOURCES})
@@ -777,6 +790,7 @@ target_link_libraries(WhaleDesKWallpaper PRIVATE
     d3dcompiler
     dxgi
     dwrite
+    dwmapi
     windowscodecs
     comdlg32
     wtsapi32
