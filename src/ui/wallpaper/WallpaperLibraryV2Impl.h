@@ -460,6 +460,8 @@ struct WallpaperLibraryWindow::Impl {
     void SetLegacyControlsVisible(bool visible);
     void OnThemeChanged();
     void EnsureWebUi();
+    std::wstring BuildWidgetThumbUrl(const DesktopWidget& widget);
+    struct ControlCenterDelegate;
     void Layout();
     LRESULT DrawPrimaryButton(const DRAWITEMSTRUCT* draw) const;
     LRESULT DrawNavButton(const DRAWITEMSTRUCT* draw);

@@ -761,13 +761,53 @@ std::wstring BuildCachedImageThumbUrl(IWICImagingFactory* wic, const fs::path& s
     return std::wstring(L"https://whaledesk.thumbs/") + nameBuf;
 }
 
-std::wstring BuildWidgetThumbUrl(WallpaperLibraryWindow::Impl* impl, const DesktopWidget& widget) {
-    if (!impl) return {};
-    if (!impl->wallpaperPreviewWic) {
-        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                         IID_PPV_ARGS(impl->wallpaperPreviewWic.GetAddressOf()));
+std::wstring KindKeyForJs(LibraryWallpaperKind kind) {
+    switch (kind) {
+    case LibraryWallpaperKind::Image: return L"image";
+    case LibraryWallpaperKind::Video: return L"video";
+    case LibraryWallpaperKind::Web: return L"web";
+    case LibraryWallpaperKind::Scene: return L"scene";
+    case LibraryWallpaperKind::Unknown: break;
     }
-    auto* wic = impl->wallpaperPreviewWic.Get();
+    return L"unknown";
+}
+
+bool ParseWidgetPresetKey(std::wstring_view key, desktop::WidgetFixedPreset* out) {
+    if (!out) return false;
+    if (key == L"glass-clock") { *out = desktop::WidgetFixedPreset::GlassClock; return true; }
+    if (key == L"today-tasks") { *out = desktop::WidgetFixedPreset::TodayTasks; return true; }
+    if (key == L"weather-glass") { *out = desktop::WidgetFixedPreset::WeatherGlass; return true; }
+    if (key == L"calendar") { *out = desktop::WidgetFixedPreset::CalendarMonth; return true; }
+    if (key == L"battery") { *out = desktop::WidgetFixedPreset::BatteryStatus; return true; }
+    if (key == L"system") { *out = desktop::WidgetFixedPreset::SystemMeter; return true; }
+    if (key == L"pet") { *out = desktop::WidgetFixedPreset::DeskPet; return true; }
+    if (key == L"music") { *out = desktop::WidgetFixedPreset::NowPlaying; return true; }
+    if (key == L"stock") { *out = desktop::WidgetFixedPreset::StockQuote; return true; }
+    if (key == L"web") { *out = desktop::WidgetFixedPreset::WebPanel; return true; }
+    if (key == L"video") { *out = desktop::WidgetFixedPreset::VideoPanel; return true; }
+    return false;
+}
+
+std::wstring ReadActiveWallpaperSource() {
+    const fs::path path = paths::StateFile(L"wallpaper.ini");
+    if (path.empty()) return {};
+    wchar_t scene[64]{};
+    GetPrivateProfileStringW(L"Wallpaper", L"Scene", L"", scene, 64, path.c_str());
+    const std::wstring s(scene);
+    wchar_t buf[1024]{};
+    if (s == L"video") GetPrivateProfileStringW(L"Wallpaper", L"Video", L"", buf, 1024, path.c_str());
+    else GetPrivateProfileStringW(L"Wallpaper", L"Image", L"", buf, 1024, path.c_str());
+    return LowerCopy(buf);
+}
+
+} // namespace
+
+std::wstring WallpaperLibraryWindow::Impl::BuildWidgetThumbUrl(const DesktopWidget& widget) {
+    if (!wallpaperPreviewWic) {
+        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                         IID_PPV_ARGS(wallpaperPreviewWic.GetAddressOf()));
+    }
+    auto* wic = wallpaperPreviewWic.Get();
     if (!wic) return {};
     const fs::path cacheDir = paths::EnsureDirectory(paths::StateRoot() / L"ThumbCache");
     if (cacheDir.empty()) return {};
@@ -796,11 +836,11 @@ std::wstring BuildWidgetThumbUrl(WallpaperLibraryWindow::Impl* impl, const Deskt
     bool ok = false;
     if (widget.kind == DesktopWidgetKind::Content) {
         std::wstring ignored;
-        ok = impl->widgetContentPreview.Draw(memDc, rect, widget, impl->widgetController, &ignored);
+        ok = widgetContentPreview.Draw(memDc, rect, widget, widgetController, &ignored);
     } else if (widget.kind == DesktopWidgetKind::Native) {
         NativeWidgetPreset preset{};
         ok = ParseNativePreset(widget.source.wstring(), &preset) &&
-             impl->DrawNativeWidgetPreview(memDc, rect, widget, preset);
+             DrawNativeWidgetPreview(memDc, rect, widget, preset);
     }
     if (!ok) {
         SelectObject(memDc, oldBmp);
@@ -841,48 +881,9 @@ std::wstring BuildWidgetThumbUrl(WallpaperLibraryWindow::Impl* impl, const Deskt
     return std::wstring(L"https://whaledesk.thumbs/") + nameBuf + L"?t=" + std::to_wstring(GetTickCount64() / 5000);
 }
 
-std::wstring KindKeyForJs(LibraryWallpaperKind kind) {
-    switch (kind) {
-    case LibraryWallpaperKind::Image: return L"image";
-    case LibraryWallpaperKind::Video: return L"video";
-    case LibraryWallpaperKind::Web: return L"web";
-    case LibraryWallpaperKind::Scene: return L"scene";
-    case LibraryWallpaperKind::Unknown: break;
-    }
-    return L"unknown";
-}
-
-bool ParseWidgetPresetKey(std::wstring_view key, desktop::WidgetFixedPreset* out) {
-    if (!out) return false;
-    if (key == L"glass-clock") { *out = desktop::WidgetFixedPreset::GlassClock; return true; }
-    if (key == L"today-tasks") { *out = desktop::WidgetFixedPreset::TodayTasks; return true; }
-    if (key == L"weather-glass") { *out = desktop::WidgetFixedPreset::WeatherGlass; return true; }
-    if (key == L"calendar") { *out = desktop::WidgetFixedPreset::CalendarMonth; return true; }
-    if (key == L"battery") { *out = desktop::WidgetFixedPreset::BatteryStatus; return true; }
-    if (key == L"system") { *out = desktop::WidgetFixedPreset::SystemMeter; return true; }
-    if (key == L"pet") { *out = desktop::WidgetFixedPreset::DeskPet; return true; }
-    if (key == L"music") { *out = desktop::WidgetFixedPreset::NowPlaying; return true; }
-    if (key == L"stock") { *out = desktop::WidgetFixedPreset::StockQuote; return true; }
-    if (key == L"web") { *out = desktop::WidgetFixedPreset::WebPanel; return true; }
-    if (key == L"video") { *out = desktop::WidgetFixedPreset::VideoPanel; return true; }
-    return false;
-}
-
-std::wstring ReadActiveWallpaperSource() {
-    const fs::path path = paths::StateFile(L"wallpaper.ini");
-    if (path.empty()) return {};
-    wchar_t scene[64]{};
-    GetPrivateProfileStringW(L"Wallpaper", L"Scene", L"", scene, 64, path.c_str());
-    const std::wstring s(scene);
-    wchar_t buf[1024]{};
-    if (s == L"video") GetPrivateProfileStringW(L"Wallpaper", L"Video", L"", buf, 1024, path.c_str());
-    else GetPrivateProfileStringW(L"Wallpaper", L"Image", L"", buf, 1024, path.c_str());
-    return LowerCopy(buf);
-}
-
-class ControlCenterDelegate final : public WallpaperControlCenterWebUi::Delegate {
+struct WallpaperLibraryWindow::Impl::ControlCenterDelegate final : public WallpaperControlCenterWebUi::Delegate {
 public:
-    explicit ControlCenterDelegate(WallpaperLibraryWindow::Impl* impl) : impl_(impl) {}
+    explicit ControlCenterDelegate(Impl* impl) : impl_(impl) {}
 
     std::wstring BuildBootstrapJson() override {
         if (!impl_) return L"{}";
@@ -969,7 +970,7 @@ public:
                 hasSettings = ParseNativePreset(w.source.wstring(), &preset) &&
                               !desktop::WidgetSettingsForPreset(preset).empty();
             }
-            const std::wstring thumbUrl = BuildWidgetThumbUrl(impl_, w);
+            const std::wstring thumbUrl = impl_->BuildWidgetThumbUrl(w);
             out += L"{\"id\":" + ControlCenterJsonEscape(w.id)
                 + L",\"kind\":" + ControlCenterJsonEscape(w.kind == DesktopWidgetKind::Content ? L"content" : L"native")
                 + L",\"title\":" + ControlCenterJsonEscape(w.title)
@@ -1131,10 +1132,8 @@ public:
     }
 
 private:
-    WallpaperLibraryWindow::Impl* impl_{};
+    Impl* impl_{};
 };
-
-} // namespace
 
 void WallpaperLibraryWindow::Impl::SetLegacyControlsVisible(bool visible) {
     if (legacyControlsVisible == visible) return;
