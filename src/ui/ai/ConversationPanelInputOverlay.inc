@@ -60,15 +60,7 @@ std::wstring ReadImeComposition(HWND input) {
 RECT ConversationInputTextRect(const ConversationState& state) {
     RECT client{};
     GetClientRect(state.window, &client);
-    const int inputContainerH = Px(state, 64);
-    const int inputTop = client.bottom - inputContainerH - Px(state, 16);
-    const int actionSize = Px(state, 34);
-    const int sendLeft = state.sendRect.left > 0 ? state.sendRect.left : client.right - Px(state, 74);
-    const int micLeft = sendLeft - Px(state, 8) - actionSize;
-    const int attachLeft = micLeft - Px(state, 4) - actionSize;
-    return RECT{
-        Px(state, 38), inputTop + Px(state, 13),
-        (std::max)(Px(state, 80), attachLeft - Px(state, 8)), inputTop + Px(state, 51)};
+    return ConversationInputTextAreaRect(state, static_cast<int>(client.right), static_cast<int>(client.bottom));
 }
 
 POINT ConversationVisualCaretPoint(ConversationState& state, WNDPROC inputCore = nullptr) {

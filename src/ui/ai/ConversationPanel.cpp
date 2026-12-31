@@ -156,14 +156,13 @@ Microsoft::WRL::ComPtr<IDWriteTextLayout> ConversationRawInputLayout(
 
 RECT ConversationInputHitRect(const ConversationState& state) {
     const auto& surface = gConversationSurface;
-    const int inputContainerH = Px(state, 64);
-    const int inputTop = static_cast<int>(surface.height) - inputContainerH - Px(state, 16);
-    const int actionSize = Px(state, 34);
-    const int micLeft = state.sendRect.left - Px(state, 8) - actionSize;
-    const int attachLeft = micLeft - Px(state, 4) - actionSize;
+    const int width = static_cast<int>(surface.width);
+    const int height = static_cast<int>(surface.height);
+    const int inputTop = ConversationInputTop(state, height);
+    const RECT send = ConversationSendButtonRect(state, width, inputTop);
     return RECT{
-        Px(state, 30), inputTop + Px(state, 8),
-        attachLeft - Px(state, 6), inputTop + inputContainerH - Px(state, 8)};
+        Px(state, kConversationInputSideMargin + 2), inputTop + Px(state, 40),
+        send.left - Px(state, 6), inputTop + Px(state, kConversationInputHeight) - Px(state, 6)};
 }
 
 void FocusConversationInputAtPoint(ConversationState& state, POINT point) {
@@ -173,13 +172,13 @@ void FocusConversationInputAtPoint(ConversationState& state, POINT point) {
     const std::wstring inputText = ReadText(state.input);
     UINT32 caretIndex = static_cast<UINT32>(inputText.size());
     if (!inputText.empty()) {
-        const RECT hitRect = ConversationInputHitRect(state);
-        const float inputLeft = static_cast<float>(Px(state, 38));
-        const int inputContainerH = Px(state, 64);
-        const int inputTop = static_cast<int>(gConversationSurface.height) - inputContainerH - Px(state, 16);
-        const float layoutTop = inputTop + Px(state, 16.0f);
-        const float layoutHeight = static_cast<float>(Px(state, 36));
-        const float layoutWidth = static_cast<float>((std::max)(Px(state, 40), hitRect.right - Px(state, 38)));
+        const RECT textArea = ConversationInputTextAreaRect(
+            state, static_cast<int>(gConversationSurface.width),
+            static_cast<int>(gConversationSurface.height));
+        const float inputLeft = static_cast<float>(textArea.left);
+        const float layoutTop = static_cast<float>(textArea.top);
+        const float layoutHeight = static_cast<float>(textArea.bottom - textArea.top);
+        const float layoutWidth = static_cast<float>((std::max)(Px(state, 40), static_cast<int>(textArea.right - textArea.left)));
         auto format = LayerFormat(static_cast<float>(Px(state, 15)));
         auto layout = ConversationRawInputLayout(inputText, format.Get(), layoutWidth, layoutHeight);
         if (layout) {
@@ -207,45 +206,44 @@ void DrawConversationInputFocusAndCaret() {
 
     auto* target = surface.target.Get();
     const float width = static_cast<float>(surface.width);
-    const int inputContainerH = Px(*state, 64);
-    const int inputTop = static_cast<int>(surface.height) - inputContainerH - Px(*state, 16);
+    const int inputTop = ConversationInputTop(*state, static_cast<int>(surface.height));
+    const int inputHeight = Px(*state, kConversationInputHeight);
     const auto inputBox = D2D1::RoundedRect(
         D2D1::RectF(
-            static_cast<float>(Px(*state, 22)), static_cast<float>(inputTop),
-            width - Px(*state, 22.0f), static_cast<float>(inputTop + inputContainerH)),
-        static_cast<float>(Px(*state, 20)), static_cast<float>(Px(*state, 20)));
+            static_cast<float>(Px(*state, kConversationInputSideMargin)), static_cast<float>(inputTop),
+            width - Px(*state, kConversationInputSideMargin), static_cast<float>(inputTop + inputHeight)),
+        static_cast<float>(Px(*state, 16)), static_cast<float>(Px(*state, 16)));
 
     target->BeginDraw();
     target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
-    auto focus = LayerBrush(target, 0x73A7FF, 0.78f);
-    auto caret = LayerBrush(target, 0x4285F4, 0.96f);
+    auto focus = LayerBrush(target, 0x1E9BFF, 0.82f);
+    auto caret = LayerBrush(target, 0x0F86FF, 0.96f);
     if (focus) {
         target->DrawRoundedRectangle(
             D2D1::RoundedRect(
                 D2D1::RectF(
-                    inputBox.rect.left + 1.0f, inputBox.rect.top + 1.0f,
-                    inputBox.rect.right - 1.0f, inputBox.rect.bottom - 1.0f),
-                inputBox.radiusX - 1.0f, inputBox.radiusY - 1.0f),
-            focus.Get(), 1.05f);
+                    inputBox.rect.left + 0.75f, inputBox.rect.top + 0.75f,
+                    inputBox.rect.right - 0.75f, inputBox.rect.bottom - 0.75f),
+                inputBox.radiusX - 0.75f, inputBox.radiusY - 0.75f),
+            focus.Get(), 1.25f);
     }
 
     if (gConversationCaretVisible && caret) {
-        const int actionSize = Px(*state, 34);
-        const int micLeft = state->sendRect.left - Px(*state, 8) - actionSize;
-        const int attachLeft = micLeft - Px(*state, 4) - actionSize;
-        const float inputLeft = static_cast<float>(Px(*state, 38));
-        const float inputRight = static_cast<float>(attachLeft - Px(*state, 8));
-        const float layoutTop = inputTop + Px(*state, 16.0f);
-        const float layoutHeight = static_cast<float>(Px(*state, 36));
+        const RECT textArea = ConversationInputTextAreaRect(
+            *state, static_cast<int>(surface.width), static_cast<int>(surface.height));
+        const float inputLeft = static_cast<float>(textArea.left);
+        const float inputRight = static_cast<float>(textArea.right);
+        const float layoutTop = static_cast<float>(textArea.top);
+        const float layoutHeight = static_cast<float>(textArea.bottom - textArea.top);
         const std::wstring inputText = ReadText(state->input);
         auto format = LayerFormat(static_cast<float>(Px(*state, 15)));
         auto layout = ConversationRawInputLayout(inputText, format.Get(), inputRight - inputLeft, layoutHeight);
 
         float caretX = inputLeft;
-        float caretTop = inputTop + Px(*state, 18.0f);
-        float caretBottom = inputTop + Px(*state, 43.0f);
+        float caretTop = layoutTop + Px(*state, 5.0f);
+        float caretBottom = layoutTop + Px(*state, 27.0f);
         if (layout && !inputText.empty()) {
             DWORD selectionStart = 0;
             DWORD selectionEnd = 0;

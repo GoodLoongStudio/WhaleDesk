@@ -153,6 +153,42 @@ int Px(const ConversationState& state, int value) {
     return MulDiv(value, state.dpi, 96);
 }
 
+// QQ-style single-chat geometry shared by the Direct2D layered surface, the
+// IME anchor/input proxy, and the legacy GDI fallback. All values are logical
+// pixels at 96 DPI and are scaled through Px().
+constexpr int kConversationHeaderHeight = 70;
+constexpr int kConversationInputHeight = 90;
+constexpr int kConversationInputBottomMargin = 22;
+constexpr int kConversationInputSideMargin = 22;
+constexpr int kConversationSendWidth = 84;
+constexpr int kConversationSendHeight = 36;
+constexpr int kConversationSendRightInset = 34;
+constexpr int kConversationSendBottomInset = 12;
+
+inline int ConversationInputTop(const ConversationState& state, int height) {
+    return height - Px(state, kConversationInputHeight) - Px(state, kConversationInputBottomMargin);
+}
+
+inline int ConversationInputTextTop(const ConversationState& state, int inputTop) {
+    return inputTop + Px(state, 44) +
+           static_cast<int>(state.pendingAttachments.size()) * Px(state, 22);
+}
+
+inline RECT ConversationSendButtonRect(const ConversationState& state, int width, int inputTop) {
+    const int right = width - Px(state, kConversationSendRightInset);
+    const int left = right - Px(state, kConversationSendWidth);
+    const int bottom = inputTop + Px(state, kConversationInputHeight) - Px(state, kConversationSendBottomInset);
+    const int top = bottom - Px(state, kConversationSendHeight);
+    return RECT{left, top, right, bottom};
+}
+
+inline RECT ConversationInputTextAreaRect(const ConversationState& state, int width, int height) {
+    const int inputTop = ConversationInputTop(state, height);
+    const RECT send = ConversationSendButtonRect(state, width, inputTop);
+    const int top = ConversationInputTextTop(state, inputTop);
+    return RECT{Px(state, 38), top, (std::max)(Px(state, 80), static_cast<int>(send.left - Px(state, 12))), top + Px(state, 36)};
+}
+
 std::wstring Trim(std::wstring value) {
     const auto notSpace = [](wchar_t ch) { return !std::iswspace(ch); };
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), notSpace));
@@ -1204,12 +1240,12 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
 }
 
 int EntryHeight(HDC dc, ConversationState& state, const ChatEntry& entry, int viewportWidth) {
-    if (entry.kind == EntryKind::System) return Px(state, 52);
+    if (entry.kind == EntryKind::System) return Px(state, 40);
     const int avatar = Px(state, 34);
     const int maxBubble = std::max(Px(state, 180), viewportWidth * 72 / 100);
     const int textWidth = maxBubble - Px(state, 32);
-    const int textHeight = MeasureTextHeight(dc, state.bodyFont, entry.text.empty() ? L"正在思考…" : entry.text, textWidth);
-    int height = std::max(avatar + Px(state, 10), textHeight + Px(state, 38));
+    const int textHeight = MeasureTextHeight(dc, state.bodyFont, entry.text.empty() ? L"正在思考..." : entry.text, textWidth);
+    int height = std::max(avatar + Px(state, 12), textHeight + Px(state, 44));
     height += ArtifactStackHeight(state, entry);
     height += AttachmentStackHeight(state, entry);
     return height;
@@ -1225,12 +1261,12 @@ int ConfirmationHeight(const ConversationState& state) {
 }
 
 int ComputeContentHeight(HDC dc, ConversationState& state, int viewportWidth) {
-    int total = Px(state, 8);
-    for (const auto& entry : state.entries) total += EntryHeight(dc, state, entry, viewportWidth) + Px(state, 10);
+    int total = Px(state, 10);
+    for (const auto& entry : state.entries) total += EntryHeight(dc, state, entry, viewportWidth) + Px(state, 14);
     total += ActivityHeight(state);
-    if (state.activity.visible) total += Px(state, 12);
+    if (state.activity.visible) total += Px(state, 14);
     total += ConfirmationHeight(state);
-    if (state.pendingConfirmation) total += Px(state, 12);
+    if (state.pendingConfirmation) total += Px(state, 14);
     return total;
 }
 
@@ -1315,7 +1351,7 @@ void DrawTimeline(HDC dc, ConversationState& state, const RECT& viewport) {
     SelectClipRgn(dc, clip);
     int y = viewport.top + Px(state, 8) - state.scrollOffset;
     const int avatar = Px(state, 30);
-    const int gap = Px(state, 10);
+    const int gap = Px(state, 14);
     const int maxBubble = std::max(Px(state, 180), viewportWidth * 72 / 100);
 
     for (const auto& entry : state.entries) {
@@ -1338,18 +1374,18 @@ void DrawTimeline(HDC dc, ConversationState& state, const RECT& viewport) {
         const int bubbleW = std::min(maxBubble, std::max(Px(state, 150), textW));
         const int avatarX = user ? viewport.right - avatar / 2 : viewport.left + avatar / 2;
         const int bubbleLeft = user ? viewport.right - avatar - Px(state, 10) - bubbleW : viewport.left + avatar + Px(state, 10);
-        RECT shadow{bubbleLeft + Px(state, 2), y + Px(state, 3), bubbleLeft + bubbleW + Px(state, 2), y + bubbleH + Px(state, 3)};
-        FillRounded(dc, shadow, Px(state, 15), RGB(218, 225, 236));
+        RECT shadow{bubbleLeft + Px(state, 1), y + Px(state, 2), bubbleLeft + bubbleW + Px(state, 1), y + bubbleH + Px(state, 2)};
+        FillRounded(dc, shadow, Px(state, 18), RGB(216, 223, 234));
         RECT bubble{bubbleLeft, y, bubbleLeft + bubbleW, y + bubbleH};
-        FillRounded(dc, bubble, Px(state, 15), user ? RGB(218, 233, 255) : RGB(255, 255, 255));
-        StrokeRounded(dc, bubble, Px(state, 15), user ? RGB(196, 219, 252) : RGB(228, 233, 241));
+        FillRounded(dc, bubble, Px(state, 18), user ? RGB(24, 144, 255) : RGB(255, 255, 255));
+        StrokeRounded(dc, bubble, Px(state, 18), user ? RGB(24, 144, 255) : RGB(228, 233, 241));
         DrawAvatar(dc, avatarX, y + avatar / 2 + Px(state, 2), avatar / 2, user);
 
-        RECT textRect{bubble.left + Px(state, 16), bubble.top + Px(state, 12), bubble.right - Px(state, 16), bubble.bottom - Px(state, 18)};
-        DrawWrapped(dc, state.bodyFont, RGB(42, 48, 60), display, textRect);
+        RECT textRect{bubble.left + Px(state, 16), bubble.top + Px(state, 12), bubble.right - Px(state, 16), bubble.bottom - Px(state, 20)};
+        DrawWrapped(dc, state.bodyFont, user ? RGB(255, 255, 255) : RGB(31, 35, 41), display, textRect);
         RECT timeRect{bubble.left + Px(state, 16), bubble.bottom - Px(state, 18), bubble.right - Px(state, 12), bubble.bottom - Px(state, 4)};
         HGDIOBJ old = SelectObject(dc, state.smallFont);
-        SetTextColor(dc, RGB(130, 140, 157));
+        SetTextColor(dc, user ? RGB(224, 242, 255) : RGB(154, 165, 180));
         SetBkMode(dc, TRANSPARENT);
         DrawTextW(dc, entry.time.c_str(), -1, &timeRect, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, old);
@@ -1390,15 +1426,15 @@ void PaintConversation(ConversationState& state, HDC target) {
     HBITMAP bitmap = CreateCompatibleBitmap(target, std::max(1, width), std::max(1, height));
     HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
 
-    HBRUSH background = CreateSolidBrush(RGB(239, 244, 251));
+    HBRUSH background = CreateSolidBrush(RGB(242, 244, 248));
     FillRect(dc, &client, background);
     DeleteObject(background);
 
-    RECT header{0, 0, width, Px(state, 70)};
-    HBRUSH headerBrush = CreateSolidBrush(RGB(245, 248, 253));
+    RECT header{0, 0, width, Px(state, kConversationHeaderHeight)};
+    HBRUSH headerBrush = CreateSolidBrush(RGB(255, 255, 255));
     FillRect(dc, &header, headerBrush);
     DeleteObject(headerBrush);
-    HPEN divider = CreatePen(PS_SOLID, 1, RGB(216, 224, 236));
+    HPEN divider = CreatePen(PS_SOLID, 1, RGB(226, 232, 240));
     HGDIOBJ oldPen = SelectObject(dc, divider);
     MoveToEx(dc, 0, header.bottom - 1, nullptr);
     LineTo(dc, width, header.bottom - 1);
@@ -1433,22 +1469,21 @@ void PaintConversation(ConversationState& state, HDC target) {
     DrawHeaderIcon(dc, state, state.moreRect, L"•••");
     DrawHeaderIcon(dc, state, state.closeRect, L"×");
 
-    const int inputContainerH = Px(state, 64);
-    const int inputTop = height - inputContainerH - Px(state, 16);
+    const int inputContainerH = Px(state, kConversationInputHeight);
+    const int inputTop = ConversationInputTop(state, height);
     state.viewport = {Px(state, 22), header.bottom + Px(state, 6), width - Px(state, 22), inputTop - Px(state, 10)};
     DrawTimeline(dc, state, state.viewport);
 
-    RECT inputContainer{Px(state, 22), inputTop, width - Px(state, 22), inputTop + inputContainerH};
-    FillRounded(dc, inputContainer, Px(state, 20), RGB(255, 255, 255));
-    StrokeRounded(dc, inputContainer, Px(state, 20), RGB(216, 224, 236));
-    const int sendSize = Px(state, 42);
-    state.sendRect = {inputContainer.right - sendSize - Px(state, 10), inputContainer.top + Px(state, 11), inputContainer.right - Px(state, 10), inputContainer.top + Px(state, 11) + sendSize};
-    FillRounded(dc, state.sendRect, sendSize, state.busy ? RGB(199, 210, 230) : RGB(91, 139, 244));
+    RECT inputContainer{Px(state, kConversationInputSideMargin), inputTop, width - Px(state, kConversationInputSideMargin), inputTop + inputContainerH};
+    FillRounded(dc, inputContainer, Px(state, 16), RGB(255, 255, 255));
+    StrokeRounded(dc, inputContainer, Px(state, 16), RGB(225, 232, 242));
+    state.sendRect = ConversationSendButtonRect(state, width, inputTop);
+    FillRounded(dc, state.sendRect, Px(state, 10), state.busy ? RGB(199, 210, 230) : RGB(24, 144, 255));
     RECT arrow = state.sendRect;
-    DrawWrapped(dc, state.symbolFont, RGB(255, 255, 255), state.busy ? L"■" : L"↑", arrow, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawWrapped(dc, state.smallFont, RGB(255, 255, 255), state.busy ? L"停止" : L"发送", arrow, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    RECT footer{Px(state, 22), height - Px(state, 13), width - Px(state, 22), height};
-    DrawWrapped(dc, state.smallFont, RGB(121, 132, 150), L"Enter 发送 · Shift + Enter 换行 · Esc 停止 / 收起", footer, DT_CENTER | DT_SINGLELINE);
+    RECT footer{Px(state, 22), height - Px(state, 16), width - Px(state, 22), height};
+    DrawWrapped(dc, state.smallFont, RGB(138, 148, 166), L"Enter 发送 · Shift + Enter 换行 · Esc 停止 / 收起", footer, DT_CENTER | DT_SINGLELINE);
 
     BitBlt(target, 0, 0, width, height, dc, 0, 0, SRCCOPY);
     SelectObject(dc, oldBitmap);
@@ -1628,10 +1663,10 @@ void ShowConversationApiProfileMenu(ConversationState& state) {
 void PositionInput(ConversationState& state) {
     RECT client{};
     GetClientRect(state.window, &client);
-    const int inputTop = client.bottom - Px(state, 64) - Px(state, 16);
-    const int sendArea = Px(state, 62);
-    MoveWindow(state.input, Px(state, 38), inputTop + Px(state, 13),
-               std::max(Px(state, 120), client.right - Px(state, 76) - sendArea), Px(state, 38), TRUE);
+    const RECT textArea = ConversationInputTextAreaRect(state, static_cast<int>(client.right), static_cast<int>(client.bottom));
+    MoveWindow(state.input, textArea.left, textArea.top,
+               std::max(Px(state, 120), static_cast<int>(textArea.right - textArea.left)),
+               std::max(Px(state, 30), static_cast<int>(textArea.bottom - textArea.top)), TRUE);
     UpdateConversationApiProfileRect(state, static_cast<int>(client.right));
     if (state.apiProfileCombo) {
         // The conversation panel is presented with UpdateLayeredWindow, so normal
@@ -1773,7 +1808,12 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         break;
 
     case WM_TIMER:
-        if (wParam == kActivityTimer) { PollPiActivity(*state); return 0; }
+        if (wParam == kActivityTimer) {
+            PollPiActivity(*state);
+            // Keep the "正在思考" dots alive while a Pi turn is in flight.
+            if (state->busy && state->activeRuntime == ActiveRuntime::Pi) InvalidateConversation(*state);
+            return 0;
+        }
         break;
 
     case kDeltaMessage: {
