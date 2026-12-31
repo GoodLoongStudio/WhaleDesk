@@ -91,7 +91,7 @@ constexpr int kSkillBrowserId = 6173;
 constexpr int kWallpaperFilterBaseId = 6180;
 constexpr int kWallpaperFilterCount = 10;
 constexpr int kWidgetFilterBaseId = 6190;
-constexpr int kWidgetFilterCount = 8;
+constexpr int kWidgetFilterCount = 7;
 constexpr UINT kDeferredWidgetRefresh = WM_APP + 0x235;
 
 constexpr std::array<const wchar_t*, kWallpaperFilterCount> kWallpaperFilterLabels{{
@@ -104,7 +104,7 @@ constexpr std::array<const wchar_t*, kWallpaperFilterCount> kWallpaperFilterLabe
     L"收藏", L"最近使用"
 }};
 constexpr std::array<const wchar_t*, kWidgetFilterCount> kWidgetFilterLabels{{
-    L"全部", L"时钟", L"天气", L"效率", L"信息", L"系统", L"娱乐", L"桌面宠物"
+    L"全部", L"时钟", L"天气", L"效率", L"信息", L"系统", L"娱乐"
 }};
 
 constexpr UINT kMenuImportFile = 6201;
@@ -278,8 +278,6 @@ inline bool MatchesWidgetFilter(const DesktopWidget& widget, int filterIndex) {
         return ContainsAny(searchable, {L"系统", L"cpu", L"gpu", L"memory", L"内存", L"监控"});
     case 6:
         return ContainsAny(searchable, {L"音乐", L"music", L"player", L"娱乐", L"media"});
-    case 7:
-        return ContainsAny(searchable, {L"宠物", L"pet", L"猫", L"cat", L"喵"});
     default:
         return true;
     }

@@ -453,13 +453,8 @@ LRESULT CALLBACK WallpaperLibraryWindow::Impl::WndProc(HWND hwnd, UINT message, 
         else if (id == kMenuWidgetTodayTasks) self->CreateWidgetPreset(desktop::WidgetFixedPreset::TodayTasks);
         else if (id == kMenuWidgetWeatherGlass) self->CreateWidgetPreset(desktop::WidgetFixedPreset::WeatherGlass);
         else if (id == kMenuWidgetCalendar) self->CreateWidgetPreset(desktop::WidgetFixedPreset::CalendarMonth);
-        else if (id == kMenuWidgetBattery) self->CreateWidgetPreset(desktop::WidgetFixedPreset::BatteryStatus);
         else if (id == kMenuWidgetSystem) self->CreateWidgetPreset(desktop::WidgetFixedPreset::SystemMeter);
-        else if (id == kMenuWidgetPet) self->CreateWidgetPreset(desktop::WidgetFixedPreset::DeskPet);
         else if (id == kMenuWidgetMusic) self->CreateWidgetPreset(desktop::WidgetFixedPreset::NowPlaying);
-        else if (id == kMenuWidgetStock) self->CreateWidgetPreset(desktop::WidgetFixedPreset::StockQuote);
-        else if (id == kMenuWidgetWeb) self->CreateWidgetPreset(desktop::WidgetFixedPreset::WebPanel);
-        else if (id == kMenuWidgetVideo) self->CreateWidgetPreset(desktop::WidgetFixedPreset::VideoPanel);
         else if (id == kMenuWidgetAuto) {
             DesktopWidget created;
             const auto result = self->widgetController.CreateClock(self->PrimaryMonitorId(), &created);
@@ -778,13 +773,8 @@ bool ParseWidgetPresetKey(std::wstring_view key, desktop::WidgetFixedPreset* out
     if (key == L"today-tasks") { *out = desktop::WidgetFixedPreset::TodayTasks; return true; }
     if (key == L"weather-glass") { *out = desktop::WidgetFixedPreset::WeatherGlass; return true; }
     if (key == L"calendar") { *out = desktop::WidgetFixedPreset::CalendarMonth; return true; }
-    if (key == L"battery") { *out = desktop::WidgetFixedPreset::BatteryStatus; return true; }
     if (key == L"system") { *out = desktop::WidgetFixedPreset::SystemMeter; return true; }
-    if (key == L"pet") { *out = desktop::WidgetFixedPreset::DeskPet; return true; }
     if (key == L"music") { *out = desktop::WidgetFixedPreset::NowPlaying; return true; }
-    if (key == L"stock") { *out = desktop::WidgetFixedPreset::StockQuote; return true; }
-    if (key == L"web") { *out = desktop::WidgetFixedPreset::WebPanel; return true; }
-    if (key == L"video") { *out = desktop::WidgetFixedPreset::VideoPanel; return true; }
     return false;
 }
 

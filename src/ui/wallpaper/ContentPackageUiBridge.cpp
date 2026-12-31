@@ -502,12 +502,6 @@ void ShowWidgetCreateMenu(HWND owner, int anchorControlId = kWidgetCreateId) {
     AppendMenuW(menu, MF_STRING, kMenuWidgetMusic, L"音乐播放");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuWidgetSystem, L"系统监控");
-    AppendMenuW(menu, MF_STRING, kMenuWidgetBattery, L"电池状态");
-    AppendMenuW(menu, MF_STRING, kMenuWidgetStock, L"股票行情");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuWidgetPet, L"桌面宠物");
-    AppendMenuW(menu, MF_STRING, kMenuWidgetWeb, L"网页卡片");
-    AppendMenuW(menu, MF_STRING, kMenuWidgetVideo, L"视频卡片");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuInstallWidgetPackage, L"安装 .wdwidget 小组件包…");
     AppendMenuW(menu, MF_STRING, kMenuInstallWidgetFolder, L"从文件夹导入小组件包…");

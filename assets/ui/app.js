@@ -2,19 +2,14 @@
   'use strict';
 
   const WALLPAPER_FILTERS = ['全部', '动态', '静态', '猫咪', '风景', '科幻', '治愈', '简约', '收藏', '最近使用'];
-  const WIDGET_FILTERS = ['全部', '时钟', '天气', '效率', '信息', '系统', '娱乐', '桌面宠物'];
+  const WIDGET_FILTERS = ['全部', '时钟', '天气', '效率', '信息', '系统', '娱乐'];
   const WIDGET_PRESETS = [
     { id: 'glass-clock', title: '磨砂玻璃时钟', desc: '简洁现代时间与日期卡片' },
     { id: 'today-tasks', title: '今日待办', desc: '实时读取本地待办任务列表' },
     { id: 'weather-glass', title: '磨砂玻璃天气', desc: '当前温度与天气状态卡片' },
     { id: 'calendar', title: '月历视图', desc: '清爽高亮今日日期的月历' },
-    { id: 'battery', title: '电量状态', desc: '电源与笔记本电池电量指示' },
     { id: 'system', title: '系统监控', desc: 'CPU / 内存占用实时仪表' },
-    { id: 'pet', title: '桌面宠物', desc: '轻量互动桌面小伙伴' },
     { id: 'music', title: '正在播放', desc: '媒体播放信息与进度卡片' },
-    { id: 'stock', title: '行情卡片', desc: '关注标的报价速览' },
-    { id: 'web', title: '网页组件', desc: '嵌入自定义 HTTPS 小工具' },
-    { id: 'video', title: '视频组件', desc: '循环展示短视频装饰卡片' },
     { id: 'auto', title: '自动轮换下一个', desc: '快速添加下一个可用预设' },
   ];
 
@@ -185,7 +180,6 @@
       case 4: return any(['信息', '股票', 'stock', '行情', 'calendar', '日历']);
       case 5: return any(['系统', 'cpu', 'gpu', 'memory', '内存', '监控']);
       case 6: return any(['音乐', 'music', 'player', '娱乐', 'media']);
-      case 7: return any(['宠物', 'pet', '猫', 'cat', '喵']);
       default: return true;
     }
   }

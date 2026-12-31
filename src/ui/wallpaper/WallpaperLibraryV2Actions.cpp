@@ -544,20 +544,10 @@ void WallpaperLibraryWindow::Impl::ShowWidgetCreateMenu() {
                 NativePresetTitle(NativeWidgetPreset::WeatherGlass));
     AppendMenuW(menu, MF_STRING, kMenuWidgetCalendar,
                 NativePresetTitle(NativeWidgetPreset::CalendarMonth));
-    AppendMenuW(menu, MF_STRING, kMenuWidgetBattery,
-                NativePresetTitle(NativeWidgetPreset::BatteryStatus));
     AppendMenuW(menu, MF_STRING, kMenuWidgetSystem,
                 NativePresetTitle(NativeWidgetPreset::SystemMeter));
-    AppendMenuW(menu, MF_STRING, kMenuWidgetPet,
-                NativePresetTitle(NativeWidgetPreset::DeskPet));
     AppendMenuW(menu, MF_STRING, kMenuWidgetMusic,
                 NativePresetTitle(NativeWidgetPreset::NowPlaying));
-    AppendMenuW(menu, MF_STRING, kMenuWidgetStock,
-                NativePresetTitle(NativeWidgetPreset::StockQuote));
-    AppendMenuW(menu, MF_STRING, kMenuWidgetWeb,
-                NativePresetTitle(NativeWidgetPreset::WebPanel));
-    AppendMenuW(menu, MF_STRING, kMenuWidgetVideo,
-                NativePresetTitle(NativeWidgetPreset::VideoPanel));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuWidgetAuto, L"自动轮换下一个");
     TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, rect.right, rect.bottom, 0, window, nullptr);

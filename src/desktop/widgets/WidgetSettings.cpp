@@ -19,13 +19,8 @@ constexpr wallpaper::NativeWidgetPreset kAllPresets[] = {
     wallpaper::NativeWidgetPreset::TodayTasks,
     wallpaper::NativeWidgetPreset::WeatherGlass,
     wallpaper::NativeWidgetPreset::CalendarMonth,
-    wallpaper::NativeWidgetPreset::BatteryStatus,
     wallpaper::NativeWidgetPreset::SystemMeter,
-    wallpaper::NativeWidgetPreset::DeskPet,
     wallpaper::NativeWidgetPreset::NowPlaying,
-    wallpaper::NativeWidgetPreset::StockQuote,
-    wallpaper::NativeWidgetPreset::WebPanel,
-    wallpaper::NativeWidgetPreset::VideoPanel,
 };
 
 std::wstring SectionFor(std::wstring_view widgetId) {
