@@ -74,6 +74,19 @@ description: 生成 WhaleDesK 小组件内容包(.wdwidget)。在 content-packag
 【资源】
 - 组件常驻桌面,常驻内存 / CPU / 句柄必须维持在低基线。
 - 不为单个组件打包可复用的共享资源副本。
+
+【预览图(必须)】
+- 每个 .wdwidget 都必须在包根提供 preview.png,并在 manifest.json 写 "preview": "preview.png"。
+- 规格: 640×400 或 800×500 (16:10)。组件卡片居中,四周留 ≥32px 边距,圆角 24~28 + 柔和阴影;
+  背景用与组件配色协调的柔和渐变/光晕,不要纯色或通用星云占位。
+- 卡片内放真实层级内容(标题 / 主数值 / 副信息),文字不得贴边、截断或只显示省略号;
+  最终封面不得出现"WebView2 会盖在这张卡片上"之类占位文案。
+- 流程: 先 validate_package.py → 有 WhaleDesK.exe 时用
+  `WhaleDesK.exe --render-preview "<pkg>" --out "<dir>" --times 0,0.4 --width 640 --height 400` 渲染真实帧,
+  用视觉能力检查(不裁字 / 不空白 / 卡片完整) → 有问题改 scene.json 重渲染 → 把最佳帧复制为 preview.png 并写回 manifest.json
+  (或直接 `python3 scripts/install_package.py "<pkg>" --preview-dir "<dir>" --write-preview`)。
+- 没有 WhaleDesk 时用 Pillow / 程序化 PNG 按组件真实配色和内容画 640×400 封面(卡片 + 标题 + 主数值 + 副信息),禁止纯渐变占位。
+- 完整规范见 whaledesk-creator 的 references/preview-and-cover.md。
 ```
 
 ## 反面提示词
@@ -88,12 +101,13 @@ description: 生成 WhaleDesK 小组件内容包(.wdwidget)。在 content-packag
 - 在组件里引入需要常驻全屏的渲染目标
 - 把组件做成 click-through(click-through 只属于壁纸 Surface)
 - 用无意义的逐帧动画掩盖内容不更新
+- 只给纯色/纯渐变占位封面,或封面文字被裁切/卡片被裁边,或缺少 preview.png
 ```
 
 ## 输入 / 输出
 
 - **输入**:组件意图(自然语言)、期望尺寸量级、是否需要可缩放
-- **输出**:`.mdwidget` 内容包(`manifest.json` 含 geometry + `parameters.json` + `scene.json`)
+- **输出**:`.mdwidget` 内容包(`manifest.json` 含 geometry + `preview` + `parameters.json` + `scene.json` + `preview.png`)
 
 ## 组合
 

@@ -6,12 +6,13 @@ validation & offscreen preview rendering, and optionally install/apply on Window
 Never applies to the user's active desktop unless --apply is explicitly passed.
 
 Usage:
-  python3 install_package.py <package-dir-or-archive> [--out <archive.wdwall|.wdwidget>] [--preview-dir <dir>] [--apply] [--dry-run] [--json]
+  python3 install_package.py <package-dir-or-archive> [--out <archive.wdwall|.wdwidget>] [--preview-dir <dir>] [--write-preview] [--apply] [--dry-run] [--json]
 """
 
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -50,11 +51,40 @@ def run_cmd(cmd):
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
 
 
+def detect_package_kind(target_abs):
+    """Return "widget" / "wallpaper" from manifest.json (directory or archive)."""
+    try:
+        if os.path.isdir(target_abs):
+            with open(os.path.join(target_abs, "manifest.json"), "r", encoding="utf-8") as f:
+                return json.load(f).get("kind", "")
+        import zipfile
+        with zipfile.ZipFile(target_abs) as zf:
+            with zf.open("manifest.json") as f:
+                return json.loads(f.read().decode("utf-8")).get("kind", "")
+    except Exception:
+        return ""
+
+
+def write_preview_into_package(package_dir, preview_png):
+    """Copy a rendered frame to <package>/preview.png and set manifest.preview."""
+    dest = os.path.join(package_dir, "preview.png")
+    shutil.copyfile(preview_png, dest)
+    manifest_path = os.path.join(package_dir, "manifest.json")
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        manifest = json.load(f)
+    manifest["preview"] = "preview.png"
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    return dest
+
+
 def main():
     parser = argparse.ArgumentParser(description="Validate, pack, preview, and optionally install a WhaleDesK package.")
     parser.add_argument("target", help="Source package directory or packed .wdwall/.wdwidget archive")
     parser.add_argument("--out", help="Output archive path when packing a directory")
     parser.add_argument("--preview-dir", help="Optional directory to render preview PNGs with WhaleDesK.exe")
+    parser.add_argument("--write-preview", action="store_true", help="After rendering, copy the first frame to <package>/preview.png and set manifest.json preview (directory targets only; repacks the archive)")
     parser.add_argument("--apply", action="store_true", help="Install and apply package via WhaleDesK.exe --set-wallpaper")
     parser.add_argument("--dry-run", action="store_true", help="Show commands without executing WhaleDesK.exe")
     parser.add_argument("--json", action="store_true", help="Emit structured JSON output")
@@ -88,8 +118,10 @@ def main():
         return emit(False, None, route, None, actions, previews, errors, warnings, args.json)
 
     exe = find_whaledesk_exe()
+    package_kind = detect_package_kind(target_abs)
     if args.preview_dir:
         preview_abs = os.path.abspath(args.preview_dir)
+        render_height = 400 if package_kind == "widget" else 360
         val_cmd = [exe or "WhaleDesK.exe", "--validate-package", archive_path]
         ren_cmd = [
             exe or "WhaleDesK.exe",
@@ -102,7 +134,7 @@ def main():
             "--width",
             "640",
             "--height",
-            "360",
+            str(render_height),
         ]
         if args.dry_run:
             actions.append("dry-run:" + " ".join(val_cmd))
@@ -124,6 +156,26 @@ def main():
             for name in sorted(os.listdir(preview_abs)):
                 if name.lower().endswith(".png"):
                     previews.append(os.path.join(preview_abs, name))
+
+    if args.write_preview:
+        if not previews:
+            warnings.append("--write-preview skipped: no rendered PNG frames available (pass --preview-dir and install WhaleDesk).")
+        elif not os.path.isdir(target_abs):
+            warnings.append("--write-preview skipped: target is an archive; unpack it to a directory first so preview.png can be added before packing.")
+        elif args.dry_run:
+            actions.append("dry-run:write-preview:" + os.path.join(target_abs, "preview.png"))
+        else:
+            chosen = previews[0]
+            dest = write_preview_into_package(target_abs, chosen)
+            actions.append(f"wrote-preview:{dest}")
+            ok_pack, archive_path, route, pack_errors, pack_warnings = pack_package.pack_directory(
+                target_abs, explicit_out=args.out, skip_validate=False
+            )
+            errors.extend(pack_errors)
+            warnings.extend(pack_warnings)
+            if not ok_pack:
+                return emit(False, archive_path, route, exe, actions, previews, errors, warnings, args.json)
+            actions.append(f"repacked-with-preview:{archive_path}")
 
     if args.apply:
         apply_cmd = [exe or "WhaleDesK.exe", "--set-wallpaper", archive_path]

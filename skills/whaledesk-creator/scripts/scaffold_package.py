@@ -103,6 +103,119 @@ def generate_cover_png(path, width=640, height=360, seed_text="whaledesk"):
         f.write(png_bytes)
 
 
+def _sdf_round_rect(px, py, cx, cy, hw, hh, radius):
+    qx = abs(px - cx) - (hw - radius)
+    qy = abs(py - cy) - (hh - radius)
+    return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - radius
+
+
+def generate_widget_cover_png(path, width=640, height=400, seed_text="whaledesk"):
+    """Generate a 16:10 widget cover: soft desktop-like backdrop + frosted rounded card.
+
+    Pure stdlib PNG writer so scaffolded .wdwidget packages never ship a plain
+    single-color/gradient placeholder cover. The card contains an accent badge,
+    title bar, hero value bar and secondary lines (all with safe margins).
+    """
+    seed = sum((idx + 1) * ord(ch) for idx, ch in enumerate(seed_text)) % 9973
+    palettes = [
+        ((0.05, 0.10, 0.20), (0.10, 0.20, 0.42), (0.24, 0.62, 1.00)),
+        ((0.04, 0.14, 0.16), (0.08, 0.28, 0.30), (0.30, 0.88, 0.76)),
+        ((0.10, 0.08, 0.20), (0.24, 0.14, 0.42), (0.72, 0.52, 1.00)),
+        ((0.16, 0.08, 0.10), (0.38, 0.16, 0.20), (1.00, 0.56, 0.42)),
+    ]
+    top, mid, accent = palettes[seed % len(palettes)]
+    card_x, card_y = width * 0.5, height * 0.5
+    card_hw, card_hh = width * 0.435, height * 0.385
+    card_r = min(width, height) * 0.065
+    # Card inner content geometry (all relative to card, safe margins >= 9%).
+    in_left = card_x - card_hw + card_hw * 0.18
+    badge_cx = in_left + card_hh * 0.14
+    badge_cy = card_y - card_hh * 0.52
+    badge_r = card_hh * 0.105
+    title_y = card_y - card_hh * 0.50
+    hero_y = card_y - card_hh * 0.06
+    sub_y = card_y + card_hh * 0.42
+    raw = bytearray()
+    for y in range(height):
+        ny = y / float(max(1, height - 1))
+        raw.append(0)
+        for x in range(width):
+            nx = x / float(max(1, width - 1))
+            # Backdrop: deep vertical gradient + soft radial glow behind the card.
+            r = top[0] * (1.0 - ny) + mid[0] * ny
+            g = top[1] * (1.0 - ny) + mid[1] * ny
+            b = top[2] * (1.0 - ny) + mid[2] * ny
+            gx = (nx - 0.72) * 1.3
+            gy = ny - 0.22
+            glow = math.exp(-(gx * gx + gy * gy) * 3.2)
+            r += accent[0] * 0.22 * glow
+            g += accent[1] * 0.22 * glow
+            b += accent[2] * 0.22 * glow
+            # Subtle vignette so the card pops.
+            vig = 1.0 - 0.28 * (((nx - 0.5) * 2.0) ** 2 + ((ny - 0.5) * 2.0) ** 2)
+            r *= vig
+            g *= vig
+            b *= vig
+            # Soft card shadow.
+            sd = _sdf_round_rect(x + 0.5, y + 0.5 + height * 0.018, card_x, card_y, card_hw, card_hh, card_r)
+            shadow = max(0.0, 1.0 - abs(sd) / (height * 0.075))
+            shadow = (shadow * shadow) * 0.45
+            r *= (1.0 - shadow)
+            g *= (1.0 - shadow)
+            b *= (1.0 - shadow)
+            # Frosted card body (alpha blend inside SDF).
+            sd = _sdf_round_rect(x + 0.5, y + 0.5, card_x, card_y, card_hw, card_hh, card_r)
+            inside = max(0.0, min(1.0, 0.5 - sd))
+            if inside > 0.0:
+                cy_rel = (y + 0.5 - (card_y - card_hh)) / (2.0 * card_hh)
+                cr = 0.10 + 0.10 * (1.0 - cy_rel) + accent[0] * 0.08
+                cg = 0.14 + 0.14 * (1.0 - cy_rel) + accent[1] * 0.08
+                cb = 0.24 + 0.20 * (1.0 - cy_rel) + accent[2] * 0.08
+                # Border highlight near the edge.
+                edge = max(0.0, 1.0 - abs(sd + 1.5) / 1.5) * 0.55
+                cr = cr * (1.0 - edge) + 0.92 * edge
+                cg = cg * (1.0 - edge) + 0.97 * edge
+                cb = cb * (1.0 - edge) + 1.00 * edge
+                r = r * (1.0 - inside) + cr * inside
+                g = g * (1.0 - inside) + cg * inside
+                b = b * (1.0 - inside) + cb * inside
+                # Accent badge (rounded square) top-left.
+                bsd = _sdf_round_rect(x + 0.5, y + 0.5, badge_cx, badge_cy, badge_r, badge_r, badge_r * 0.42)
+                bin_ = max(0.0, min(1.0, 0.5 - bsd))
+                if bin_ > 0.0:
+                    r = r * (1.0 - bin_) + accent[0] * bin_
+                    g = g * (1.0 - bin_) + accent[1] * bin_
+                    b = b * (1.0 - bin_) + accent[2] * bin_
+                # Title bar, hero bar and secondary lines (rounded pills).
+                pills = [
+                    (in_left + card_hw * 0.40, title_y, card_hw * 0.34, card_hh * 0.040, 0.90, 0.95, 1.00, 0.88),
+                    (in_left + card_hw * 0.30, hero_y, card_hw * 0.52, card_hh * 0.135, 0.96, 0.98, 1.00, 0.95),
+                    (in_left + card_hw * 0.24, sub_y, card_hw * 0.36, card_hh * 0.042, 0.80, 0.88, 1.00, 0.62),
+                    (in_left + card_hw * 0.22, sub_y + card_hh * 0.115, card_hw * 0.28, card_hh * 0.036, 0.74, 0.84, 1.00, 0.46),
+                ]
+                for pcx, pcy, phw, phh, pr, pg, pb, pa in pills:
+                    psd = _sdf_round_rect(x + 0.5, y + 0.5, pcx, pcy, phw, phh, min(phw, phh))
+                    pin = max(0.0, min(1.0, 0.5 - psd)) * pa
+                    if pin > 0.0:
+                        r = r * (1.0 - pin) + pr * pin
+                        g = g * (1.0 - pin) + pg * pin
+                        b = b * (1.0 - pin) + pb * pin
+            raw.append(max(0, min(255, int(r * 255.0))))
+            raw.append(max(0, min(255, int(g * 255.0))))
+            raw.append(max(0, min(255, int(b * 255.0))))
+            raw.append(255)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(raw), level=6)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", ihdr)
+        + png_chunk(b"IDAT", idat)
+        + png_chunk(b"IEND", b"")
+    )
+    with open(path, "wb") as f:
+        f.write(png_bytes)
+
+
 def scaffold(template_name, pkg_id, display_name, out_dir, author="WhaleDesK Creator", make_cover=True):
     errors = []
     warnings = []
@@ -136,9 +249,12 @@ def scaffold(template_name, pkg_id, display_name, out_dir, author="WhaleDesK Cre
     manifest["author"] = author
     manifest["version"] = "1.0.0"
 
-    if manifest.get("kind") == "wallpaper" and make_cover and not manifest.get("preview"):
+    if make_cover and not manifest.get("preview"):
         cover_path = os.path.join(out_abs, "preview.png")
-        generate_cover_png(cover_path, width=640, height=360, seed_text=pkg_id)
+        if manifest.get("kind") == "widget":
+            generate_widget_cover_png(cover_path, width=640, height=400, seed_text=pkg_id)
+        else:
+            generate_cover_png(cover_path, width=640, height=360, seed_text=pkg_id)
         manifest["preview"] = "preview.png"
 
     with open(manifest_path, "w", encoding="utf-8") as f:

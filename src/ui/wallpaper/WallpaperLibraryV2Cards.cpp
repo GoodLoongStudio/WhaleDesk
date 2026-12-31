@@ -304,7 +304,7 @@ bool WallpaperLibraryWindow::Impl::DrawNativeWidgetPreview(HDC dc, const RECT& b
                              NativeWidgetPreset preset) {
     if (!EnsureNativeWidgetPreviewRenderer()) return false;
     RECT render = bounds;
-    InflateRect(&render, -S(6), -S(6));
+    InflateRect(&render, -S(14), -S(14));
     const int availableW = std::max(1, RectWidth(render));
     const int availableH = std::max(1, RectHeight(render));
     const float screenW = static_cast<float>(std::max(1, GetSystemMetrics(SM_CXSCREEN)));
@@ -320,7 +320,6 @@ bool WallpaperLibraryWindow::Impl::DrawNativeWidgetPreview(HDC dc, const RECT& b
         render.bottom = render.top + fittedH;
     }
 
-    FillSolid(dc, bounds, RGB(248, 250, 253));
     if (FAILED(widgetPreviewTarget->BindDC(dc, &render))) return false;
     widgetPreviewTarget->SetDpi(96.0f, 96.0f);
 
@@ -388,6 +387,7 @@ void WallpaperLibraryWindow::Impl::DrawWidgetCard(HDC dc, int index, const RECT&
 
     RECT preview = card;
     preview.bottom -= S(50);
+    FillSolid(dc, preview, RGB(244, 247, 252));
     bool exactPreview = false;
     if (widget.kind == DesktopWidgetKind::Content) {
         std::wstring ignored;

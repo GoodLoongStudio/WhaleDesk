@@ -12,6 +12,7 @@ import json
 import os
 import re
 import stat
+import struct
 import sys
 import tempfile
 import zipfile
@@ -199,13 +200,18 @@ def validate_scene_package(root, errors, warnings, original_ext=None):
                     errors.append(f"manifest.json: preview '{preview_rel}' must be an image file")
                 elif os.path.getsize(prev_full) > 32 * 1024 * 1024:
                     errors.append(f"manifest.json: preview '{preview_rel}' exceeds 32 MiB limit")
-    elif kind == "wallpaper":
+                else:
+                    _check_preview_dimensions(prev_full, kind, preview_rel, warnings)
+    elif kind in ("wallpaper", "widget"):
         has_fallback_cover = any(
             os.path.isfile(os.path.join(root, cand))
             for cand in ("preview.png", "preview.jpg", "preview.webp", "cover.png", "cover.jpg", "assets/background.jpg", "assets/background.png")
         )
         if not has_fallback_cover:
-            warnings.append("manifest.json: missing 'preview' cover image (recommended: preview.png 1280x720 so library cards show a crisp thumbnail).")
+            if kind == "widget":
+                warnings.append("manifest.json: missing 'preview' cover image (recommended: preview.png 640x400 16:10 so widget cards show a designed thumbnail).")
+            else:
+                warnings.append("manifest.json: missing 'preview' cover image (recommended: preview.png 1280x720 so library cards show a crisp thumbnail).")
 
     if runtime == "web":
         entry_rel = manifest.get("entry", "index.html")
@@ -629,6 +635,27 @@ def main():
         for w in warnings:
             print(f"  WARN:  {w}")
     return 0 if ok else 1
+
+
+def _check_preview_dimensions(path, kind, preview_rel, warnings):
+    """Warn when a preview image is too small or has the wrong aspect for its card."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+    except Exception:
+        return
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n":
+        return
+    width, height = struct.unpack(">II", head[16:24])
+    if width < 320 or height < 180:
+        warnings.append(f"manifest.json: preview '{preview_rel}' is only {width}x{height}; use at least 640x360 (wallpaper) / 640x400 (widget) so cards stay crisp.")
+    if width > 0 and height > 0:
+        expected = 16.0 / 10.0 if kind == "widget" else 16.0 / 9.0
+        actual = width / float(height)
+        if abs(actual - expected) / expected > 0.15:
+            hint = "16:10 (640x400)" if kind == "widget" else "16:9 (1280x720 or 640x360)"
+            warnings.append(f"manifest.json: preview '{preview_rel}' is {width}x{height} ({actual:.2f}:1); expected {hint} so the card is not cropped.")
+
 
 
 if __name__ == "__main__":

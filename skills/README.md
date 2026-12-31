@@ -42,8 +42,11 @@ Web 运行时是给**用户手工或第三方内容**用的,不属于 skill 的�
 <name>.wdwall (ZIP，或源码目录)   <name>.wdwidget (ZIP，或源码目录)
 ├─ manifest.json                ├─ manifest.json
 ├─ parameters.json              ├─ parameters.json
-└─ scene.json                   └─ scene.json
+├─ scene.json                   ├─ scene.json
+└─ preview.png (16:9 封面)      └─ preview.png (16:10 封面)
 ```
+
+> 预览图流程见 `skills/whaledesk-creator/references/preview-and-cover.md`：壁纸与小组件都必须交付真实、经视觉检查的 `preview.png`（壁纸 1280×720/640×360，组件 640×400/800×500），并在 `manifest.json` 声明 `"preview": "preview.png"`。禁止纯色/通用渐变占位或文字被裁切的封面。
 
 格式契约以仓库内既有文档为准:
 

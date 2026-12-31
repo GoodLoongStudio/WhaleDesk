@@ -60,7 +60,7 @@ inline std::wstring ExternalAgentPrompt() {
         L"然后帮我制作一个 WhaleDesK 动态壁纸（.wdwall）或桌面小组件（.wdwidget）：\r\n"
         L"主题：【在这里写你的创意，例如：深海 3D 大肥鱼壁纸 / WebGL2 星云音频壁纸 / 磨砂玻璃天气时钟小组件】\r\n"
         L"模式可选：原生 Scene（2.5D 视差/3D 光照/粒子/后处理/音频联动）或 离线 WebGL2/Shader（.wdwall），或实时数据小组件（.wdwidget）。\r\n"
-        L"要求：生成完整素材与 preview.png 封面图，先运行 validate_package.py 自检，再用 pack_package.py 打包成单文件 .wdwall/.wdwidget；\r\n"
+        L"要求：壁纸与小组件都要生成并声明 preview.png 封面（壁纸 16:9 / 组件 16:10；按 references/preview-and-cover.md 的流程渲染、目视检查并迭代，不能是纯渐变占位）；先运行 validate_package.py 自检，再用 pack_package.py 打包成单文件 .wdwall/.wdwidget；\r\n"
         L"如果本机装了 WhaleDesK，再做真实渲染预览供我确认。打包完成后我直接双击或拖进 WhaleDesK 即可安装。");
 }
 
@@ -85,7 +85,7 @@ inline std::wstring InstallGuideText() {
     text += L"\r\n\r\n安装后可直接对 Agent 说：\r\n";
     text += L"• 用 whaledesk-creator 做一个深海发光 3D 大肥鱼动态壁纸（含 preview.png 封面）\r\n";
     text += L"• 用 whaledesk-creator 做一个可调速度与配色的离线 WebGL2 音频星云壁纸\r\n";
-    text += L"• 用 whaledesk-creator 做一个磨砂玻璃天气 + 音乐信息桌面小组件\r\n";
+    text += L"• 用 whaledesk-creator 做一个磨砂玻璃天气 + 音乐信息桌面小组件（含 16:10 preview.png 封面）\r\n";
     text += L"\r\n生成并打包为 .wdwall / .wdwidget 后，直接双击或拖入 WhaleDesK 窗口即可安装使用。";
     return text;
 }

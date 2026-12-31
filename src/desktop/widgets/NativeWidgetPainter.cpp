@@ -533,27 +533,46 @@ void PaintCalendarMonth(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::CalendarMonth, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::CalendarMonth, ctx.width, ctx.height);
     DrawGlassCardBase(ctx,
-        D2D1::ColorF(0.16f, 0.22f, 0.42f, 0.96f),
-        D2D1::ColorF(0.22f, 0.32f, 0.58f, 0.94f),
-        D2D1::ColorF(0.08f, 0.12f, 0.28f, 0.97f), radius, s);
+        D2D1::ColorF(0.13f, 0.20f, 0.44f, 0.97f),
+        D2D1::ColorF(0.20f, 0.32f, 0.64f, 0.95f),
+        D2D1::ColorF(0.07f, 0.11f, 0.26f, 0.98f), radius, s);
+    auto glow = RadialBrush(ctx.target, D2D1::Point2F(ctx.width * 0.82f, ctx.height * 0.14f), ctx.width * 0.34f, ctx.height * 0.36f,
+                            D2D1::ColorF(0.42f, 0.74f, 1.0f, 0.28f), D2D1::ColorF(0.3f, 0.5f, 1.0f, 0.0f));
+    if (glow) ctx.target->FillRectangle(D2D1::RectF(1, 1, ctx.width - 1, ctx.height - 1), glow.Get());
     SYSTEMTIME now{};
     GetLocalTime(&now);
     auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.98f);
     auto muted = Brush(ctx.target, 0.78f, 0.86f, 1.0f, 0.82f);
-    auto today = Brush(ctx.target, 0.45f, 0.78f, 1.0f, 0.95f);
+    auto todayFill = Brush(ctx.target, 0.35f, 0.76f, 1.0f, 0.96f);
+    auto todayText = Brush(ctx.target, 0.02f, 0.09f, 0.20f, 0.98f);
+    auto divider = Brush(ctx.target, 0.85f, 0.93f, 1.0f, 0.16f);
     wchar_t title[64]{};
     swprintf_s(title, L"%u年%u月", now.wYear, now.wMonth);
-    Text(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(22.0f, s, 16.0f, 36.0f),
-         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, 14.0f * s, ctx.width - 36.0f * s, 30.0f * s);
-    static constexpr const wchar_t* heads[]{L"日", L"一", L"二", L"三", L"四", L"五", L"六"};
     const float left = 16.0f * s;
-    const float top = 52.0f * s;
+    const float right = ctx.width - 16.0f * s;
+    const float top = 12.0f * s;
+    Text(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(22.0f, s, 16.0f, 34.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), left, top, ctx.width - 32.0f * s, 30.0f * s);
+    // "today" chip on the header's right.
+    wchar_t todayLabel[32]{};
+    swprintf_s(todayLabel, L"%u/%u", now.wMonth, now.wDay);
+    auto chipFill = Brush(ctx.target, 0.98f, 0.99f, 1.0f, 0.14f);
+    RoundRect(ctx.target, chipFill.Get(), nullptr,
+              D2D1::RectF(right - 46.0f * s, top + 4.0f * s, right, top + 24.0f * s), 9.0f * s);
+    Text(ctx.target, ctx.dwrite, todayLabel, NativeWidgetTextSize(11.0f, s, 10.0f, 16.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), right - 46.0f * s, top + 7.0f * s, 46.0f * s, 16.0f * s,
+         DWRITE_TEXT_ALIGNMENT_CENTER);
+    const float headTop = top + 34.0f * s;
     const float cellW = (ctx.width - 32.0f * s) / 7.0f;
-    const float cellH = 22.0f * s;
+    static constexpr const wchar_t* heads[]{L"日", L"一", L"二", L"三", L"四", L"五", L"六"};
     for (int i = 0; i < 7; ++i) {
         Text(ctx.target, ctx.dwrite, heads[i], NativeWidgetTextSize(12.0f, s, 10.0f, 18.0f),
-             DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), left + cellW * i, top, cellW, cellH,
+             DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), left + cellW * i, headTop, cellW, 18.0f * s,
              DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    if (divider) {
+        ctx.target->DrawLine(D2D1::Point2F(left, headTop + 22.0f * s), D2D1::Point2F(right, headTop + 22.0f * s),
+                             divider.Get(), (std::max)(1.0f, s));
     }
     SYSTEMTIME first = now;
     first.wDay = 1;
@@ -562,6 +581,11 @@ void PaintCalendarMonth(const NativeWidgetPaintContext& ctx) {
     FileTimeToSystemTime(&file, &first);
     const int start = first.wDayOfWeek;
     const int days = DaysInMonth(now.wYear, now.wMonth);
+    const int rows = (start + days + 6) / 7;
+    const float gridTop = headTop + 30.0f * s;
+    const float footerH = 28.0f * s;
+    const float gridH = (std::max)(30.0f * s, ctx.height - gridTop - footerH - 6.0f * s);
+    const float cellH = (std::min)(32.0f * s, gridH / static_cast<float>((std::max)(1, rows)));
     for (int day = 1; day <= days; ++day) {
         const int index = start + day - 1;
         const int col = index % 7;
@@ -569,37 +593,73 @@ void PaintCalendarMonth(const NativeWidgetPaintContext& ctx) {
         wchar_t label[8]{};
         swprintf_s(label, L"%d", day);
         const float x = left + cellW * col;
-        const float y = top + cellH + cellH * row;
-        if (day == now.wDay) Circle(ctx.target, today.Get(), x + cellW * 0.5f, y + cellH * 0.45f, 9.0f * s);
+        const float y = gridTop + cellH * row;
+        const bool isToday = day == now.wDay;
+        if (isToday) {
+            Circle(ctx.target, todayFill.Get(), x + cellW * 0.5f, y + cellH * 0.46f,
+                   (std::min)(cellW, cellH) * 0.36f);
+        }
         Text(ctx.target, ctx.dwrite, label, NativeWidgetTextSize(13.0f, s, 11.0f, 20.0f),
-             DWRITE_FONT_WEIGHT_NORMAL, white.Get(), x, y, cellW, cellH, DWRITE_TEXT_ALIGNMENT_CENTER);
+             isToday ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+             isToday ? todayText.Get() : white.Get(), x, y + cellH * 0.46f - 10.0f * s, cellW, 20.0f * s,
+             DWRITE_TEXT_ALIGNMENT_CENTER);
     }
+    static constexpr const wchar_t* weekNames[]{L"星期日", L"星期一", L"星期二", L"星期三", L"星期四", L"星期五", L"星期六"};
+    wchar_t footer[64]{};
+    swprintf_s(footer, L"今天 · %u月%u日 %s", now.wMonth, now.wDay, weekNames[now.wDayOfWeek % 7]);
+    Text(ctx.target, ctx.dwrite, footer, NativeWidgetTextSize(12.0f, s, 11.0f, 18.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), left, ctx.height - 26.0f * s, ctx.width - 32.0f * s, 18.0f * s);
 }
 
 void PaintBatteryStatus(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::BatteryStatus, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::BatteryStatus, ctx.width, ctx.height);
     DrawGlassCardBase(ctx,
-        D2D1::ColorF(0.08f, 0.32f, 0.28f, 0.96f),
-        D2D1::ColorF(0.12f, 0.48f, 0.38f, 0.94f),
-        D2D1::ColorF(0.04f, 0.18f, 0.16f, 0.97f), radius, s);
+        D2D1::ColorF(0.06f, 0.26f, 0.24f, 0.97f),
+        D2D1::ColorF(0.10f, 0.42f, 0.34f, 0.95f),
+        D2D1::ColorF(0.03f, 0.14f, 0.13f, 0.98f), radius, s);
+    auto glow = RadialBrush(ctx.target, D2D1::Point2F(ctx.width * 0.80f, ctx.height * 0.20f), ctx.width * 0.34f, ctx.height * 0.40f,
+                            D2D1::ColorF(0.30f, 1.0f, 0.76f, 0.24f), D2D1::ColorF(0.1f, 0.7f, 0.5f, 0.0f));
+    if (glow) ctx.target->FillRectangle(D2D1::RectF(1, 1, ctx.width - 1, ctx.height - 1), glow.Get());
     SYSTEM_POWER_STATUS power{};
     const bool ok = GetSystemPowerStatus(&power) != FALSE;
     auto white = Brush(ctx.target, 0.98f, 0.995f, 1.0f, 0.98f);
-    auto muted = Brush(ctx.target, 0.78f, 0.94f, 0.88f, 0.84f);
+    auto muted = Brush(ctx.target, 0.78f, 0.94f, 0.88f, 0.86f);
+    auto accent = Brush(ctx.target, 0.36f, 0.92f, 0.74f, 0.95f);
+    auto track = Brush(ctx.target, 0.98f, 1.0f, 1.0f, 0.16f);
     const int percent = ok && power.BatteryLifePercent <= 100 ? power.BatteryLifePercent : -1;
     const bool charging = ok && power.ACLineStatus == 1;
+    const float left = 18.0f * s;
+    const float right = ctx.width - 18.0f * s;
+    Text(ctx.target, ctx.dwrite, L"系统电池", NativeWidgetTextSize(14.0f, s, 12.0f, 22.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), left, 14.0f * s, ctx.width - 36.0f * s, 22.0f * s);
     wchar_t value[32]{L"--"};
     if (percent >= 0) swprintf_s(value, L"%d%%", percent);
     else if (ok && power.BatteryFlag & 128) wcscpy_s(value, L"电源");
-    Text(ctx.target, ctx.dwrite, L"系统电池", NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
-         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 20.0f * s, 16.0f * s, ctx.width - 40.0f * s, 24.0f * s);
-    Text(ctx.target, ctx.dwrite, value, NativeWidgetTextSize(42.0f, s, 28.0f, 64.0f),
-         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 20.0f * s, ctx.height * 0.34f, ctx.width - 40.0f * s, 52.0f * s);
+    Text(ctx.target, ctx.dwrite, value, NativeWidgetTextSize(40.0f, s, 26.0f, 58.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), left, ctx.height * 0.25f, ctx.width * 0.56f, 52.0f * s);
+    // Battery outline with fill level on the right.
+    const float bw = 44.0f * s, bh = 22.0f * s;
+    const float bx = right - bw - 6.0f * s, by = ctx.height * 0.30f;
+    auto outline = Brush(ctx.target, 0.92f, 1.0f, 0.97f, 0.72f);
+    RoundRect(ctx.target, nullptr, outline.Get(), D2D1::RectF(bx, by, bx + bw, by + bh), 5.0f * s, (std::max)(1.2f, 1.6f * s));
+    RoundRect(ctx.target, outline.Get(), nullptr, D2D1::RectF(bx + bw + 1.5f * s, by + bh * 0.28f, bx + bw + 5.5f * s, by + bh * 0.72f), 2.0f * s);
+    const float fillRatio = percent >= 0 ? (std::clamp)(percent / 100.0f, 0.0f, 1.0f) : 0.0f;
+    if (fillRatio > 0.02f) {
+        const float innerW = (bw - 7.0f * s) * fillRatio;
+        RoundRect(ctx.target, charging ? accent.Get() : white.Get(), nullptr,
+                  D2D1::RectF(bx + 3.5f * s, by + 3.5f * s, bx + 3.5f * s + innerW, by + bh - 3.5f * s), 2.5f * s);
+    }
+    // Progress bar + status line.
+    const float barTop = ctx.height - 34.0f * s;
+    RoundRect(ctx.target, track.Get(), nullptr, D2D1::RectF(left, barTop, right, barTop + 6.0f * s), 3.0f * s);
+    if (fillRatio > 0.02f) {
+        RoundRect(ctx.target, accent.Get(), nullptr, D2D1::RectF(left, barTop, left + (right - left) * fillRatio, barTop + 6.0f * s), 3.0f * s);
+    }
     const wchar_t* state = !ok ? L"读不到电源状态" : charging ? L"正在充电" : L"使用电池";
     if (ok && percent < 0 && !(power.BatteryFlag & 128)) state = L"没有电池数据";
-    Text(ctx.target, ctx.dwrite, state, NativeWidgetTextSize(14.0f, s, 12.0f, 22.0f),
-         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 20.0f * s, ctx.height - 36.0f * s, ctx.width - 40.0f * s, 22.0f * s);
+    Text(ctx.target, ctx.dwrite, state, NativeWidgetTextSize(13.0f, s, 11.0f, 20.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), left, ctx.height - 24.0f * s, ctx.width - 36.0f * s, 20.0f * s);
 }
 
 D2D1_COLOR_F SystemLoadAccent(float percent, D2D1_COLOR_F baseAccent) {
@@ -1083,23 +1143,60 @@ void PaintNowPlaying(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::NowPlaying, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::NowPlaying, ctx.width, ctx.height);
     DrawGlassCardBase(ctx,
-        D2D1::ColorF(0.12f, 0.10f, 0.22f, 0.96f),
-        D2D1::ColorF(0.28f, 0.12f, 0.32f, 0.94f),
-        D2D1::ColorF(0.08f, 0.06f, 0.16f, 0.97f), radius, s);
+        D2D1::ColorF(0.12f, 0.10f, 0.24f, 0.97f),
+        D2D1::ColorF(0.28f, 0.14f, 0.36f, 0.95f),
+        D2D1::ColorF(0.08f, 0.06f, 0.16f, 0.98f), radius, s);
+    auto glow = RadialBrush(ctx.target, D2D1::Point2F(ctx.width * 0.20f, ctx.height * 0.30f), ctx.width * 0.36f, ctx.height * 0.50f,
+                            D2D1::ColorF(0.62f, 0.42f, 1.0f, 0.26f), D2D1::ColorF(0.4f, 0.2f, 0.8f, 0.0f));
+    if (glow) ctx.target->FillRectangle(D2D1::RectF(1, 1, ctx.width - 1, ctx.height - 1), glow.Get());
     auto white = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.98f);
-    auto muted = Brush(ctx.target, 0.86f, 0.78f, 1.0f, 0.84f);
+    auto muted = Brush(ctx.target, 0.86f, 0.78f, 1.0f, 0.86f);
     const wchar_t* title = ctx.music && !ctx.music->title.empty() ? ctx.music->title.c_str() : L"没有正在播放的媒体";
     const wchar_t* artist = ctx.music && !ctx.music->artist.empty() ? ctx.music->artist.c_str() : L"音乐";
     const auto controls = ::whaledesk::desktop::ComputeNowPlayingButtonLayout(ctx.width, ctx.height, s);
-    const float artistMaxW = controls.visible
-        ? (std::max)(40.0f, controls.prev.cx - controls.prev.radius - 28.0f * s)
-        : (ctx.width - 36.0f * s);
+    const float left = 18.0f * s;
+    const float right = ctx.width - 18.0f * s;
     Text(ctx.target, ctx.dwrite, L"正在播放", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
-         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 18.0f * s, 14.0f * s, ctx.width - 36.0f * s, 20.0f * s);
-    TextWrapped(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(22.0f, s, 16.0f, 32.0f),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, ctx.height * 0.36f, ctx.width - 36.0f * s, 32.0f * s, 1);
-    TextWrapped(ctx.target, ctx.dwrite, artist, NativeWidgetTextSize(15.0f, s, 12.0f, 22.0f),
-                DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 18.0f * s, ctx.height - 36.0f * s, artistMaxW, 22.0f * s, 1);
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), left, 14.0f * s, ctx.width - 36.0f * s, 20.0f * s);
+    // Album art placeholder circle on the left with a music note glyph.
+    const float artR = (std::min)(22.0f * s, ctx.height * 0.17f);
+    const float artCx = left + artR;
+    const float artCy = ctx.height * 0.54f;
+    auto artFill = LinearBrush(ctx.target,
+        D2D1::Point2F(artCx - artR, artCy - artR), D2D1::Point2F(artCx + artR, artCy + artR),
+        {{{0.0f, D2D1::ColorF(0.55f, 0.40f, 1.0f, 0.92f)},
+          {0.55f, D2D1::ColorF(0.90f, 0.42f, 0.80f, 0.88f)},
+          {1.0f, D2D1::ColorF(0.35f, 0.55f, 1.0f, 0.90f)}}});
+    if (artFill) Circle(ctx.target, artFill.Get(), artCx, artCy, artR);
+    auto artRing = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.28f);
+    ctx.target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(artCx, artCy), artR, artR), artRing.Get(), (std::max)(1.0f, 1.2f * s));
+    auto note = Brush(ctx.target, 1.0f, 1.0f, 1.0f, 0.95f);
+    const float noteR = artR * 0.22f;
+    Circle(ctx.target, note.Get(), artCx - artR * 0.22f, artCy + artR * 0.24f, noteR);
+    ctx.target->DrawLine(D2D1::Point2F(artCx - artR * 0.22f + noteR, artCy + artR * 0.24f),
+                         D2D1::Point2F(artCx - artR * 0.22f + noteR, artCy - artR * 0.42f), note.Get(), (std::max)(1.2f, 1.8f * s));
+    ctx.target->DrawLine(D2D1::Point2F(artCx - artR * 0.22f + noteR, artCy - artR * 0.42f),
+                         D2D1::Point2F(artCx + artR * 0.18f, artCy - artR * 0.30f), note.Get(), (std::max)(1.2f, 1.8f * s));
+    const float textLeft = artCx + artR + 12.0f * s;
+    const float controlsLeft = controls.visible ? (controls.prev.cx - controls.prev.radius - 10.0f * s) : right;
+    const float textMaxW = (std::max)(40.0f * s, controlsLeft - textLeft);
+    const float titleTop = ctx.height * 0.24f;
+    TextWrapped(ctx.target, ctx.dwrite, title, NativeWidgetTextSize(20.0f, s, 15.0f, 30.0f),
+                DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), textLeft, titleTop, textMaxW, 30.0f * s, 1);
+    TextWrapped(ctx.target, ctx.dwrite, artist, NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
+                DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), textLeft, titleTop + 32.0f * s, textMaxW, 22.0f * s, 1);
+    // Progress track above the controls.
+    const float barTop = ctx.height - 28.0f * s;
+    const float barRight = controls.visible ? controlsLeft : right;
+    auto barTrack = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.18f);
+    auto barFill = Brush(ctx.target, 0.86f, 0.74f, 1.0f, 0.95f);
+    if (barRight - left > 24.0f * s) {
+        RoundRect(ctx.target, barTrack.Get(), nullptr, D2D1::RectF(left, barTop, barRight, barTop + 4.0f * s), 2.0f * s);
+        const float progress = (ctx.music && ctx.music->playing) ? 0.36f : 0.0f;
+        if (progress > 0.01f) {
+            RoundRect(ctx.target, barFill.Get(), nullptr, D2D1::RectF(left, barTop, left + (barRight - left) * progress, barTop + 4.0f * s), 2.0f * s);
+        }
+    }
     if (controls.visible) {
         auto btnFill = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.14f);
         auto btnPrimaryFill = Brush(ctx.target, 0.98f, 0.96f, 1.0f, 0.24f);
@@ -1168,36 +1265,84 @@ void PaintStockQuote(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::StockQuote, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::StockQuote, ctx.width, ctx.height);
     DrawGlassCardBase(ctx,
-        D2D1::ColorF(0.10f, 0.18f, 0.16f, 0.96f),
-        D2D1::ColorF(0.14f, 0.32f, 0.24f, 0.94f),
-        D2D1::ColorF(0.05f, 0.12f, 0.10f, 0.97f), radius, s);
+        D2D1::ColorF(0.08f, 0.18f, 0.16f, 0.97f),
+        D2D1::ColorF(0.12f, 0.34f, 0.26f, 0.95f),
+        D2D1::ColorF(0.04f, 0.12f, 0.10f, 0.98f), radius, s);
+    auto glow = RadialBrush(ctx.target, D2D1::Point2F(ctx.width * 0.80f, ctx.height * 0.20f), ctx.width * 0.34f, ctx.height * 0.40f,
+                            D2D1::ColorF(0.30f, 1.0f, 0.74f, 0.22f), D2D1::ColorF(0.1f, 0.7f, 0.5f, 0.0f));
+    if (glow) ctx.target->FillRectangle(D2D1::RectF(1, 1, ctx.width - 1, ctx.height - 1), glow.Get());
     auto white = Brush(ctx.target, 0.96f, 1.0f, 0.96f, 0.98f);
-    auto muted = Brush(ctx.target, 0.74f, 0.90f, 0.80f, 0.84f);
+    auto muted = Brush(ctx.target, 0.74f, 0.90f, 0.80f, 0.86f);
+    const float left = 18.0f * s;
+    const float right = ctx.width - 18.0f * s;
     const wchar_t* name = ctx.stock && !ctx.stock->name.empty() ? ctx.stock->name.c_str() : L"股票行情";
     const wchar_t* price = ctx.stock && !ctx.stock->price.empty() ? ctx.stock->price.c_str() : L"--";
     std::wstring change = ctx.stock ? ctx.stock->changePercent : L"";
     if (!change.empty()) change += L"%";
     else change = ctx.stock ? ctx.stock->status : L"行情暂时读不到";
-    Text(ctx.target, ctx.dwrite, name, NativeWidgetTextSize(16.0f, s, 13.0f, 24.0f),
-         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), 18.0f * s, 16.0f * s, ctx.width - 36.0f * s, 24.0f * s);
+    Text(ctx.target, ctx.dwrite, name, NativeWidgetTextSize(14.0f, s, 12.0f, 22.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, muted.Get(), left, 14.0f * s, ctx.width - 36.0f * s, 22.0f * s);
     Text(ctx.target, ctx.dwrite, price, NativeWidgetTextSize(36.0f, s, 24.0f, 52.0f),
-         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, ctx.height * 0.36f, ctx.width - 36.0f * s, 44.0f * s);
-    Text(ctx.target, ctx.dwrite, change, NativeWidgetTextSize(15.0f, s, 12.0f, 22.0f),
-         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), 18.0f * s, ctx.height - 36.0f * s, ctx.width - 36.0f * s, 22.0f * s);
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), left, ctx.height * 0.26f, ctx.width - 36.0f * s, 44.0f * s);
+    Text(ctx.target, ctx.dwrite, change, NativeWidgetTextSize(14.0f, s, 12.0f, 22.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), left, ctx.height - 32.0f * s, ctx.width - 36.0f * s, 22.0f * s);
+    // Decorative sparkline in the lower half.
+    const float lineTop = ctx.height * 0.56f;
+    const float lineBottom = ctx.height - 44.0f * s;
+    if (lineBottom > lineTop + 8.0f * s && right - left > 40.0f * s) {
+        const float points[9] = {0.18f, 0.42f, 0.30f, 0.58f, 0.46f, 0.66f, 0.52f, 0.74f, 0.62f};
+        auto lineBrush = Brush(ctx.target, 0.52f, 0.95f, 0.72f, 0.85f);
+        for (int i = 0; i < 8; ++i) {
+            const float x0 = left + (right - left) * static_cast<float>(i) / 8.0f;
+            const float x1 = left + (right - left) * static_cast<float>(i + 1) / 8.0f;
+            const float y0 = lineBottom - (lineBottom - lineTop) * points[i];
+            const float y1 = lineBottom - (lineBottom - lineTop) * points[i + 1];
+            ctx.target->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), lineBrush.Get(), (std::max)(1.2f, 1.8f * s));
+        }
+        auto dot = Brush(ctx.target, 0.6f, 1.0f, 0.8f, 0.95f);
+        Circle(ctx.target, dot.Get(), right, lineBottom - (lineBottom - lineTop) * points[8], (std::max)(2.2f, 3.0f * s));
+    }
 }
 
 void PaintWebPanel(const NativeWidgetPaintContext& ctx) {
     const float s = NativeWidgetCardScale(NativeWidgetPreset::WebPanel, ctx.width, ctx.height);
     const float radius = NativeWidgetCardRadius(NativeWidgetPreset::WebPanel, ctx.width, ctx.height);
     DrawGlassCardBase(ctx,
-        D2D1::ColorF(0.08f, 0.12f, 0.20f, 0.96f),
-        D2D1::ColorF(0.12f, 0.20f, 0.34f, 0.94f),
-        D2D1::ColorF(0.04f, 0.08f, 0.14f, 0.97f), radius, s);
+        D2D1::ColorF(0.08f, 0.13f, 0.24f, 0.97f),
+        D2D1::ColorF(0.12f, 0.22f, 0.38f, 0.95f),
+        D2D1::ColorF(0.04f, 0.08f, 0.16f, 0.98f), radius, s);
+    auto glow = RadialBrush(ctx.target, D2D1::Point2F(ctx.width * 0.78f, ctx.height * 0.20f), ctx.width * 0.36f, ctx.height * 0.42f,
+                            D2D1::ColorF(0.35f, 0.70f, 1.0f, 0.24f), D2D1::ColorF(0.2f, 0.4f, 0.9f, 0.0f));
+    if (glow) ctx.target->FillRectangle(D2D1::RectF(1, 1, ctx.width - 1, ctx.height - 1), glow.Get());
+    const float left = 18.0f * s;
+    const float right = ctx.width - 18.0f * s;
+    // Browser chrome mockup: three window dots + address pill.
+    auto chrome = Brush(ctx.target, 0.98f, 0.99f, 1.0f, 0.10f);
+    RoundRect(ctx.target, chrome.Get(), nullptr, D2D1::RectF(left, 14.0f * s, right, 38.0f * s), 10.0f * s);
+    auto dotRed = Brush(ctx.target, 1.0f, 0.45f, 0.45f, 0.85f);
+    auto dotYellow = Brush(ctx.target, 1.0f, 0.80f, 0.35f, 0.85f);
+    auto dotGreen = Brush(ctx.target, 0.35f, 0.90f, 0.55f, 0.85f);
+    Circle(ctx.target, dotRed.Get(), left + 12.0f * s, 26.0f * s, 3.2f * s);
+    Circle(ctx.target, dotYellow.Get(), left + 22.0f * s, 26.0f * s, 3.2f * s);
+    Circle(ctx.target, dotGreen.Get(), left + 32.0f * s, 26.0f * s, 3.2f * s);
+    auto addr = Brush(ctx.target, 0.98f, 0.99f, 1.0f, 0.14f);
+    RoundRect(ctx.target, addr.Get(), nullptr, D2D1::RectF(left + 44.0f * s, 20.0f * s, right - 8.0f * s, 32.0f * s), 6.0f * s);
+    // Center globe icon + title + hint.
+    const float cx = ctx.width * 0.5f;
+    const float cy = ctx.height * 0.52f;
+    const float gr = (std::min)(18.0f * s, ctx.height * 0.14f);
+    auto ring = Brush(ctx.target, 0.78f, 0.90f, 1.0f, 0.80f);
+    ctx.target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), gr, gr), ring.Get(), (std::max)(1.2f, 1.6f * s));
+    ctx.target->DrawLine(D2D1::Point2F(cx - gr, cy), D2D1::Point2F(cx + gr, cy), ring.Get(), (std::max)(1.0f, 1.3f * s));
+    ctx.target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), gr * 0.45f, gr), ring.Get(), (std::max)(1.0f, 1.3f * s));
     auto white = Brush(ctx.target, 0.94f, 0.97f, 1.0f, 0.96f);
-    Text(ctx.target, ctx.dwrite, L"网页", NativeWidgetTextSize(18.0f, s, 14.0f, 28.0f),
-         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), 18.0f * s, 18.0f * s, ctx.width - 36.0f * s, 28.0f * s);
-    Text(ctx.target, ctx.dwrite, L"WebView2 会盖在这张卡片上", NativeWidgetTextSize(14.0f, s, 12.0f, 20.0f),
-         DWRITE_FONT_WEIGHT_NORMAL, white.Get(), 18.0f * s, ctx.height * 0.42f, ctx.width - 36.0f * s, 24.0f * s);
+    auto muted = Brush(ctx.target, 0.74f, 0.84f, 0.96f, 0.86f);
+    Text(ctx.target, ctx.dwrite, L"网页组件", NativeWidgetTextSize(17.0f, s, 13.0f, 26.0f),
+         DWRITE_FONT_WEIGHT_SEMI_BOLD, white.Get(), left, cy + gr + 10.0f * s, ctx.width - 36.0f * s, 24.0f * s,
+         DWRITE_TEXT_ALIGNMENT_CENTER);
+    Text(ctx.target, ctx.dwrite, L"在设置中选择要显示的网页", NativeWidgetTextSize(12.5f, s, 11.0f, 18.0f),
+         DWRITE_FONT_WEIGHT_NORMAL, muted.Get(), left, cy + gr + 34.0f * s, ctx.width - 36.0f * s, 18.0f * s,
+         DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
 void PaintVideoPanel(const NativeWidgetPaintContext& ctx) {

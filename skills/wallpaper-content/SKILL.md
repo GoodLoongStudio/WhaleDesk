@@ -188,6 +188,15 @@ scene.json 的 components[].kind 有 10 种,选型前先看这一张:
 【资源】
 - 沙箱资源上限:图片 ≤ 25 MiB,视频 ≤ 250 MiB。
 - 纹理与资产优先复用,不为细节重复打包同一资源。
+
+【预览图(必须)】
+- 每个 .wdwall 都必须在包根提供 preview.png,并在 manifest.json 写 "preview": "preview.png"。
+- 规格: 1280×720 或 640×360 (16:9),展示真实构图主体;主体放在中央安全区(四周 ≥5% 边距),
+  不加 UI 边框/水印,不留大片空白;不要用通用星云/纯色渐变占位。
+- 流程: validate → `WhaleDesK.exe --render-preview "<pkg>" --out "<dir>" --times 0,0.4,1.2 --width 640 --height 360`
+  渲染真实帧 → 用视觉能力检查(无裁切 / 无空白帧 / 无拉伸) → 有问题改 scene.json 重渲染 →
+  把最佳帧复制为 preview.png 并写回 manifest.json(或 `python3 scripts/install_package.py "<pkg>" --preview-dir "<dir>" --write-preview`)。
+- 完整规范见 whaledesk-creator 的 references/preview-and-cover.md。
 ```
 
 ## 反面提示词

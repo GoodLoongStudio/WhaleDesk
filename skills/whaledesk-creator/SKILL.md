@@ -21,6 +21,7 @@ Pick **one** format based on what the user wants:
 
 1. **Read only the reference you need** (progressive disclosure):
    - Always follow `references/package-contract.md` for `.wdwall` / `.wdwidget` ZIP packages & JSON schemas (legacy `.mdwall` / `.mdwidget` folders also remain compatible).
+   - **Before delivering any package, follow `references/preview-and-cover.md`**: every `.wdwall` and `.wdwidget` must ship a designed `preview.png` cover (wallpaper 16:9, widget 16:10) that was rendered and visually inspected — never a plain gradient placeholder or clipped mockup.
    - For high-craft art direction, cover generation, and Wallpaper-Engine-grade composition recipes: read `references/recipes-and-craft.md`.
    - For rich visuals, 2.5D/Puppet/Particles/PostFX/3D/Video/HLSL/Audio: read `references/visual-capabilities.md`.
    - For desktop widgets & live system data: read `references/widgets-and-data.md`.
@@ -33,13 +34,15 @@ Pick **one** format based on what the user wants:
    - `templates/wallpaper-webgl-shader/` — 100% offline WebGL2 volumetric nebula + WE audio/parameter bridge + idle fallback
    - `templates/widget-data-card/` — `.mdwidget` card with `clock.read` / `music.read` (also supports `weather.read` / `tasks.read` / `stock.read`)
    - `templates/widget-system-telemetry/` — resizable `.wdwidget` card with `system.read` (CPU / RAM / network / uptime)
-3. **Generate real visual assets + a crisp `preview.png` cover**:
-   - Use your image-generation tool or a Python script (Pillow / numpy / procedural SVG-to-PNG / procedural `.obj` generator) to create crisp local assets inside the package's media subfolder, plus a `1280×720` or `640×360` cover image referenced via `"preview": "preview.png"` in `manifest.json`.
+3. **Generate real visual assets + a crisp `preview.png` cover (wallpapers AND widgets)**:
+   - Use your image-generation tool or a Python script (Pillow / numpy / procedural SVG-to-PNG / procedural `.obj` generator) to create crisp local assets inside the package's media subfolder.
+   - **Cover is mandatory for both kinds** (see `references/preview-and-cover.md`): wallpaper `.wdwall` → `preview.png` at `1280×720` or `640×360` (16:9); widget `.wdwidget` → `preview.png` at `640×400` or `800×500` (16:10), widget card centered on a soft desktop-like backdrop with ≥32px margins, rounded corners, shadow, and real content — no clipped text or placeholder copy.
+   - Set `"preview": "preview.png"` in `manifest.json`; never ship a plain single-color/nebula gradient placeholder.
    - Keep images `<= 25 MiB`, videos `<= 250 MiB`, custom HLSL `<= 256 KiB`.
-4. **Validate, pack, and optionally preview in one step**:
-   - **Recommended all-in-one helper** (validates, packs into `.wdwall`/`.wdwidget`, and optionally runs native `WhaleDesK.exe --validate-package` + `--render-preview`; never applies without `--apply`):
+4. **Validate, pack, render preview frames, and visually inspect** (render → inspect → iterate → ship):
+   - **Recommended all-in-one helper** (validates, packs into `.wdwall`/`.wdwidget`, and optionally runs native `WhaleDesK.exe --validate-package` + `--render-preview` (and `--write-preview` copies the rendered frame to `preview.png` and updates `manifest.json`); never applies without `--apply`):
      ```bash
-     python3 scripts/install_package.py "<package-dir>" --preview-dir "<preview-dir>"
+     python3 scripts/install_package.py "<package-dir>" --preview-dir "<preview-dir>" --write-preview
      ```
    - **Or run the cross-platform offline precheck + ZIP packager separately** (works on Windows/macOS/Linux):
      ```bash
@@ -50,6 +53,8 @@ Pick **one** format based on what the user wants:
      ```powershell
      WhaleDesK.exe --validate-package "<name>.wdwall"
      WhaleDesK.exe --render-preview "<name>.wdwall" --out "<preview-dir>" --times 0,0.4,1.2 --width 640 --height 360
+     # Widget packages: use 16:10 so the frame matches the card
+     WhaleDesK.exe --render-preview "<name>.wdwidget" --out "<preview-dir>" --times 0,0.4 --width 640 --height 400
      # Optional native ZIP pack from directory:
      WhaleDesK.exe --pack-package "<package-dir>" --out "<name>.wdwall"
      ```

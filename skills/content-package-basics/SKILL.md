@@ -26,7 +26,9 @@ description: WhaleDesK 内容包契约底座。生成任何 .wdwall 壁纸包或
 - runtime 只能是 scene 或 web。
 - entry:scene 时为 scene.json。
 - parameters:可选,指向 parameters.json。
-- preview:可选,指向包内预览图。
+- preview:必须提供,指向包内预览图 preview.png(壁纸 16:9: 1280×720 或 640×360;组件 16:10: 640×400 或 800×500)。
+  缺失、纯色/通用渐变占位或文字被裁切的封面会让壁纸库/控制中心卡片很难看,不得交付。
+  流程与质量清单见 whaledesk-creator 的 references/preview-and-cover.md。
 - author / version / name 如实填写,version 用语义化版本(如 1.0.0)。
 - capabilities:只声明内容真正需要的数据能力。数据能力闭集是六个:clock.read(配 time.* 数据)、
   weather.read(配 weather.* 数据)、tasks.read(配 tasks.* 数据)、music.read(配 music.* 数据)、

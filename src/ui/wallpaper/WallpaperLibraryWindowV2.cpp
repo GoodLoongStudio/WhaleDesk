@@ -800,6 +800,29 @@ std::wstring ReadActiveWallpaperSource() {
     return LowerCopy(buf);
 }
 
+fs::path ResolveContentWidgetPreview(const DesktopWidget& widget) {
+    if (widget.kind != DesktopWidgetKind::Content) return {};
+    content::ResolvedWidgetContent resolved;
+    if (!content::WhaleWidgetContentCatalog::Resolve(widget.source.wstring(), &resolved, nullptr)) return {};
+    std::error_code ec;
+    content::WhaleContentPackageManifest manifest;
+    if (content::WhaleContentPackage::Validate(resolved.packageRoot, &manifest, nullptr) &&
+        !manifest.preview.empty()) {
+        fs::path preview;
+        if (content::WhaleContentPackage::ResolvePackagePath(resolved.packageRoot, manifest.preview, &preview, nullptr) &&
+            fs::is_regular_file(preview, ec)) {
+            return preview;
+        }
+        ec.clear();
+    }
+    for (const wchar_t* candidate : {L"preview.png", L"preview.jpg", L"preview.webp", L"cover.png", L"cover.jpg"}) {
+        const fs::path path = resolved.packageRoot / candidate;
+        if (fs::is_regular_file(path, ec)) return path;
+        ec.clear();
+    }
+    return {};
+}
+
 } // namespace
 
 std::wstring WallpaperLibraryWindow::Impl::BuildWidgetThumbUrl(const DesktopWidget& widget) {
@@ -809,11 +832,16 @@ std::wstring WallpaperLibraryWindow::Impl::BuildWidgetThumbUrl(const DesktopWidg
     }
     auto* wic = wallpaperPreviewWic.Get();
     if (!wic) return {};
+    // Packages that ship a designed preview.png use it directly for the card.
+    if (const fs::path packagePreview = ResolveContentWidgetPreview(widget); !packagePreview.empty()) {
+        const std::wstring thumb = BuildCachedImageThumbUrl(wic, packagePreview);
+        if (!thumb.empty()) return thumb;
+    }
     const fs::path cacheDir = paths::EnsureDirectory(paths::StateRoot() / L"ThumbCache");
     if (cacheDir.empty()) return {};
 
-    constexpr int kW = 320;
-    constexpr int kH = 200;
+    constexpr int kW = 640;
+    constexpr int kH = 400;
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bi.bmiHeader.biWidth = kW;
@@ -831,7 +859,29 @@ std::wstring WallpaperLibraryWindow::Impl::BuildWidgetThumbUrl(const DesktopWidg
     }
     HGDIOBJ oldBmp = SelectObject(memDc, bmp);
     RECT rect{0, 0, kW, kH};
-    FillSolid(memDc, rect, RGB(17, 24, 39));
+    // Designed showcase backdrop: deep indigo gradient + soft accent glow + vignette.
+    auto* backdrop = static_cast<std::uint8_t*>(bits);
+    for (int y = 0; y < kH; ++y) {
+        const float ny = static_cast<float>(y) / static_cast<float>(kH - 1);
+        for (int x = 0; x < kW; ++x) {
+            const float nx = static_cast<float>(x) / static_cast<float>(kW - 1);
+            float r = 0.094f + (0.039f - 0.094f) * ny;
+            float g = 0.145f + (0.071f - 0.145f) * ny;
+            float b = 0.255f + (0.125f - 0.255f) * ny;
+            const float dx = (nx - 0.78f) * 1.35f;
+            const float dy = ny - 0.18f;
+            const float glow = std::exp(-(dx * dx + dy * dy) * 3.6f) * 0.34f;
+            r += 0.16f * glow; g += 0.44f * glow; b += 1.0f * glow;
+            const float vx = (nx - 0.5f) * 2.0f, vy = (ny - 0.5f) * 2.0f;
+            const float vig = 1.0f - 0.20f * (vx * vx + vy * vy);
+            r *= vig; g *= vig; b *= vig;
+            auto* p = backdrop + (static_cast<std::size_t>(y) * kW + static_cast<std::size_t>(x)) * 4u;
+            p[0] = static_cast<std::uint8_t>(std::clamp(b, 0.0f, 1.0f) * 255.0f);
+            p[1] = static_cast<std::uint8_t>(std::clamp(g, 0.0f, 1.0f) * 255.0f);
+            p[2] = static_cast<std::uint8_t>(std::clamp(r, 0.0f, 1.0f) * 255.0f);
+            p[3] = 255;
+        }
+    }
 
     bool ok = false;
     if (widget.kind == DesktopWidgetKind::Content) {

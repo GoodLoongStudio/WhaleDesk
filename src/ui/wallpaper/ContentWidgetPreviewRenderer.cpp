@@ -265,10 +265,23 @@ struct ContentWidgetPreviewRenderer::Impl {
         }
         if (!PublishHostData(*cached->renderer, settings.definition, error)) return false;
 
+        // Lay out at the widget's desktop design size, then scale the whole scene into
+        // the fitted preview rect — text keeps its intended proportions instead of
+        // overflowing when the preview is much smaller than the real desktop card.
+        const float screenW = static_cast<float>(std::max(1, GetSystemMetrics(SM_CXSCREEN)));
+        const float screenH = static_cast<float>(std::max(1, GetSystemMetrics(SM_CYSCREEN)));
+        const float designW = std::max(1.0f, widget.width * screenW);
+        const float designH = std::max(1.0f, widget.height * screenH);
+        const float scaleX = static_cast<float>(std::max<LONG>(1, render.right - render.left)) / designW;
+        const float scaleY = static_cast<float>(std::max<LONG>(1, render.bottom - render.top)) / designH;
+        const float scale = std::max(0.01f, std::min(scaleX, scaleY));
+
         target->BeginDraw();
         target->Clear(D2D1::ColorF(0.973f, 0.980f, 0.992f, 1.0f));
+        target->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale));
         const bool rendered = cached->renderer->Draw(
-            static_cast<float>(GetTickCount64() / 1000.0), target->GetSize(), error);
+            static_cast<float>(GetTickCount64() / 1000.0), D2D1::SizeF(designW, designH), error);
+        target->SetTransform(D2D1::Matrix3x2F::Identity());
         const HRESULT end = target->EndDraw();
         if (end == D2DERR_RECREATE_TARGET) {
             Reset();

@@ -10,6 +10,8 @@
 #include "whaledesk/NativeWidgetSettingsDialog.h"
 #include "whaledesk/WhaleWebParameterDialog.h"
 #include "whaledesk/WidgetSettings.h"
+#include "whaledesk/WhaleWidgetContentCatalog.h"
+#include "whaledesk/WhaleContentPackage.h"
 #include "whaledesk/DesktopAiSettingsPage.h"
 #include "whaledesk/DesktopControlService.h"
 #include "whaledesk/WhaleContentArchive.h"
