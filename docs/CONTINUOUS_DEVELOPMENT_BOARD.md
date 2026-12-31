@@ -122,7 +122,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
 | AI-02 | ⬜ | 会话标题与历史管理 | 是 | 自动标题、最近排序、重命名/删除规则清晰，不误删当前上下文 |
 | AI-03 | 🟡 | Cancel / Retry 幂等 | 是 | 连续取消/重试不重复提交、不串会话、不留错误 Busy 状态。**Pi 侧已修：取消不再直接清忙位，「已请求取消但 worker 还没退」仍然是忙已成相位不变量**（见下）；L3 侧本来是对的，但两边的理由此前没人写下来。**2026-10-04 更正**：该提交信息里"17 道 node 契约门全通过"不准确 —— `preview-handoff-turn-guard.mjs` 当时是红的，它不在工作流跑的那 17 道里，所以没跑到；这道门当场逮到 AI-03 的一个二阶后果（取消中到达的桌面预览被放行、窗口为一个已放弃的请求弹出来），已改成钉不变式并修掉（13 处变异全红）。**真机仍未验：取消后马上重试会不会串话，要 Windows 上真发一轮** |
 | AI-04 | ⬜ | Agent 活动反馈 | 是 | 工具调用、等待模型、生成、校验阶段用户可理解 |
-| AI-05 | 🟡 | API profile 热切换语义 | 是 | 当前任务不静默换 Provider；下一轮明确使用新配置。**"不静默换"那一半已修，而且修的是两个真缺陷**：这段判定原本散在**五处**、四种写法、两种相反结论 —— 菜单那条拦住（`busy \|\| pi->Busy()`），拉开下拉那两条却用 `&& !busy` **放行**，而放行通向 `L3Agent::ReloadConfig()` 的 `Stop()` + `worker_.join()` + **`conversation_.clear()`**：用户在自己这一轮跑到一半时拉开下拉，这一轮被打断、会话上下文被清空，界面上一个字都不提。另一处是选择出口（`Select…ApiProfile`）—— `CBN_SELCHANGE` 在下拉**已经 visual 改过之后**才到，而"这个窗口自己忙"那一支**静默返回**，留下"下拉显示 B、agent 跑的是 A"。两处都已接回同一道闸门（`WhaleProfileSwitchGuard`，**31 项断言** + 反空洞自检 + **12 处变异全红**），三套硬编码文案收成一处。**"下一轮明确使用新配置"由调用链本身保证，且这条链是闭合的**：`SetProfileId` → `preferredProfileId_` → `ReloadConfig()` 写 `config_` → `RequestIdentity()`（L3Agent.cpp:786-792）读它 → `BuildAgentRequestUrl(RequestIdentity())`（:819）拼出真正要拨的 URL，而每轮派发时面板就把 `CurrentApiUrl` 写进 route 日志（ConversationPanelImpl.inc:987）。闸门确保这次刷新不落在轮次中途。**真机仍未验**：两处缺陷的实际观感、"用户选完新 profile 后下一轮真的走新端点"要 Windows 上真选一次 |
+| AI-05 | 🟡 | API profile 热切换语义 | 是 | 当前任务不静默换 Provider；下一轮明确使用新配置。**"不静默换"那一半已修，而且修的是两个真缺陷**：这段判定原本散在**五处**、四种写法、两种相反结论 —— 菜单那条拦住（`busy \|\| pi->Busy()`），拉开下拉那两条却用 `&& !busy` **放行**，而放行通向 `L3Agent::ReloadConfig()` 的 `Stop()` + `worker_.join()` + **`conversation_.clear()`**：用户在自己这一轮跑到一半时拉开下拉，这一轮被打断、会话上下文被清空，界面上一个字都不提。另一处是选择出口（`Select…ApiProfile`）—— `CBN_SELCHANGE` 在下拉**已经 visual 改过之后**才到，而"这个窗口自己忙"那一支**静默返回**，留下"下拉显示 B、agent 跑的是 A"。两处都已接回同一道闸门（`WhaleProfileSwitchGuard`，**31 项断言** + 反空洞自检 + **12 处变异全红**），三套硬编码文案收成一处。**"下一轮明确使用新配置"由调用链本身保证，且这条链是闭合的**：`SetProfileId` → `preferredProfileId_` → `ReloadConfig()` 写 `config_` → `RequestIdentity()`（L3Agent.cpp:786-792）读它 → `BuildAgentRequestUrl(RequestIdentity())`（:819）拼出真正要拨的 URL，而每轮派发时面板就把 `CurrentApiUrl` 写进 route 日志（ConversationPanelImpl.inc:1024）。闸门确保这次刷新不落在轮次中途。**真机仍未验**：两处缺陷的实际观感、"用户选完新 profile 后下一轮真的走新端点"要 Windows 上真选一次 |
 | AI-06 | 🟠 | 连接/鉴权/限流/模型错误分类 | 是 | 用户能知道改字段还是稍后重试，且任何错误不泄露 Key。分类与文案已提成 `WhaleAiFailureClassifier`（90 项断言）并接进聊天与连接测试；真机文案观感待签收 |
 | AI-07 | 🟠 | 附件/文件上下文 | 是 | 文件加入会话有明确范围、大小与隐私边界。数量/大小/类型/去重边界与"只发路径不含内容"的告知已落地（72 项断言）；本期不读取文件内容、不扩张能力；真机选文件与弹窗待签收 |
 | AI-08 | 🟠 | 对话长上下文压缩策略 | 是 | 长会话不会无限增长；摘要后继续问旧信息仍保持关键上下文。超窗轮次折成带内容的历史摘要（89 项断言、累积折叠有界、旧版会话文件兼容）；真机长会话观感与摘要质量待签收 |
@@ -948,7 +948,7 @@ S1 基础版稳定性收口期间采用以下投入参考；S1 后按专业能�
   用户只是晚一会儿看到新 profile；不该动却动了，一轮对话没了。
 - **windowBusy 不是纸上谈兵，它真的够得到**：`ShowConversationApiProfileMenu` 的触发点是
   `WM_LBUTTONDOWN` 里 `PointIn(state->apiProfileRect, point)` 这个**自定义命中区**
-  （ConversationPanelImpl.inc:1843），不是那个 combo 控件。busy 时
+  （ConversationPanelImpl.inc:1890），不是那个 combo 控件。busy 时
   `SetBusyVisual` 只禁用 `state.input` 与 `state.apiProfileCombo`，**这个命中区照旧
   能点** —— 轮次跑到一半时点 API 位置，走的就是 windowBusy 这一条，也正是原代码
   `busy || pi->Busy()` 拦的那一下。（两个 combo 路径 `CBN_DROPDOWN`/`CBN_SELCHANGE`
