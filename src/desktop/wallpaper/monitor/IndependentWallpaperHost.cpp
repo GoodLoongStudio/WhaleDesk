@@ -2,6 +2,7 @@
 #include "whaledesk/AnimatedImageSequence.h"
 #include "whaledesk/LayeredSceneRenderer.h"
 #include "whaledesk/WhaleContentPackage.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleInputBusPublisher.h"
 #include "whaledesk/WhaleSceneD2DRenderer.h"
 #include "whaledesk/WhaleSceneD3D11Renderer.h"
@@ -60,12 +61,20 @@ D2D1_RENDER_TARGET_PROPERTIES PixelRenderTargetProperties() {
 fs::path CanonicalScenePackageRoot(const fs::path& source) {
     if (source.empty()) return {};
     std::error_code ec;
-    if (fs::is_directory(source, ec) && _wcsicmp(source.extension().c_str(), L".mdwall") == 0)
+    // Content packages are installed as directories named <id>.wdwall or <id>.mdwall
+    // (and legacy unpacked .mdwall folders); accept both extensions.
+    if (fs::is_directory(source, ec) &&
+        content::WhaleContentArchive::IsWallpaperExtension(source.extension().wstring()))
         return source;
     ec.clear();
     if (fs::is_regular_file(source, ec)) {
-        const auto parent = source.parent_path();
-        if (_wcsicmp(parent.extension().c_str(), L".mdwall") == 0) return parent;
+        fs::path current = source.parent_path();
+        while (!current.empty()) {
+            if (content::WhaleContentArchive::IsWallpaperExtension(current.extension().wstring())) return current;
+            const fs::path parent = current.parent_path();
+            if (parent == current) break;
+            current = parent;
+        }
     }
     return {};
 }

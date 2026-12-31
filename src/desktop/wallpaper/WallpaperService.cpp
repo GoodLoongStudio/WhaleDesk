@@ -4,6 +4,7 @@
 #include "whaledesk/WhaleContentDefinitionLoader.h"
 #include "whaledesk/WhaleContentPackage.h"
 #include "whaledesk/WhaleContentPackageManager.h"
+#include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/UnicodeProfileFile.h"
 
@@ -113,13 +114,14 @@ fs::path CanonicalScenePackageRoot(const wallpaper::WallpaperLibraryItem& item) 
     std::error_code ec;
     const fs::path normalized = fs::absolute(source, ec).lexically_normal();
     if (ec) return {};
-    if (fs::is_directory(normalized, ec) && _wcsicmp(normalized.extension().c_str(), L".mdwall") == 0)
+    if (fs::is_directory(normalized, ec) &&
+        content::WhaleContentArchive::IsWallpaperExtension(normalized.extension().wstring()))
         return normalized;
     ec.clear();
     if (fs::is_regular_file(normalized, ec)) {
         fs::path current = normalized.parent_path();
         while (!current.empty()) {
-            if (_wcsicmp(current.extension().c_str(), L".mdwall") == 0) return current;
+            if (content::WhaleContentArchive::IsWallpaperExtension(current.extension().wstring())) return current;
             const fs::path parent = current.parent_path();
             if (parent == current) break;
             current = parent;
