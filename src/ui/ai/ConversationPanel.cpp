@@ -7,9 +7,11 @@
 #include "whaledesk/GeneratedDesktopPreview.h"
 #include "ConversationPanelCompileCompat.h"
 #include <commctrl.h>
+#include <commdlg.h>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
+#include <wincodec.h>
 #include <windowsx.h>
 #include <wrl/client.h>
 #include <cmath>

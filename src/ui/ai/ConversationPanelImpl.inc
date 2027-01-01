@@ -101,6 +101,7 @@ struct ConversationState {
     std::wstring inputCue{L"输入消息…"};
     std::vector<api_runtime_profile::RuntimeProfile> apiProfiles;
     HBRUSH inputBrush{};
+    bool inputBrushDark{};
     HFONT titleFont{};
     HFONT bodyFont{};
     HFONT bodyBoldFont{};
@@ -139,6 +140,7 @@ struct ConversationState {
     RECT pinRect{};
     RECT historyRect{};
     RECT moreRect{};
+    RECT avatarRect{};
     RECT apiProfileRect{};
     RECT confirmRect{};
     RECT cancelRect{};
@@ -252,6 +254,65 @@ fs::path ConversationScopeRoot(ConversationPanelMode mode) {
     return stateRoot.empty()
         ? fs::path{}
         : stateRoot / L"Conversations" / ConversationScopeFolder(mode);
+}
+
+fs::path ConversationAvatarsRoot() {
+    const fs::path stateRoot = whaledesk::paths::StateRoot();
+    return stateRoot.empty()
+        ? fs::path{}
+        : stateRoot / L"Conversation" / L"Avatars";
+}
+
+const wchar_t* const kConversationAvatarExtensions[] = {L"png", L"jpg", L"jpeg", L"bmp", L"gif"};
+
+std::wstring FindConversationAvatarFile(bool user) {
+    const fs::path root = ConversationAvatarsRoot();
+    if (root.empty()) return {};
+    const std::wstring stem = user ? L"user" : L"ai";
+    for (const wchar_t* ext : kConversationAvatarExtensions) {
+        const fs::path candidate = root / (stem + L"." + ext);
+        std::error_code ec;
+        if (fs::is_regular_file(candidate, ec)) return candidate.wstring();
+    }
+    return {};
+}
+
+void DeleteConversationAvatarFiles(bool user) {
+    const fs::path root = ConversationAvatarsRoot();
+    if (root.empty()) return;
+    const std::wstring stem = user ? L"user" : L"ai";
+    for (const wchar_t* ext : kConversationAvatarExtensions) {
+        std::error_code ec;
+        fs::remove(root / (stem + L"." + ext), ec);
+    }
+}
+
+bool SaveConversationAvatarFile(bool user, const std::wstring& source, std::wstring* error) {
+    const fs::path root = ConversationAvatarsRoot();
+    if (root.empty()) {
+        if (error) *error = L"无法定位头像存储目录。";
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    if (!fs::is_directory(root, ec)) {
+        if (error) *error = L"无法创建头像存储目录。";
+        return false;
+    }
+    std::wstring ext = Lower(fs::path(source).extension().wstring());
+    if (!ext.empty() && ext[0] == L'.') ext.erase(ext.begin());
+    if (ext == L"jpeg" || ext == L"jpg") ext = L"jpg";
+    else if (ext == L"bmp") ext = L"bmp";
+    else if (ext == L"gif") ext = L"gif";
+    else ext = L"png";
+    const fs::path target = root / ((std::wstring(user ? L"user" : L"ai") + L".") + ext);
+    DeleteConversationAvatarFiles(user);
+    fs::copy_file(fs::path(source), target, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        if (error) *error = L"保存头像失败：" + Utf8ToWide(ec.message());
+        return false;
+    }
+    return true;
 }
 
 bool ValidConversationId(std::wstring_view id) {
@@ -1240,12 +1301,13 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
 }
 
 int EntryHeight(HDC dc, ConversationState& state, const ChatEntry& entry, int viewportWidth) {
-    if (entry.kind == EntryKind::System) return Px(state, 40);
-    const int avatar = Px(state, 34);
-    const int maxBubble = std::max(Px(state, 180), viewportWidth * 72 / 100);
-    const int textWidth = maxBubble - Px(state, 32);
+    if (entry.kind == EntryKind::System) return Px(state, 34);
+    const int avatar = Px(state, 36);
+    const int maxBubble = std::max(Px(state, 180), viewportWidth * 74 / 100);
+    const int textWidth = maxBubble - Px(state, 28);
     const int textHeight = MeasureTextHeight(dc, state.bodyFont, entry.text.empty() ? L"正在思考..." : entry.text, textWidth);
-    int height = std::max(avatar + Px(state, 12), textHeight + Px(state, 44));
+    // Bubble content + the compact timestamp row under the bubble.
+    int height = std::max(avatar, textHeight + Px(state, 24)) + Px(state, 22);
     height += ArtifactStackHeight(state, entry);
     height += AttachmentStackHeight(state, entry);
     return height;
@@ -1350,44 +1412,44 @@ void DrawTimeline(HDC dc, ConversationState& state, const RECT& viewport) {
     HRGN clip = CreateRectRgn(viewport.left, viewport.top, viewport.right, viewport.bottom);
     SelectClipRgn(dc, clip);
     int y = viewport.top + Px(state, 8) - state.scrollOffset;
-    const int avatar = Px(state, 30);
+    const int avatar = Px(state, 36);
     const int gap = Px(state, 14);
-    const int maxBubble = std::max(Px(state, 180), viewportWidth * 72 / 100);
+    const int maxBubble = std::max(Px(state, 180), viewportWidth * 74 / 100);
 
     for (const auto& entry : state.entries) {
         const int rowH = EntryHeight(dc, state, entry, viewportWidth);
         if (entry.kind == EntryKind::System) {
             RECT note{viewport.left + Px(state, 28), y + Px(state, 4), viewport.right - Px(state, 28), y + rowH - Px(state, 4)};
-            FillRounded(dc, note, Px(state, 13), RGB(232, 244, 235));
+            FillRounded(dc, note, Px(state, 13), RGB(232, 238, 246));
             RECT text = note;
-            InflateRect(&text, -Px(state, 14), -Px(state, 9));
-            DrawWrapped(dc, state.smallFont, RGB(76, 104, 84), entry.text, text, DT_VCENTER);
+            InflateRect(&text, -Px(state, 14), -Px(state, 6));
+            DrawWrapped(dc, state.smallFont, RGB(112, 124, 142), entry.text, text, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             y += rowH + gap;
             continue;
         }
 
         const bool user = entry.kind == EntryKind::User;
         const std::wstring display = entry.text.empty() ? L"正在思考…" : entry.text;
-        const int textW = maxBubble - Px(state, 32);
+        const int textW = maxBubble - Px(state, 28);
         const int textH = MeasureTextHeight(dc, state.bodyFont, display, textW);
-        const int bubbleH = textH + Px(state, 34);
-        const int bubbleW = std::min(maxBubble, std::max(Px(state, 150), textW));
+        const int bubbleH = std::max(avatar, textH + Px(state, 24));
+        const int bubbleW = std::min(maxBubble, std::max(Px(state, 120), textW));
         const int avatarX = user ? viewport.right - avatar / 2 : viewport.left + avatar / 2;
         const int bubbleLeft = user ? viewport.right - avatar - Px(state, 10) - bubbleW : viewport.left + avatar + Px(state, 10);
         RECT shadow{bubbleLeft + Px(state, 1), y + Px(state, 2), bubbleLeft + bubbleW + Px(state, 1), y + bubbleH + Px(state, 2)};
-        FillRounded(dc, shadow, Px(state, 18), RGB(216, 223, 234));
+        FillRounded(dc, shadow, Px(state, 16), RGB(216, 223, 234));
         RECT bubble{bubbleLeft, y, bubbleLeft + bubbleW, y + bubbleH};
-        FillRounded(dc, bubble, Px(state, 18), user ? RGB(24, 144, 255) : RGB(255, 255, 255));
-        StrokeRounded(dc, bubble, Px(state, 18), user ? RGB(24, 144, 255) : RGB(228, 233, 241));
-        DrawAvatar(dc, avatarX, y + avatar / 2 + Px(state, 2), avatar / 2, user);
+        FillRounded(dc, bubble, Px(state, 16), user ? RGB(24, 144, 255) : RGB(255, 255, 255));
+        StrokeRounded(dc, bubble, Px(state, 16), user ? RGB(24, 144, 255) : RGB(228, 233, 241));
+        DrawAvatar(dc, avatarX, y + avatar / 2, avatar / 2, user);
 
-        RECT textRect{bubble.left + Px(state, 16), bubble.top + Px(state, 12), bubble.right - Px(state, 16), bubble.bottom - Px(state, 20)};
+        RECT textRect{bubble.left + Px(state, 14), bubble.top + Px(state, 11), bubble.right - Px(state, 14), bubble.bottom - Px(state, 11)};
         DrawWrapped(dc, state.bodyFont, user ? RGB(255, 255, 255) : RGB(31, 35, 41), display, textRect);
-        RECT timeRect{bubble.left + Px(state, 16), bubble.bottom - Px(state, 18), bubble.right - Px(state, 12), bubble.bottom - Px(state, 4)};
+        RECT timeRect{bubble.left + Px(state, 2), bubble.bottom + Px(state, 3), bubble.right - Px(state, 2), bubble.bottom + Px(state, 20)};
         HGDIOBJ old = SelectObject(dc, state.smallFont);
-        SetTextColor(dc, user ? RGB(224, 242, 255) : RGB(154, 165, 180));
+        SetTextColor(dc, RGB(154, 165, 180));
         SetBkMode(dc, TRANSPARENT);
-        DrawTextW(dc, entry.time.c_str(), -1, &timeRect, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(dc, entry.time.c_str(), -1, &timeRect, (user ? DT_RIGHT : DT_LEFT) | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, old);
         y += rowH + gap;
     }
@@ -1441,9 +1503,10 @@ void PaintConversation(ConversationState& state, HDC target) {
     SelectObject(dc, oldPen);
     DeleteObject(divider);
 
-    const int avatarR = Px(state, 17);
-    DrawAvatar(dc, Px(state, 34), Px(state, 34), avatarR, false);
-    RECT title{Px(state, 60), Px(state, 15), Px(state, 178), Px(state, 42)};
+    const int avatarR = Px(state, 18);
+    state.avatarRect = {Px(state, 12), Px(state, 12), Px(state, 58), Px(state, 58)};
+    DrawAvatar(dc, Px(state, 35), Px(state, 35), avatarR, false);
+    RECT title{Px(state, 62), Px(state, 14), Px(state, 178), Px(state, 42)};
     DrawWrapped(dc, state.titleFont, RGB(36, 43, 55), state.headerTitle, title, DT_SINGLELINE);
     HBRUSH online = CreateSolidBrush(RGB(83, 190, 104));
     HGDIOBJ oldBrush = SelectObject(dc, online);
@@ -1761,11 +1824,80 @@ void ShowConversationHistoryMenu(ConversationState& state) {
     AppendRouteLog(L"route: switched to archived conversation " + summaries[index].id);
 }
 
+void PickConversationAvatar(ConversationState& state, bool user) {
+    if (!state.window) return;
+    wchar_t path[32768]{};
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = state.window;
+    dialog.lpstrFile = path;
+    dialog.nMaxFile = static_cast<DWORD>(std::size(path));
+    dialog.lpstrFilter = L"图片文件\0*.png;*.jpg;*.jpeg;*.bmp;*.gif\0所有文件\0*.*\0\0";
+    dialog.nFilterIndex = 1;
+    dialog.lpstrTitle = user ? L"选择我的头像" : L"选择 AI 头像";
+    dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    HMODULE module = LoadLibraryW(L"comdlg32.dll");
+    if (!module) return;
+    using Picker = BOOL(WINAPI*)(LPOPENFILENAMEW);
+    const auto picker = reinterpret_cast<Picker>(GetProcAddress(module, "GetOpenFileNameW"));
+    const BOOL picked = picker ? picker(&dialog) : FALSE;
+    FreeLibrary(module);
+    if (!picked || !path[0]) return;
+    std::wstring error;
+    if (!SaveConversationAvatarFile(user, path, &error)) {
+        MessageBoxW(state.window, error.c_str(), L"鲸鱼 AI", MB_OK | MB_ICONERROR);
+        return;
+    }
+    AppendRouteLog(user ? L"avatar: user avatar updated" : L"avatar: ai avatar updated");
+    InvalidateConversation(state, false);
+}
+
+void ShowConversationAvatarMenu(ConversationState& state) {
+    if (!state.window) return;
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING, 1, L"更换 AI 头像…");
+    AppendMenuW(menu, MF_STRING, 2, L"更换我的头像…");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 3, L"恢复 AI 默认头像（应用图标）");
+    AppendMenuW(menu, MF_STRING, 4, L"恢复我的默认头像");
+    POINT point{state.avatarRect.left, state.avatarRect.bottom + Px(state, 2)};
+    ClientToScreen(state.window, &point);
+    SetForegroundWindow(state.window);
+    const UINT command = TrackPopupMenu(
+        menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, state.window, nullptr);
+    DestroyMenu(menu);
+    if (command == 1) PickConversationAvatar(state, false);
+    else if (command == 2) PickConversationAvatar(state, true);
+    else if (command == 3) {
+        DeleteConversationAvatarFiles(false);
+        InvalidateConversation(state, false);
+    } else if (command == 4) {
+        DeleteConversationAvatarFiles(true);
+        InvalidateConversation(state, false);
+    }
+}
+
+void RefreshConversationInputBrush(ConversationState& state) {
+    const bool dark = ui::ResolveDarkModeActive();
+    if (state.inputBrush && state.inputBrushDark == dark) return;
+    if (state.inputBrush) {
+        DeleteObject(state.inputBrush);
+        state.inputBrush = nullptr;
+    }
+    state.inputBrush = CreateSolidBrush(dark ? RGB(24, 33, 47) : RGB(255, 255, 255));
+    state.inputBrushDark = dark;
+}
+
 void ShowMoreMenu(ConversationState& state) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
     AppendMenuW(menu, MF_STRING, 1, L"新对话");
     AppendMenuW(menu, MF_STRING, 2, L"清空当前对话");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 4, L"更换 AI 头像…");
+    AppendMenuW(menu, MF_STRING, 5, L"更换我的头像…");
+    AppendMenuW(menu, MF_STRING, 6, L"恢复默认头像");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, 3, L"运行状态");
     POINT point{state.moreRect.left, state.moreRect.bottom};
@@ -1779,6 +1911,13 @@ void ShowMoreMenu(ConversationState& state) {
     if (command == 1) StartNewConversation(state);
     else if (command == 2) ClearCurrentConversation(state);
     else if (command == 3) AddEntry(state, EntryKind::Assistant, RuntimeStatusText(state));
+    else if (command == 4) PickConversationAvatar(state, false);
+    else if (command == 5) PickConversationAvatar(state, true);
+    else if (command == 6) {
+        DeleteConversationAvatarFiles(false);
+        DeleteConversationAvatarFiles(true);
+        InvalidateConversation(state, false);
+    }
 }
 
 LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -1791,7 +1930,9 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
     }
     if (!state) return DefWindowProcW(hwnd, message, wParam, lParam);
     if (const UINT themeMsg = ui::UiThemeChangedMessage(); themeMsg != 0 && message == themeMsg) {
+        RefreshConversationInputBrush(*state);
         InvalidateConversation(*state, true);
+        if (state->input) InvalidateRect(state->input, nullptr, TRUE);
         return 0;
     }
 
@@ -1891,6 +2032,10 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
             ShowConversationApiProfileMenu(*state);
             return 0;
         }
+        if (PointIn(state->avatarRect, point)) {
+            ShowConversationAvatarMenu(*state);
+            return 0;
+        }
         if (PointIn(state->closeRect, point)) {
             SaveConversationArchive(*state);
             ShowWindow(hwnd, SW_HIDE);
@@ -1917,6 +2062,7 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         GetCursorPos(&point);
         ScreenToClient(hwnd, &point);
         if (PointIn(state->sendRect, point) || PointIn(state->apiProfileRect, point) ||
+            PointIn(state->avatarRect, point) ||
             PointIn(state->closeRect, point) || PointIn(state->pinRect, point) ||
             PointIn(state->historyRect, point) || PointIn(state->moreRect, point) ||
             (state->pendingConfirmation && (PointIn(state->confirmRect, point) || PointIn(state->cancelRect, point)))) {
@@ -1933,8 +2079,10 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 
     case WM_CTLCOLOREDIT: {
         HDC dc = reinterpret_cast<HDC>(wParam);
-        SetTextColor(dc, RGB(48, 55, 68));
-        SetBkColor(dc, RGB(255, 255, 255));
+        RefreshConversationInputBrush(*state);
+        const bool dark = state->inputBrushDark;
+        SetTextColor(dc, dark ? RGB(232, 238, 246) : RGB(48, 55, 68));
+        SetBkColor(dc, dark ? RGB(24, 33, 47) : RGB(255, 255, 255));
         return reinterpret_cast<LRESULT>(state->inputBrush);
     }
 
@@ -2061,6 +2209,8 @@ bool ShowL3CliWindow(HINSTANCE instance, HWND owner, L3Agent& agent, const std::
     (void)agent;
     state->dpi = std::max(96u, GetDpiForWindow(owner));
     state->inputBrush = CreateSolidBrush(RGB(255, 255, 255));
+    state->inputBrushDark = false;
+    RefreshConversationInputBrush(*state);
     CreateFonts(*state);
 
     HWND window = CreateWindowExW(
