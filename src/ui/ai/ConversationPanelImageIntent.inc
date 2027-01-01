@@ -48,6 +48,7 @@ bool IsBareImageCreationRequest(const std::wstring& raw) {
 }
 
 bool HandleConversationImageIntent(ConversationState& state) {
+    if (state.searchActive) return false;
     if (state.busy || state.pendingConfirmation || !state.input) return false;
     const std::wstring typed = Trim(ReadText(state.input));
     if (!LooksLikeImageCreationRequest(typed)) return false;
@@ -79,7 +80,7 @@ LRESULT CALLBACK ConversationImageIntentInputProc(HWND hwnd, UINT message, WPARA
     auto* state = reinterpret_cast<ConversationState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 
     if (state && message == WM_KEYDOWN && wParam == VK_RETURN && (GetKeyState(VK_SHIFT) & 0x8000) == 0) {
-        if (input_ime_detail::HasImeComposition(hwnd)) {
+        if (input_ime_detail::HasImeComposition(hwnd) || state->searchActive) {
             return CallWindowProcW(core, hwnd, message, wParam, lParam);
         }
         if (HandleConversationImageIntent(*state)) return 0;

@@ -17,7 +17,7 @@ constexpr UINT_PTR kConversationCaretTimer = 42;
 constexpr wchar_t kConversationCoreProcProperty[] = L"WhaleDesK.Conversation.CoreProc";
 constexpr wchar_t kConversationInputCoreProcProperty[] = L"WhaleDesK.Conversation.InputCoreProc";
 
-enum class ConversationPointerMode { None, Move, Resize };
+enum class ConversationPointerMode { None, Move, Resize, InputResize };
 
 struct ConversationActivityPayload {
     PiActivityEvent event;
@@ -26,6 +26,7 @@ struct ConversationActivityPayload {
 std::wstring gConversationImeComposition;
 ConversationPointerMode gConversationPointerMode{ConversationPointerMode::None};
 int gConversationResizeEdge{};
+int gConversationInputResizeStartHeight{};
 POINT gConversationPointerStart{};
 RECT gConversationPointerStartRect{};
 RECT gConversationUserRect{};
@@ -385,7 +386,8 @@ bool ConversationHeaderDragPoint(const ConversationState& state, POINT point) {
     if (point.y < Px(state, 8) || point.y >= Px(state, 70)) return false;
     if (PointIn(state.closeRect, point) || PointIn(state.pinRect, point) ||
         PointIn(state.historyRect, point) || PointIn(state.moreRect, point) ||
-        PointIn(state.avatarRect, point) || PointIn(state.apiProfileRect, point)) return false;
+        PointIn(state.avatarRect, point) || PointIn(state.searchRect, point) ||
+        PointIn(state.apiProfileRect, point)) return false;
     return true;
 }
 
@@ -407,6 +409,21 @@ void UpdateConversationPointerMode(HWND hwnd, ConversationState& state) {
     GetCursorPos(&cursor);
     const int dx = cursor.x - gConversationPointerStart.x;
     const int dy = cursor.y - gConversationPointerStart.y;
+    if (gConversationPointerMode == ConversationPointerMode::InputResize) {
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        const int minHeight = Px(state, 64);
+        const int maxHeight = std::max(minHeight, std::min(Px(state, 320),
+            static_cast<int>(client.bottom) - Px(state, 70) - Px(state, 120) - Px(state, 22)));
+        const int next = std::clamp(gConversationInputResizeStartHeight - dy, minHeight, maxHeight);
+        if (next != state.inputHeight) {
+            state.inputHeight = next;
+            PositionInput(state);
+            PositionConversationInputProxyAnchored(state);
+            RenderConversationLayerSurface(state);
+        }
+        return;
+    }
     RECT rect = gConversationPointerStartRect;
 
     if (gConversationPointerMode == ConversationPointerMode::Move) {
@@ -445,10 +462,18 @@ void UpdateConversationPointerMode(HWND hwnd, ConversationState& state) {
 
 void EndConversationPointerMode(HWND hwnd) {
     if (gConversationPointerMode == ConversationPointerMode::None) return;
+    const bool wasInputResize = gConversationPointerMode == ConversationPointerMode::InputResize;
     gConversationPointerMode = ConversationPointerMode::None;
     gConversationResizeEdge = 0;
     if (GetCapture() == hwnd) ReleaseCapture();
     SaveConversationUserRect(hwnd);
+    if (wasInputResize) {
+        auto* state = reinterpret_cast<ConversationState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (state) {
+            WriteConversationInputHeight(state->inputHeight);
+            AppendRouteLog(L"ui: input height saved " + std::to_wstring(state->inputHeight));
+        }
+    }
 }
 
 LRESULT CALLBACK ConversationOverlayPanelProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -519,6 +544,13 @@ LRESULT CALLBACK ConversationOverlayPanelProc(HWND hwnd, UINT message, WPARAM wP
             BeginConversationPointerMode(hwnd, ConversationPointerMode::Resize, resizeEdge);
             return 0;
         }
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        if (PointIn(ConversationInputSplitterRect(*state, client.right, client.bottom), point)) {
+            gConversationInputResizeStartHeight = state->inputHeight;
+            BeginConversationPointerMode(hwnd, ConversationPointerMode::InputResize);
+            return 0;
+        }
         if (PointIn(ConversationInputHitRect(*state), point)) {
             FocusConversationInputAtPoint(*state, point);
             PositionConversationInputProxyAnchored(*state);
@@ -563,6 +595,10 @@ LRESULT CALLBACK ConversationOverlayPanelProc(HWND hwnd, UINT message, WPARAM wP
     }
 
     if (message == WM_CAPTURECHANGED && gConversationPointerMode != ConversationPointerMode::None) {
+        if (gConversationPointerMode == ConversationPointerMode::InputResize) {
+            auto* state = reinterpret_cast<ConversationState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (state) WriteConversationInputHeight(state->inputHeight);
+        }
         gConversationPointerMode = ConversationPointerMode::None;
         gConversationResizeEdge = 0;
         SaveConversationUserRect(hwnd);
@@ -577,16 +613,29 @@ LRESULT CALLBACK ConversationOverlayPanelProc(HWND hwnd, UINT message, WPARAM wP
             SetCursor(cursor);
             return TRUE;
         }
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        if (PointIn(ConversationInputSplitterRect(*state, client.right, client.bottom), point)) {
+            SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+            return TRUE;
+        }
         if (PointIn(ConversationInputHitRect(*state), point)) {
             SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
             return TRUE;
         }
         if (PointIn(state->apiProfileRect, point) || PointIn(state->avatarRect, point) ||
+            PointIn(state->searchRect, point) ||
             PointIn(gConversationSurface.attachRect, point) || PointIn(gConversationSurface.micRect, point)) {
             SetCursor(LoadCursorW(nullptr, IDC_HAND));
             return TRUE;
         }
         for (const auto& hit : state->artifactHits) {
+            if (PointIn(hit.bounds, point)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+        }
+        for (const auto& hit : state->searchHits) {
             if (PointIn(hit.bounds, point)) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
                 return TRUE;
@@ -633,6 +682,7 @@ LRESULT CALLBACK ConversationOverlayPanelProc(HWND hwnd, UINT message, WPARAM wP
         const WORD notification = HIWORD(wParam);
         if (notification == EN_CHANGE || notification == EN_SETFOCUS || notification == EN_KILLFOCUS) {
             if (notification != EN_KILLFOCUS) gConversationCaretVisible = true;
+            if (notification == EN_CHANGE && state->searchActive) RefreshConversationSearchResults(*state);
             if (notification != EN_KILLFOCUS) PositionConversationInputProxyAnchored(*state);
             RenderConversationLayerSurface(*state);
         }

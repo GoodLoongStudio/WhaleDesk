@@ -195,18 +195,24 @@ inline RECT ConversationEditRect(HWND edit) {
 
     RECT client{};
     GetClientRect(parent, &client);
+    // The panel stores its current input-box height as a window property so the
+    // native EDIT geometry (used for IME caret anchoring) follows the draggable
+    // splitter. Default 90 matches kConversationInputHeight.
+    int inputHeight = static_cast<int>(reinterpret_cast<INT_PTR>(
+        GetPropW(parent, L"WhaleDesK.Conversation.InputHeight")));
+    if (inputHeight < 64 || inputHeight > 320) inputHeight = 90;
     const int inputTop =
-        static_cast<int>(client.bottom) - ConversationPx(parent, 90) - ConversationPx(parent, 22);
+        static_cast<int>(client.bottom) - ConversationPx(parent, inputHeight) - ConversationPx(parent, 22);
     const int left = ConversationPx(parent, 38);
     // The visible text row shares the send button's vertical band (top 42, height 36)
-    // inside the 90px input card.
+    // inside the input card and grows with the input box height.
     const int top = inputTop + ConversationPx(parent, 42);
 
     // Keep this in lockstep with ConversationPanel's visible text rectangle:
     // sendLeft = right-34-84 = right-118; textRight = sendLeft-12 = right-130.
     const int visibleRight = static_cast<int>(client.right) - ConversationPx(parent, 130);
     const int right = std::max(left + ConversationPx(parent, 80), visibleRight);
-    const int height = ConversationPx(parent, 36);
+    const int height = std::max(ConversationPx(parent, 36), ConversationPx(parent, inputHeight) - ConversationPx(parent, 54));
     result = RECT{left, top, right, top + height};
     return result;
 }

@@ -161,6 +161,9 @@ float ConversationInputTextVerticalOffset(const std::wstring& text, IDWriteTextF
     DWRITE_TEXT_METRICS metrics{};
     if (FAILED(layout->GetMetrics(&metrics))) return 0.0f;
     if (metrics.height <= 0.0f || metrics.height >= rowHeight) return 0.0f;
+    // Only center a compact single-line row; a tall (dragged) input box keeps text
+    // top-aligned like a normal multiline editor.
+    if (rowHeight > metrics.height * 2.0f) return 0.0f;
     return (rowHeight - metrics.height) * 0.5f;
 }
 
@@ -354,7 +357,7 @@ void LayerMic(ID2D1RenderTarget* target, ID2D1Brush* brush, float x, float y) {
     target->DrawLine(D2D1::Point2F(x - 4.0f, y + 13.0f), D2D1::Point2F(x + 4.0f, y + 13.0f), brush, 1.35f);
 }
 
-enum class HeaderGlyphKind { Pin, History, More, Close };
+enum class HeaderGlyphKind { Search, Pin, History, More, Close };
 
 void LayerHeaderIcon(ID2D1RenderTarget* target, ID2D1Brush* brush, const RECT& rect,
                      HeaderGlyphKind glyph, bool active = false, bool dark = false) {
@@ -367,6 +370,10 @@ void LayerHeaderIcon(ID2D1RenderTarget* target, ID2D1Brush* brush, const RECT& r
         target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, top, right, bottom), 10.0f * u, 10.0f * u), activeFill.Get());
     }
     switch (glyph) {
+    case HeaderGlyphKind::Search:
+        target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx - 1.2f * u, cy - 1.2f * u), 4.8f * u, 4.8f * u), brush, 1.5f * u);
+        target->DrawLine(D2D1::Point2F(cx + 2.4f * u, cy + 2.4f * u), D2D1::Point2F(cx + 6.4f * u, cy + 6.4f * u), brush, 1.6f * u);
+        break;
     case HeaderGlyphKind::Close:
         target->DrawLine(D2D1::Point2F(cx - 5.0f * u, cy - 5.0f * u), D2D1::Point2F(cx + 5.0f * u, cy + 5.0f * u), brush, 1.4f * u);
         target->DrawLine(D2D1::Point2F(cx + 5.0f * u, cy - 5.0f * u), D2D1::Point2F(cx - 5.0f * u, cy + 5.0f * u), brush, 1.4f * u);
@@ -386,6 +393,62 @@ void LayerHeaderIcon(ID2D1RenderTarget* target, ID2D1Brush* brush, const RECT& r
         target->DrawLine(D2D1::Point2F(cx, cy + 0.5f * u), D2D1::Point2F(cx, cy + 6.0f * u), brush, 1.4f * u);
         target->DrawLine(D2D1::Point2F(cx - 2.4f * u, cy + 6.0f * u), D2D1::Point2F(cx + 2.4f * u, cy + 6.0f * u), brush, 1.4f * u);
         break;
+    }
+}
+
+void LayerConversationSearchResults(ID2D1RenderTarget* target, ConversationState& state,
+                                    const RECT& viewport, IDWriteTextFormat* small,
+                                    ID2D1Brush* secondary, bool dark) {
+    const float left = static_cast<float>(viewport.left + Px(state, 4));
+    const float width = static_cast<float>(viewport.right - viewport.left - Px(state, 8));
+    const std::wstring query = Trim(ReadText(state.input));
+    float y = static_cast<float>(viewport.top + Px(state, 6));
+    auto titleBrush = LayerBrush(target, dark ? 0xE8EEF6 : 0x1F2329, 1.0f);
+    auto cardFill = LayerBrush(target, dark ? 0x1B2433 : 0xFFFFFF, 1.0f);
+    auto cardBorder = LayerBrush(target, dark ? 0x2C374A : 0xE1E8F2, 1.0f);
+    auto accent = LayerBrush(target, dark ? 0x60A5FA : 0x2B5BFF, 1.0f);
+    auto titleFormat = LayerFormat(static_cast<float>(Px(state, 14)), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    if (query.empty()) {
+        LayerText(target, L"输入关键词搜索本地聊天记录", small, secondary, left, y, width, Px(state, 22));
+        LayerText(target, L"输入后下方会列出匹配的历史对话，按 Enter 或点击打开。", small, secondary,
+                  left, y + Px(state, 26), width, Px(state, 22));
+        return;
+    }
+    if (state.searchResults.empty()) {
+        LayerText(target, L"没有找到包含「" + query + L"」的聊天记录", small, secondary, left, y, width, Px(state, 22));
+        return;
+    }
+    LayerText(target, L"找到 " + std::to_wstring(state.searchResults.size()) + L" 条相关记录", small, secondary,
+              left, y, width, Px(state, 20));
+    y += Px(state, 26);
+    const float cardH = static_cast<float>(Px(state, 62));
+    for (std::size_t i = 0; i < state.searchResults.size(); ++i) {
+        if (y + cardH > static_cast<float>(viewport.bottom)) break;
+        const auto& result = state.searchResults[i];
+        const auto card = D2D1::RoundedRect(D2D1::RectF(left, y, left + width, y + cardH),
+            static_cast<float>(Px(state, 12)), static_cast<float>(Px(state, 12)));
+        target->FillRoundedRectangle(card, cardFill.Get());
+        target->DrawRoundedRectangle(card, cardBorder.Get(), 0.9f);
+        target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
+            left + Px(state, 10), y + Px(state, 13), left + Px(state, 13), y + Px(state, 49)), 1.5f, 1.5f), accent.Get());
+        LayerText(target, result.title, titleFormat.Get(), titleBrush.Get(),
+                  left + Px(state, 22), y + Px(state, 9), width - Px(state, 84), Px(state, 20));
+        if (!result.time.empty()) {
+            auto timeLayout = LayerLayout(result.time, small, static_cast<float>(Px(state, 60)), static_cast<float>(Px(state, 18)));
+            if (timeLayout) {
+                timeLayout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                target->DrawTextLayout(D2D1::Point2F(left + width - Px(state, 70), y + Px(state, 10)),
+                                       timeLayout.Get(), secondary, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+        }
+        LayerText(target, result.snippet, small, secondary,
+                  left + Px(state, 22), y + Px(state, 33), width - Px(state, 36), Px(state, 20));
+        SearchHit hit{};
+        hit.bounds = {static_cast<LONG>(left), static_cast<LONG>(y),
+                      static_cast<LONG>(left + width), static_cast<LONG>(y + cardH)};
+        hit.index = i;
+        state.searchHits.push_back(hit);
+        y += cardH + static_cast<float>(Px(state, 8));
     }
 }
 
@@ -419,6 +482,12 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
     float y = static_cast<float>(viewport.top + Px(state, 10) - state.scrollOffset);
     state.artifactHits.clear();
     state.suggestionHits.clear();
+    state.searchHits.clear();
+    if (state.searchActive) {
+        LayerConversationSearchResults(target, state, viewport, small, secondary, dark);
+        target->PopAxisAlignedClip();
+        return;
+    }
 
     for (std::size_t entryIndex = 0; entryIndex < state.entries.size(); ++entryIndex) {
         const auto& entry = state.entries[entryIndex];
@@ -764,18 +833,32 @@ bool RenderConversationLayerSurface(ConversationState& state) {
             D2D1::Point2F(arrowX + Px(state, 4.0f), arrowY - Px(state, 2.0f)), selectorText.Get(), 1.3f);
     }
 
+    state.searchRect = {state.pinRect.left - Px(state, 42), iconTop, state.pinRect.left - Px(state, 8), iconTop + iconW};
+    LayerHeaderIcon(target, secondary.Get(), state.searchRect, HeaderGlyphKind::Search, state.searchActive, dark);
     LayerHeaderIcon(target, secondary.Get(), state.pinRect, HeaderGlyphKind::Pin, state.pinned, dark);
     LayerHeaderIcon(target, secondary.Get(), state.historyRect, HeaderGlyphKind::History, false, dark);
     LayerHeaderIcon(target, secondary.Get(), state.moreRect, HeaderGlyphKind::More, false, dark);
     LayerHeaderIcon(target, secondary.Get(), state.closeRect, HeaderGlyphKind::Close, false, dark);
 
     const int inputTop = ConversationInputTop(state, static_cast<int>(height));
-    state.viewport = {Px(state, 22), static_cast<LONG>(headerH) + Px(state, 6), static_cast<LONG>(width) - Px(state, 22), inputTop - Px(state, 10)};
+    state.viewport = {Px(state, 22), static_cast<LONG>(headerH) + Px(state, 6), static_cast<LONG>(width) - Px(state, 22), inputTop - Px(state, 12)};
     LayerTimeline(target, state, state.viewport, bodyFormat.Get(), boldFormat.Get(), smallFormat.Get(), text.Get(), secondary.Get(), dark);
+
+    // Draggable splitter grip between the chat history and the input box.
+    {
+        const float gripW = static_cast<float>(Px(state, 44));
+        const float gripH = static_cast<float>(Px(state, 4));
+        const float gripX = (w - gripW) * 0.5f;
+        const float gripY = static_cast<float>(inputTop) - Px(state, 10);
+        auto gripBrush = LayerBrush(target, dark ? 0x3A4658 : 0xC5D0E0, 0.9f);
+        target->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(gripX, gripY, gripX + gripW, gripY + gripH), gripH * 0.5f, gripH * 0.5f),
+            gripBrush.Get());
+    }
 
     const auto inputBox = D2D1::RoundedRect(D2D1::RectF(
         static_cast<float>(Px(state, kConversationInputSideMargin)), static_cast<float>(inputTop),
-        w - Px(state, kConversationInputSideMargin), static_cast<float>(inputTop + Px(state, kConversationInputHeight))),
+        w - Px(state, kConversationInputSideMargin), static_cast<float>(inputTop + Px(state, state.inputHeight))),
         static_cast<float>(Px(state, 16)), static_cast<float>(Px(state, 16)));
     auto inputShadow = LayerBrush(target, dark ? 0x000000 : 0x7E8CA0, dark ? 0.28f : 0.09f);
     target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(
@@ -817,7 +900,7 @@ bool RenderConversationLayerSurface(ConversationState& state) {
             0x2BB8FF, 1.0f, 0x0F86FF, 1.0f);
         if (sendFill) target->FillRoundedRectangle(sendBox, sendFill.Get());
         else { auto flat = LayerBrush(target, 0x1890FF, 1.0f); target->FillRoundedRectangle(sendBox, flat.Get()); }
-        auto sendLabel = LayerLayout(L"发送", smallFormat.Get(),
+        auto sendLabel = LayerLayout(state.searchActive ? L"搜索" : L"发送", smallFormat.Get(),
             static_cast<float>(state.sendRect.right - state.sendRect.left),
             static_cast<float>(state.sendRect.bottom - state.sendRect.top));
         if (sendLabel) {
@@ -847,12 +930,13 @@ bool RenderConversationLayerSurface(ConversationState& state) {
             chipY += chipH + static_cast<float>(Px(state, 2));
         }
     }
-    const float inputRowHeight = static_cast<float>(Px(state, 36));
+    const float inputRowHeight = static_cast<float>(std::max<LONG>(Px(state, 36), textArea.bottom - textArea.top));
+    const std::wstring cue = state.searchActive ? L"搜索聊天记录…" : state.inputCue;
     if (inputText.empty()) {
-        auto cueLayout = LayerRawLayout(state.inputCue, bodyFormat.Get(), inputRight - inputLeft, inputRowHeight * 2.0f);
+        auto cueLayout = LayerRawLayout(cue, bodyFormat.Get(), inputRight - inputLeft, inputRowHeight * 2.0f);
         if (cueLayout) {
             const float offsetY = ConversationInputTextVerticalOffset(
-                state.inputCue, bodyFormat.Get(), inputRight - inputLeft, inputRowHeight);
+                cue, bodyFormat.Get(), inputRight - inputLeft, inputRowHeight);
             target->DrawTextLayout(
                 D2D1::Point2F(inputLeft, inputTextTop + offsetY),
                 cueLayout.Get(), secondary.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
@@ -868,7 +952,10 @@ bool RenderConversationLayerSurface(ConversationState& state) {
         }
     }
 
-    auto footer = LayerLayout(L"Enter 发送 · Shift + Enter 换行 · Esc 停止 / 收起", tinyFormat.Get(), w - Px(state, 80.0f), Px(state, 18.0f));
+    auto footer = LayerLayout(
+        state.searchActive ? L"输入关键词搜索本地聊天记录 · Enter 打开第一条 · Esc 退出搜索"
+                           : L"Enter 发送 · Shift + Enter 换行 · Esc 停止 / 收起",
+        tinyFormat.Get(), w - Px(state, 80.0f), Px(state, 18.0f));
     if (footer) {
         footer->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         target->DrawTextLayout(D2D1::Point2F(Px(state, 40.0f), h - Px(state, 18.0f)), footer.Get(), secondary.Get());

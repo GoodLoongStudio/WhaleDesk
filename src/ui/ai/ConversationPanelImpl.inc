@@ -31,6 +31,7 @@ namespace whaledesk {
 namespace {
 
 constexpr wchar_t kConversationClass[] = L"WhaleDesK.Native.ConversationPanel";
+constexpr wchar_t kConversationInputHeightProperty[] = L"WhaleDesK.Conversation.InputHeight";
 constexpr int kInputId = 3102;
 constexpr int kSendId = 3103;
 constexpr int kApiProfileId = 3104; // Contract marker: send is custom drawn but keeps the stable semantic id.
@@ -70,6 +71,18 @@ struct ArtifactHitTarget {
 struct SuggestionHit {
     RECT bounds{};
     std::wstring text;
+};
+
+struct ConversationSearchResult {
+    std::wstring conversationId;
+    std::wstring title;
+    std::wstring snippet;
+    std::wstring time;
+};
+
+struct SearchHit {
+    RECT bounds{};
+    std::size_t index{kNoIndex};
 };
 
 struct ActivityStep {
@@ -118,6 +131,10 @@ struct ConversationState {
     std::vector<std::wstring> pendingAttachments;
     std::vector<ArtifactHitTarget> artifactHits;
     std::vector<SuggestionHit> suggestionHits;
+    std::vector<SearchHit> searchHits;
+    std::vector<ConversationSearchResult> searchResults;
+    bool searchActive{};
+    int inputHeight{90};
     std::size_t assistantIndex{kNoIndex};
     std::wstring streaming;
     std::wstring lastPrompt;
@@ -148,6 +165,7 @@ struct ConversationState {
     RECT historyRect{};
     RECT moreRect{};
     RECT avatarRect{};
+    RECT searchRect{};
     RECT apiProfileRect{};
     RECT confirmRect{};
     RECT cancelRect{};
@@ -175,7 +193,7 @@ constexpr int kConversationSendRightInset = 34;
 constexpr int kConversationSendBottomInset = 12;
 
 inline int ConversationInputTop(const ConversationState& state, int height) {
-    return height - Px(state, kConversationInputHeight) - Px(state, kConversationInputBottomMargin);
+    return height - Px(state, state.inputHeight) - Px(state, kConversationInputBottomMargin);
 }
 
 inline int ConversationInputTextTop(const ConversationState& state, int inputTop) {
@@ -186,7 +204,7 @@ inline int ConversationInputTextTop(const ConversationState& state, int inputTop
 inline RECT ConversationSendButtonRect(const ConversationState& state, int width, int inputTop) {
     const int right = width - Px(state, kConversationSendRightInset);
     const int left = right - Px(state, kConversationSendWidth);
-    const int bottom = inputTop + Px(state, kConversationInputHeight) - Px(state, kConversationSendBottomInset);
+    const int bottom = inputTop + Px(state, state.inputHeight) - Px(state, kConversationSendBottomInset);
     const int top = bottom - Px(state, kConversationSendHeight);
     return RECT{left, top, right, bottom};
 }
@@ -195,7 +213,15 @@ inline RECT ConversationInputTextAreaRect(const ConversationState& state, int wi
     const int inputTop = ConversationInputTop(state, height);
     const RECT send = ConversationSendButtonRect(state, width, inputTop);
     const int top = ConversationInputTextTop(state, inputTop);
-    return RECT{Px(state, 38), top, (std::max)(Px(state, 80), static_cast<int>(send.left - Px(state, 12))), top + Px(state, 36)};
+    const int bottom = inputTop + Px(state, state.inputHeight) - Px(state, kConversationSendBottomInset);
+    return RECT{Px(state, 38), top, (std::max)(Px(state, 80), static_cast<int>(send.left - Px(state, 12))),
+                (std::max)(top + Px(state, 36), bottom)};
+}
+
+inline RECT ConversationInputSplitterRect(const ConversationState& state, int width, int height) {
+    const int inputTop = ConversationInputTop(state, height);
+    return RECT{Px(state, kConversationInputSideMargin), inputTop - Px(state, 10),
+                width - Px(state, kConversationInputSideMargin), inputTop + Px(state, 6)};
 }
 
 std::wstring Trim(std::wstring value) {
@@ -305,6 +331,22 @@ void WriteConversationAdvancedMode(bool enabled) {
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
     WritePrivateProfileStringW(L"Ui", L"AdvancedMode", enabled ? L"1" : L"0", path.c_str());
+}
+
+int ReadConversationInputHeight() {
+    const fs::path path = ConversationUiSettingsPath();
+    if (path.empty()) return kConversationInputHeight;
+    const int value = GetPrivateProfileIntW(L"Ui", L"InputHeight", kConversationInputHeight, path.c_str());
+    return std::clamp(value, 64, 320);
+}
+
+void WriteConversationInputHeight(int height) {
+    const fs::path path = ConversationUiSettingsPath();
+    if (path.empty()) return;
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    const int clamped = std::clamp(height, 64, 320);
+    WritePrivateProfileStringW(L"Ui", L"InputHeight", std::to_wstring(clamped).c_str(), path.c_str());
 }
 
 std::wstring FindConversationAvatarFile(bool user) {
@@ -1251,8 +1293,116 @@ void ActivateConversationModeSession(
 }
 
 
+std::wstring CollapseSearchText(const std::wstring& raw) {
+    std::wstring out;
+    out.reserve(raw.size());
+    bool lastSpace = true;
+    for (wchar_t ch : raw) {
+        if (ch == L'\r' || ch == L'\n' || ch == L'\t') ch = L' ';
+        if (ch == L' ') {
+            if (lastSpace) continue;
+            lastSpace = true;
+        } else {
+            lastSpace = false;
+        }
+        out.push_back(ch);
+    }
+    return out;
+}
+
+std::wstring SearchSnippet(const std::wstring& raw, const std::wstring& queryLower) {
+    const std::wstring flat = CollapseSearchText(raw);
+    const std::wstring flatLower = Lower(flat);
+    const auto pos = flatLower.find(queryLower);
+    constexpr std::size_t kWindow = 34;
+    if (pos == std::wstring::npos) {
+        if (flat.size() <= kWindow * 2) return flat;
+        return flat.substr(0, kWindow * 2) + L"…";
+    }
+    const std::size_t start = pos > kWindow ? pos - kWindow : 0;
+    const std::size_t end = std::min(flat.size(), pos + queryLower.size() + kWindow);
+    std::wstring out = flat.substr(start, end - start);
+    if (start > 0) out = L"…" + out;
+    if (end < flat.size()) out += L"…";
+    return out;
+}
+
+void RefreshConversationSearchResults(ConversationState& state) {
+    state.searchResults.clear();
+    if (!state.searchActive) return;
+    const std::wstring query = Trim(ReadText(state.input));
+    const std::wstring queryLower = Lower(query);
+    if (queryLower.empty()) return;
+    const auto summaries = ListConversationArchives(state.mode);
+    constexpr std::size_t kMaxResults = 20;
+    for (const auto& summary : summaries) {
+        if (state.searchResults.size() >= kMaxResults) break;
+        std::vector<ChatEntry> entries;
+        if (!LoadConversationArchive(state.mode, summary.id, &entries)) continue;
+        for (const auto& entry : entries) {
+            if (entry.kind == EntryKind::System || entry.text.empty()) continue;
+            if (Lower(entry.text).find(queryLower) == std::wstring::npos) continue;
+            ConversationSearchResult result;
+            result.conversationId = summary.id;
+            result.title = summary.title;
+            result.snippet = SearchSnippet(entry.text, queryLower);
+            result.time = entry.time;
+            state.searchResults.push_back(std::move(result));
+            break;
+        }
+    }
+}
+
+void CloseConversationSearch(ConversationState& state) {
+    if (!state.searchActive) return;
+    state.searchActive = false;
+    state.searchResults.clear();
+    state.searchHits.clear();
+    if (state.input) SetWindowTextW(state.input, L"");
+    InvalidateConversation(state, false);
+}
+
+void OpenConversationSearch(ConversationState& state) {
+    if (state.busy || state.pendingConfirmation) {
+        AddEntry(state, EntryKind::System, L"当前任务结束后再搜索聊天记录。");
+        return;
+    }
+    state.searchActive = true;
+    state.searchResults.clear();
+    state.searchHits.clear();
+    if (state.input) SetWindowTextW(state.input, L"");
+    if (state.input) SetFocus(state.input);
+    InvalidateConversation(state, false);
+}
+
+void ToggleConversationSearch(ConversationState& state) {
+    if (state.searchActive) CloseConversationSearch(state);
+    else OpenConversationSearch(state);
+}
+
+void OpenConversationSearchResult(ConversationState& state, std::size_t index) {
+    if (index >= state.searchResults.size()) return;
+    const auto result = state.searchResults[index];
+    SaveConversationArchive(state);
+    if (!LoadConversationIntoState(state, result.conversationId)) {
+        AddEntry(state, EntryKind::System, L"历史对话加载失败，请重试。");
+        return;
+    }
+    state.searchActive = false;
+    state.searchResults.clear();
+    state.searchHits.clear();
+    if (state.input) SetWindowTextW(state.input, L"");
+    AppendRouteLog(L"route: search opened archived conversation " + result.conversationId);
+    InvalidateConversation(state, false);
+}
+
 void SendPrompt(ConversationState& state) {
     if (state.busy || state.pendingConfirmation) return;
+    if (state.searchActive) {
+        if (state.searchResults.empty()) RefreshConversationSearchResults(state);
+        if (!state.searchResults.empty()) OpenConversationSearchResult(state, 0);
+        return;
+    }
     std::wstring typedPrompt = Trim(ReadText(state.input));
     auto attachments = std::move(state.pendingAttachments);
     state.pendingAttachments.clear();
@@ -1359,16 +1509,31 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
     if (!state) return DefWindowProcW(hwnd, message, wParam, lParam);
     if (message == WM_KEYDOWN) {
         const bool composing = input_ime_detail::HasImeComposition(hwnd);
+        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 && (wParam == 'F' || wParam == 'f')) {
+            if (!composing) {
+                ToggleConversationSearch(*state);
+                return 0;
+            }
+        }
         if (wParam == VK_RETURN && (GetKeyState(VK_SHIFT) & 0x8000) == 0) {
             // While an IME composition is active, Enter commits the candidate text;
             // intercepting it here would send a half-composed message and leave a
             // stray newline behind in the edit control.
             if (composing) return CallWindowProcW(state->oldInputProc, hwnd, message, wParam, lParam);
+            if (state->searchActive) {
+                if (state->searchResults.empty()) RefreshConversationSearchResults(*state);
+                if (!state->searchResults.empty()) OpenConversationSearchResult(*state, 0);
+                return 0;
+            }
             SendPrompt(*state);
             return 0;
         }
         if (wParam == VK_ESCAPE) {
             if (composing) return CallWindowProcW(state->oldInputProc, hwnd, message, wParam, lParam);
+            if (state->searchActive) {
+                CloseConversationSearch(*state);
+                return 0;
+            }
             if (state->busy) StopTurn(*state);
             else {
                 SaveConversationArchive(*state);
@@ -1609,12 +1774,14 @@ void PaintConversation(ConversationState& state, HDC target) {
     state.moreRect = {state.closeRect.left - Px(state, 42), top, state.closeRect.left - Px(state, 8), top + iconW};
     state.historyRect = {state.moreRect.left - Px(state, 42), top, state.moreRect.left - Px(state, 8), top + iconW};
     state.pinRect = {state.historyRect.left - Px(state, 42), top, state.historyRect.left - Px(state, 8), top + iconW};
+    state.searchRect = {state.pinRect.left - Px(state, 42), top, state.pinRect.left - Px(state, 8), top + iconW};
+    DrawHeaderIcon(dc, state, state.searchRect, L"⌕", state.searchActive);
     DrawHeaderIcon(dc, state, state.pinRect, L"⌖", state.pinned);
     DrawHeaderIcon(dc, state, state.historyRect, L"↶");
     DrawHeaderIcon(dc, state, state.moreRect, L"•••");
     DrawHeaderIcon(dc, state, state.closeRect, L"×");
 
-    const int inputContainerH = Px(state, kConversationInputHeight);
+    const int inputContainerH = Px(state, state.inputHeight);
     const int inputTop = ConversationInputTop(state, height);
     state.viewport = {Px(state, 22), header.bottom + Px(state, 6), width - Px(state, 22), inputTop - Px(state, 10)};
     DrawTimeline(dc, state, state.viewport);
@@ -1744,7 +1911,7 @@ void UpdateConversationApiProfileRect(ConversationState& state, int clientRight)
         state.apiProfileRect = {};
         return;
     }
-    const int headerIconsLeft = clientRight - Px(state, 174);
+    const int headerIconsLeft = clientRight - Px(state, 216);
     const int comboRight = headerIconsLeft - Px(state, 10);
     const int comboLeftLimit = Px(state, 184);
     const int available = std::max(Px(state, 72), comboRight - comboLeftLimit);
@@ -1812,6 +1979,10 @@ void ShowConversationApiProfileMenu(ConversationState& state) {
 void PositionInput(ConversationState& state) {
     RECT client{};
     GetClientRect(state.window, &client);
+    if (state.window) {
+        SetPropW(state.window, kConversationInputHeightProperty,
+                 reinterpret_cast<HANDLE>(static_cast<INT_PTR>(state.inputHeight)));
+    }
     const RECT textArea = ConversationInputTextAreaRect(state, static_cast<int>(client.right), static_cast<int>(client.bottom));
     MoveWindow(state.input, textArea.left, textArea.top,
                std::max(Px(state, 120), static_cast<int>(textArea.right - textArea.left)),
@@ -1979,6 +2150,7 @@ void ShowMoreMenu(ConversationState& state) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
     AppendMenuW(menu, MF_STRING, 1, L"新对话");
+    AppendMenuW(menu, MF_STRING, 8, L"搜索聊天记录");
     AppendMenuW(menu, MF_STRING, 2, L"清空当前对话");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, 4, L"更换 AI 头像…");
@@ -2014,6 +2186,8 @@ void ShowMoreMenu(ConversationState& state) {
         AddEntry(state, EntryKind::System, state.advancedMode
             ? L"已开启高级模式：显示 API 配置切换与运行状态。"
             : L"已切换为简单模式：隐藏技术选项，只保留常用操作。");
+    } else if (command == 8) {
+        ToggleConversationSearch(state);
     }
 }
 
@@ -2133,6 +2307,10 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
             ShowConversationAvatarMenu(*state);
             return 0;
         }
+        if (PointIn(state->searchRect, point)) {
+            ToggleConversationSearch(*state);
+            return 0;
+        }
         if (PointIn(state->closeRect, point)) {
             SaveConversationArchive(*state);
             ShowWindow(hwnd, SW_HIDE);
@@ -2149,6 +2327,11 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
             return 0;
         }
         if (PointIn(state->moreRect, point)) { ShowMoreMenu(*state); return 0; }
+        for (const auto& hit : state->searchHits) {
+            if (!PointIn(hit.bounds, point)) continue;
+            OpenConversationSearchResult(*state, hit.index);
+            return 0;
+        }
         for (const auto& hit : state->suggestionHits) {
             if (!PointIn(hit.bounds, point)) continue;
             if (!state->busy && !state->pendingConfirmation && !hit.text.empty()) {
@@ -2170,8 +2353,11 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         for (const auto& hit : state->suggestionHits) {
             if (PointIn(hit.bounds, point)) { overSuggestion = true; break; }
         }
+        for (const auto& hit : state->searchHits) {
+            if (PointIn(hit.bounds, point)) { overSuggestion = true; break; }
+        }
         if (overSuggestion || PointIn(state->sendRect, point) || PointIn(state->apiProfileRect, point) ||
-            PointIn(state->avatarRect, point) ||
+            PointIn(state->avatarRect, point) || PointIn(state->searchRect, point) ||
             PointIn(state->closeRect, point) || PointIn(state->pinRect, point) ||
             PointIn(state->historyRect, point) || PointIn(state->moreRect, point) ||
             (state->pendingConfirmation && (PointIn(state->confirmRect, point) || PointIn(state->cancelRect, point)))) {
@@ -2318,6 +2504,7 @@ bool ShowL3CliWindow(HINSTANCE instance, HWND owner, L3Agent& agent, const std::
     (void)agent;
     state->dpi = std::max(96u, GetDpiForWindow(owner));
     state->advancedMode = ReadConversationAdvancedMode();
+    state->inputHeight = ReadConversationInputHeight();
     state->inputBrush = CreateSolidBrush(RGB(255, 255, 255));
     state->inputBrushDark = false;
     RefreshConversationInputBrush(*state);
