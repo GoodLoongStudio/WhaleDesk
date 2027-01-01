@@ -21,6 +21,18 @@
 
 ---
 
+## AI 对话窗：输入框高度可拖动 + 聊天记录本地搜索 — 2027-01-01
+
+- **类型**：Added / Improved。界面：AI。
+- **用户可感知变化**：
+  - 输入框和聊天记录之间新增一条可拖动的分割线（小横条）：按住上下拖动即可调整输入框高度（可拉高写长消息，也可压到最小），聊天区域会跟着伸缩；松手后自动记住高度，下次打开保持不变。
+  - 输入框拉高后文字自动改为顶部对齐，恢复默认高度时仍与发送按钮垂直居中。
+  - **本地聊天记录搜索**：点击头部放大镜图标、或在「…」菜单选「搜索聊天记录」、或按 Ctrl+F 进入搜索模式；输入关键词后实时列出匹配的历史对话（标题、命中片段、时间），按 Enter 或点击打开对应对话，Esc 退出搜索。
+- **验证级别**：本机 Node 契约测试（content-creator-modes / multi-api-routing / ime-anchor-constant-agreement / retry-commit-safety / settings-pointer-accuracy / slash-command-help-coverage / preview-handoff-turn-guard）与括号平衡检查通过；待 CI 构建与真机确认。
+- **对应提交**：`be18c068`。
+
+---
+
 ## AI 对话窗输入框文字与光标对齐 — 2027-01-01
 
 - **类型**：Fixed / Improved。界面：AI。
