@@ -18,12 +18,18 @@ struct ConversationLayerSurface {
     Microsoft::WRL::ComPtr<ID2D1Bitmap> aiAvatarBitmap;
     std::wstring userAvatarKey;
     std::wstring aiAvatarKey;
+    // Backing bytes for the in-memory WIC streams. ID2D1RenderTarget keeps the WIC
+    // source alive for the lifetime of the bitmap, so these must outlive the bitmaps.
+    std::vector<BYTE> userAvatarBytes;
+    std::vector<BYTE> aiAvatarBytes;
 };
 
 ConversationLayerSurface gConversationSurface;
 
 void ReleaseConversationLayerSurface() {
     auto& s = gConversationSurface;
+    s.userAvatarBitmap.Reset();
+    s.aiAvatarBitmap.Reset();
     s.target.Reset();
     s.dwrite.Reset();
     s.d2d.Reset();
@@ -169,9 +175,9 @@ std::wstring ConversationAiDefaultAvatarPath() {
 }
 
 Microsoft::WRL::ComPtr<ID2D1Bitmap> LayerLoadAvatarBitmap(
-    ID2D1RenderTarget* target, const std::wstring& path) {
+    ID2D1RenderTarget* target, const std::wstring& path, std::vector<BYTE>* keepAlive) {
     Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
-    if (!target || path.empty()) return bitmap;
+    if (!target || path.empty() || !keepAlive) return bitmap;
     auto& s = gConversationSurface;
     if (!s.wic) {
         CoCreateInstance(
@@ -179,9 +185,23 @@ Microsoft::WRL::ComPtr<ID2D1Bitmap> LayerLoadAvatarBitmap(
             IID_PPV_ARGS(s.wic.GetAddressOf()));
     }
     if (!s.wic) return bitmap;
+    // Read the file into memory first: decoding straight from the filename leaves the
+    // file locked for as long as the Direct2D bitmap keeps its WIC source alive, which
+    // would block replacing or deleting an avatar the user just picked.
+    std::ifstream file(fs::path(path), std::ios::binary);
+    if (!file) return bitmap;
+    keepAlive->assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    if (keepAlive->empty() || keepAlive->size() > 64u * 1024u * 1024u) {
+        keepAlive->clear();
+        return bitmap;
+    }
+    Microsoft::WRL::ComPtr<IWICStream> stream;
+    if (FAILED(s.wic->CreateStream(stream.GetAddressOf())) || !stream) return bitmap;
+    if (FAILED(stream->InitializeFromMemory(
+            keepAlive->data(), static_cast<DWORD>(keepAlive->size())))) return bitmap;
     Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
-    if (FAILED(s.wic->CreateDecoderFromFilename(
-            path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad,
+    if (FAILED(s.wic->CreateDecoderFromStream(
+            stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad,
             decoder.GetAddressOf())) || !decoder) return bitmap;
     Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
     if (FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || !frame) return bitmap;
@@ -200,14 +220,18 @@ ID2D1Bitmap* LayerResolveAvatarBitmap(ID2D1RenderTarget* target, bool user) {
     if (path.empty() && !user) path = ConversationAiDefaultAvatarPath();
     auto& cached = user ? s.userAvatarBitmap : s.aiAvatarBitmap;
     auto& key = user ? s.userAvatarKey : s.aiAvatarKey;
+    auto& bytes = user ? s.userAvatarBytes : s.aiAvatarBytes;
     if (path.empty()) {
         cached.Reset();
         key.clear();
+        bytes.clear();
         return nullptr;
     }
     const std::wstring stamp = LayerAvatarFileStamp(path);
     if (cached && key == stamp) return cached.Get();
-    cached = LayerLoadAvatarBitmap(target, path);
+    cached.Reset();
+    bytes.clear();
+    cached = LayerLoadAvatarBitmap(target, path, &bytes);
     key = cached ? stamp : std::wstring{};
     return cached.Get();
 }
