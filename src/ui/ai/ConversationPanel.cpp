@@ -164,9 +164,12 @@ RECT ConversationInputHitRect(const ConversationState& state) {
     const int height = static_cast<int>(surface.height);
     const int inputTop = ConversationInputTop(state, height);
     const RECT send = ConversationSendButtonRect(state, width, inputTop);
+    // Cover the whole input card (toolbar row + text area) at whatever height the
+    // user dragged the splitter to, so clicking anywhere in the box focuses the
+    // editor instead of silently doing nothing in the lower half.
     return RECT{
-        Px(state, kConversationInputSideMargin + 2), inputTop + Px(state, 40),
-        send.left - Px(state, 6), inputTop + Px(state, kConversationInputHeight) - Px(state, 6)};
+        Px(state, kConversationInputSideMargin + 2), inputTop + Px(state, 2),
+        send.left - Px(state, 6), inputTop + Px(state, state.inputHeight) - Px(state, 2)};
 }
 
 void FocusConversationInputAtPoint(ConversationState& state, POINT point) {
@@ -213,7 +216,7 @@ void DrawConversationInputFocusAndCaret() {
     auto* target = surface.target.Get();
     const float width = static_cast<float>(surface.width);
     const int inputTop = ConversationInputTop(*state, static_cast<int>(surface.height));
-    const int inputHeight = Px(*state, kConversationInputHeight);
+    const int inputHeight = Px(*state, state->inputHeight);
     const auto inputBox = D2D1::RoundedRect(
         D2D1::RectF(
             static_cast<float>(Px(*state, kConversationInputSideMargin)), static_cast<float>(inputTop),
