@@ -21,6 +21,19 @@
 
 ---
 
+## AI 对话窗输入框文字与光标对齐 — 2027-01-01
+
+- **类型**：Fixed / Improved。界面：AI。
+- **用户可感知变化**：
+  - 输入框里的文字和「输入消息…」占位提示现在与「发送」按钮垂直居中对齐，不再贴着分割线或掉到输入框底部。
+  - 光标高度和位置与文字行一致：空输入时居中，输入后紧跟文字；点击输入框定位光标也更准。
+  - 输入中文时按 Enter 选词不会再误触发发送或留下开头空行；输入框会自动清掉开头多余的换行。
+  - 输入框文字按原样显示（不再误删 `**` 等符号）。
+- **验证级别**：本机 Node 契约测试（content-creator-modes / multi-api-routing / ime-anchor-constant-agreement / retry-commit-safety / settings-pointer-accuracy / slash-command-help-coverage / preview-handoff-turn-guard）与括号平衡检查通过；待 CI 构建与真机确认。
+- **对应提交**：`5e5b9319`。
+
+---
+
 ## AI 对话窗「简单模式」与新手快捷入口 — 2027-01-01
 
 - **类型**：Improved / Changed。界面：AI。
