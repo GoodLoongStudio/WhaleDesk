@@ -21,6 +21,17 @@
 
 ---
 
+## AI 对话窗界面精修与自定义头像 — 2027-01-01
+
+- **类型**：Improved / Added。界面：AI。
+- **用户可感知变化**：
+  - 对话窗不再半透明透出背后的窗口内容，改为干净的浅蓝灰不透明面板；头部标题、AI 头像、状态行与 API 选择器重新排版；消息气泡更紧凑，时间移到气泡下方，系统提示改为居中小胶囊；输入卡片去掉重复快捷键提示，停止按钮居中；深色模式下输入框文字/背景同步变深（此前固定白底）。
+  - **自定义头像**：点击头部 AI 头像，或在「…」菜单中选择「更换 AI 头像… / 更换我的头像…」，可从 png/jpg/bmp/gif 选择图片（自动圆形裁切）；AI 默认头像改为应用图标，自己的默认头像保持橙色人形；可一键恢复默认头像。头像文件保存在 `StateRoot/Conversation/Avatars`。
+- **验证级别**：本机 Node 契约测试（content-creator-modes / multi-api-routing / ime-anchor-constant-agreement / retry-commit-safety / settings-pointer-accuracy / slash-command-help-coverage / preview-handoff-turn-guard）与括号平衡检查通过；待 CI 构建与真机确认。
+- **对应提交**：`4dc2f9aa`。
+
+---
+
 ## 修复 .wdwall 场景壁纸在独立显示器模式下不生效 — 2027-01-01
 
 - **类型**：Fixed。界面：Desktop。
