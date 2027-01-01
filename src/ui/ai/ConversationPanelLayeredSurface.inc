@@ -393,6 +393,7 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
     auto tiny = LayerFormat(static_cast<float>(Px(state, 11)));
     float y = static_cast<float>(viewport.top + Px(state, 10) - state.scrollOffset);
     state.artifactHits.clear();
+    state.suggestionHits.clear();
 
     for (std::size_t entryIndex = 0; entryIndex < state.entries.size(); ++entryIndex) {
         const auto& entry = state.entries[entryIndex];
@@ -517,6 +518,38 @@ void LayerTimeline(ID2D1RenderTarget* target, ConversationState& state, const RE
             stackY += cardH + static_cast<float>(Px(state, 4));
         }
         y += rowH + gap;
+    }
+
+    if (ConversationShowsSuggestions(state)) {
+        LayerText(target, L"你可以直接这样说", small, secondary,
+                  viewport.left + Px(state, 4), y, viewportWidth - Px(state, 8), Px(state, 20));
+        const float chipTop = y + Px(state, 24);
+        const float chipGap = static_cast<float>(Px(state, 10));
+        const float chipH = static_cast<float>(Px(state, 38));
+        const float cellW = (viewportWidth - chipGap) * 0.5f;
+        auto chipFill = LayerBrush(target, dark ? 0x18263D : 0xF0F6FF, 0.98f);
+        auto chipBorder = LayerBrush(target, dark ? 0x2D4468 : 0xCFE2FF, 0.96f);
+        auto chipText = LayerBrush(target, dark ? 0x9DC0FF : 0x2B5BFF, 0.98f);
+        for (int i = 0; i < 4; ++i) {
+            const float col = static_cast<float>(i % 2);
+            const float row = static_cast<float>(i / 2);
+            const float chipLeft = viewport.left + col * (cellW + chipGap);
+            const float chipTopY = chipTop + row * (chipH + chipGap);
+            const auto chip = D2D1::RoundedRect(
+                D2D1::RectF(chipLeft, chipTopY, chipLeft + cellW, chipTopY + chipH),
+                static_cast<float>(Px(state, 12)), static_cast<float>(Px(state, 12)));
+            target->FillRoundedRectangle(chip, chipFill.Get());
+            target->DrawRoundedRectangle(chip, chipBorder.Get(), 0.9f);
+            LayerText(target, kConversationSuggestions[i], small, chipText.Get(),
+                      chipLeft + Px(state, 14), chipTopY + Px(state, 9),
+                      cellW - Px(state, 24), chipH - Px(state, 14));
+            SuggestionHit hit{};
+            hit.bounds = {static_cast<LONG>(chipLeft), static_cast<LONG>(chipTopY),
+                          static_cast<LONG>(chipLeft + cellW), static_cast<LONG>(chipTopY + chipH)};
+            hit.text = kConversationSuggestions[i];
+            state.suggestionHits.push_back(hit);
+        }
+        y += Px(state, 118);
     }
 
     if (state.activity.visible) {
@@ -667,40 +700,44 @@ bool RenderConversationLayerSurface(ConversationState& state) {
     // Native child controls do not participate in UpdateLayeredWindow's bitmap.
     // Draw the API selector directly into the same Direct2D surface so its text,
     // border and arrow are guaranteed to be visible on ARM64/x64 alike.
+    // Simple mode (default) hides the selector entirely: novices only need one
+    // configured profile, and switching profiles starts a new conversation.
     UpdateConversationApiProfileRect(state, static_cast<int>(width));
-    const auto selector = D2D1::RoundedRect(
-        D2D1::RectF(
-            static_cast<float>(state.apiProfileRect.left),
-            static_cast<float>(state.apiProfileRect.top),
-            static_cast<float>(state.apiProfileRect.right),
-            static_cast<float>(state.apiProfileRect.bottom)),
-        static_cast<float>(Px(state, 12)), static_cast<float>(Px(state, 12)));
-    auto selectorFill = LayerBrush(target, dark ? 0x1D2737 : 0xF1F4FA, state.busy ? (dark ? 0.55f : 0.60f) : 1.0f);
-    auto selectorOutline = LayerBrush(target, dark ? 0x334155 : 0xDCE4EF, state.busy ? 0.40f : 0.96f);
-    auto selectorText = LayerBrush(target, dark ? (state.busy ? 0x64748B : 0xCBD5E1) : (state.busy ? 0x8895A8 : 0x5B6B82), 0.98f);
-    target->FillRoundedRectangle(selector, selectorFill.Get());
-    target->DrawRoundedRectangle(selector, selectorOutline.Get(), 0.9f);
+    if (state.advancedMode) {
+        const auto selector = D2D1::RoundedRect(
+            D2D1::RectF(
+                static_cast<float>(state.apiProfileRect.left),
+                static_cast<float>(state.apiProfileRect.top),
+                static_cast<float>(state.apiProfileRect.right),
+                static_cast<float>(state.apiProfileRect.bottom)),
+            static_cast<float>(Px(state, 12)), static_cast<float>(Px(state, 12)));
+        auto selectorFill = LayerBrush(target, dark ? 0x1D2737 : 0xF1F4FA, state.busy ? (dark ? 0.55f : 0.60f) : 1.0f);
+        auto selectorOutline = LayerBrush(target, dark ? 0x334155 : 0xDCE4EF, state.busy ? 0.40f : 0.96f);
+        auto selectorText = LayerBrush(target, dark ? (state.busy ? 0x64748B : 0xCBD5E1) : (state.busy ? 0x8895A8 : 0x5B6B82), 0.98f);
+        target->FillRoundedRectangle(selector, selectorFill.Get());
+        target->DrawRoundedRectangle(selector, selectorOutline.Get(), 0.9f);
 
-    std::wstring selectedApiName;
-    if (state.agent) selectedApiName = state.agent->ProfileName();
-    if (selectedApiName.empty()) selectedApiName = state.apiProfiles.empty() ? L"未配置 API" : L"API 配置";
-    const std::wstring selectedApiLabel = L"API · " + selectedApiName;
-    LayerText(
-        target, selectedApiLabel, smallFormat.Get(), selectorText.Get(),
-        state.apiProfileRect.left + Px(state, 11.0f),
-        state.apiProfileRect.top + Px(state, 8.0f),
-        std::max(static_cast<float>(Px(state, 24)),
-                 static_cast<float>(state.apiProfileRect.right - state.apiProfileRect.left - Px(state, 32))),
-        Px(state, 20.0f));
+        std::wstring selectedApiName;
+        if (state.agent) selectedApiName = state.agent->ProfileName();
+        if (selectedApiName.empty()) selectedApiName = state.apiProfiles.empty() ? L"未配置 API" : L"API 配置";
+        const std::wstring selectedApiLabel = L"API · " + selectedApiName;
+        LayerText(
+            target, selectedApiLabel, smallFormat.Get(), selectorText.Get(),
+            state.apiProfileRect.left + Px(state, 11.0f),
+            state.apiProfileRect.top + Px(state, 8.0f),
+            std::max(static_cast<float>(Px(state, 24)),
+                     static_cast<float>(state.apiProfileRect.right - state.apiProfileRect.left - Px(state, 32))),
+            Px(state, 20.0f));
 
-    const float arrowX = state.apiProfileRect.right - Px(state, 13.0f);
-    const float arrowY = (state.apiProfileRect.top + state.apiProfileRect.bottom) * 0.5f;
-    target->DrawLine(
-        D2D1::Point2F(arrowX - Px(state, 4.0f), arrowY - Px(state, 2.0f)),
-        D2D1::Point2F(arrowX, arrowY + Px(state, 2.0f)), selectorText.Get(), 1.3f);
-    target->DrawLine(
-        D2D1::Point2F(arrowX, arrowY + Px(state, 2.0f)),
-        D2D1::Point2F(arrowX + Px(state, 4.0f), arrowY - Px(state, 2.0f)), selectorText.Get(), 1.3f);
+        const float arrowX = state.apiProfileRect.right - Px(state, 13.0f);
+        const float arrowY = (state.apiProfileRect.top + state.apiProfileRect.bottom) * 0.5f;
+        target->DrawLine(
+            D2D1::Point2F(arrowX - Px(state, 4.0f), arrowY - Px(state, 2.0f)),
+            D2D1::Point2F(arrowX, arrowY + Px(state, 2.0f)), selectorText.Get(), 1.3f);
+        target->DrawLine(
+            D2D1::Point2F(arrowX, arrowY + Px(state, 2.0f)),
+            D2D1::Point2F(arrowX + Px(state, 4.0f), arrowY - Px(state, 2.0f)), selectorText.Get(), 1.3f);
+    }
 
     LayerHeaderIcon(target, secondary.Get(), state.pinRect, HeaderGlyphKind::Pin, state.pinned, dark);
     LayerHeaderIcon(target, secondary.Get(), state.historyRect, HeaderGlyphKind::History, false, dark);

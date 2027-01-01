@@ -67,6 +67,11 @@ struct ArtifactHitTarget {
     std::size_t artifactIndex{kNoIndex};
 };
 
+struct SuggestionHit {
+    RECT bounds{};
+    std::wstring text;
+};
+
 struct ActivityStep {
     std::wstring tool;
     std::wstring label;
@@ -112,6 +117,7 @@ struct ConversationState {
     ActivityCard activity;
     std::vector<std::wstring> pendingAttachments;
     std::vector<ArtifactHitTarget> artifactHits;
+    std::vector<SuggestionHit> suggestionHits;
     std::size_t assistantIndex{kNoIndex};
     std::wstring streaming;
     std::wstring lastPrompt;
@@ -132,6 +138,7 @@ struct ConversationState {
     // ppt_create, a second package import). Used to stop *inviting* that.
     bool turnRanTool{};
     bool pinned{};
+    bool advancedMode{};
     bool scrollToBottom{true};
     int scrollOffset{};
     int contentHeight{};
@@ -264,6 +271,41 @@ fs::path ConversationAvatarsRoot() {
 }
 
 const wchar_t* const kConversationAvatarExtensions[] = {L"png", L"jpg", L"jpeg", L"bmp", L"gif"};
+
+const wchar_t* const kConversationSuggestions[] = {
+    L"帮我换一张壁纸",
+    L"桌面加个待办小组件",
+    L"电脑现在卡不卡？",
+    L"帮我做个 PPT",
+};
+
+bool ConversationShowsSuggestions(const ConversationState& state) {
+    if (state.mode != ConversationPanelMode::General) return false;
+    if (state.busy || state.pendingConfirmation) return false;
+    for (const auto& entry : state.entries) {
+        if (entry.kind == EntryKind::User) return false;
+    }
+    return true;
+}
+
+fs::path ConversationUiSettingsPath() {
+    const fs::path stateRoot = whaledesk::paths::StateRoot();
+    return stateRoot.empty() ? fs::path{} : stateRoot / L"Conversation" / L"settings.ini";
+}
+
+bool ReadConversationAdvancedMode() {
+    const fs::path path = ConversationUiSettingsPath();
+    if (path.empty()) return false;
+    return GetPrivateProfileIntW(L"Ui", L"AdvancedMode", 0, path.c_str()) != 0;
+}
+
+void WriteConversationAdvancedMode(bool enabled) {
+    const fs::path path = ConversationUiSettingsPath();
+    if (path.empty()) return;
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    WritePrivateProfileStringW(L"Ui", L"AdvancedMode", enabled ? L"1" : L"0", path.c_str());
+}
 
 std::wstring FindConversationAvatarFile(bool user) {
     const fs::path root = ConversationAvatarsRoot();
@@ -595,8 +637,8 @@ std::wstring ConversationWelcome(ConversationPanelMode mode, bool demoMode) {
             : L"这里是组件 AI 创作工作台。告诉我组件要显示什么、尺寸和交互方式；我会按 content-package-basics → widget-content → content-review 生成可预览的 .mdwidget，你确认后才放到桌面。";
     }
     return demoMode
-        ? L"你好，我是鲸鱼。当前是演示模式：可以说「一键体验」「给我一个动态壁纸」或「右上角加个待办小组件」。配置 API Key 后解锁完整 Agent。"
-        : L"你好，我在这里。直接告诉我你想做什么 —— 也可以说「做一个有飘落落叶的动态壁纸」或「帮我做一个桌面倒数日组件」，我会按内置创作规范生成，你确认后才落到桌面。";
+        ? L"你好，我是鲸鱼。当前是演示模式：可以说「一键体验」「给我一个动态壁纸」或「右上角加个待办小组件」，配置 API Key 后解锁完整电脑操作。"
+        : L"你好，我是鲸鱼。直接说想让我做什么就行 —— 换壁纸、加个待办、看看电脑状态，或者随便聊聊。点下面的例子也可以直接开始。";
 }
 
 bool ContainsHttpStatus(const std::wstring& text, int status) {
@@ -880,8 +922,34 @@ std::wstring UserFacingLocalReply(const std::wstring& command, const Conversatio
 
 bool LooksDestructive(const std::wstring& prompt) {
     const auto lower = Lower(prompt);
-    for (const wchar_t* keyword : {L"删除", L"清空", L"卸载", L"格式化", L"永久移除", L"覆盖原文件",
-                                   L"delete ", L"remove ", L"uninstall", L"format ", L"wipe ", L"erase ", L"overwrite"}) {
+    // A pure how-to question ("怎么删除文件？") is asking for advice, not asking
+    // the assistant to touch anything. Only skip confirmation when there is no
+    // explicit request wording in the sentence.
+    const bool asksHowTo = lower.find(L"怎么") != std::wstring::npos ||
+                           lower.find(L"如何") != std::wstring::npos ||
+                           lower.find(L"为什么") != std::wstring::npos ||
+                           lower.find(L"是什么") != std::wstring::npos ||
+                           lower.find(L"how to") != std::wstring::npos;
+    const bool asksToAct = lower.find(L"帮我") != std::wstring::npos ||
+                           lower.find(L"帮忙") != std::wstring::npos ||
+                           lower.find(L"请") != std::wstring::npos ||
+                           lower.find(L"给我") != std::wstring::npos ||
+                           lower.find(L"麻烦") != std::wstring::npos ||
+                           lower.find(L"把") != std::wstring::npos ||
+                           lower.find(L"能不能") != std::wstring::npos ||
+                           lower.find(L"可以") != std::wstring::npos ||
+                           lower.find(L"直接") != std::wstring::npos ||
+                           lower.find(L"立刻") != std::wstring::npos ||
+                           lower.find(L"马上") != std::wstring::npos ||
+                           lower.find(L"please") != std::wstring::npos;
+    if (asksHowTo && !asksToAct) return false;
+    for (const wchar_t* keyword : {L"删除", L"删掉", L"清空", L"卸载", L"格式化", L"永久移除",
+                                   L"覆盖原文件", L"覆盖", L"移除", L"结束进程", L"杀掉", L"关机",
+                                   L"重启电脑", L"注销", L"注册表", L"运行脚本", L"执行命令", L"执行脚本",
+                                   L"安装软件", L"安装程序", L"禁用服务", L"停止服务",
+                                   L"delete ", L"remove ", L"uninstall", L"format ", L"wipe ", L"erase ",
+                                   L"overwrite", L"rm -rf", L"del /", L"shutdown", L"restart", L"kill ",
+                                   L"regedit", L"taskkill"}) {
         if (lower.find(keyword) != std::wstring::npos) return true;
     }
     return false;
@@ -905,7 +973,7 @@ void ResetActivity(ConversationState& state) {
     state.activity = ActivityCard{};
     state.activity.visible = true;
     state.activity.title = L"正在理解你的请求";
-    state.activity.detail = L"Pi Agent 正在分析并准备执行";
+    state.activity.detail = L"正在理解你的需求，马上开始处理";
     state.activityLogOffset = CurrentPiLogSize();
 }
 
@@ -922,7 +990,7 @@ void UpdateToolStart(ConversationState& state, const std::wstring& tool) {
     state.activity.visible = true;
     state.activity.failed = false;
     state.activity.title = L"正在执行：" + FriendlyToolName(tool);
-    state.activity.detail = L"鲸鱼正在操作你的电脑";
+    state.activity.detail = L"正在帮你处理，请稍等";
     InvalidateConversation(state, true);
 }
 
@@ -1192,6 +1260,12 @@ void SendPrompt(ConversationState& state) {
     if (typedPrompt.empty() && attachments.empty()) return;
 
     const auto lower = Lower(typedPrompt);
+    if (lower == L"/help" && !state.advancedMode) {
+        AppendCompleted(state, typedPrompt,
+                        L"直接说你想做什么就行，例如「帮我换一张壁纸」「桌面加个待办」「电脑现在卡不卡」。\n"
+                        L"需要更多选项时，可以在右上角「…」里开启「高级模式」，再输入 /help 查看完整命令。");
+        return;
+    }
     if (lower == L"/runtime") { AppendCompleted(state, typedPrompt, RuntimeStatusText(state)); return; }
 
     std::wstring actualPrompt = typedPrompt;
@@ -1325,6 +1399,7 @@ int ConfirmationHeight(const ConversationState& state) {
 int ComputeContentHeight(HDC dc, ConversationState& state, int viewportWidth) {
     int total = Px(state, 10);
     for (const auto& entry : state.entries) total += EntryHeight(dc, state, entry, viewportWidth) + Px(state, 14);
+    if (ConversationShowsSuggestions(state)) total += Px(state, 118);
     total += ActivityHeight(state);
     if (state.activity.visible) total += Px(state, 14);
     total += ConfirmationHeight(state);
@@ -1401,6 +1476,7 @@ void DrawConfirmationCard(HDC dc, ConversationState& state, int left, int top, i
 
 void DrawTimeline(HDC dc, ConversationState& state, const RECT& viewport) {
     const int viewportWidth = viewport.right - viewport.left;
+    state.suggestionHits.clear();
     state.contentHeight = ComputeContentHeight(dc, state, viewportWidth);
     const int maxScroll = std::max(0, state.contentHeight - (viewport.bottom - viewport.top));
     if (state.scrollToBottom) {
@@ -1658,6 +1734,10 @@ void SelectConversationApiProfile(ConversationState& state) {
 }
 
 void UpdateConversationApiProfileRect(ConversationState& state, int clientRight) {
+    if (!state.advancedMode) {
+        state.apiProfileRect = {};
+        return;
+    }
     const int headerIconsLeft = clientRight - Px(state, 174);
     const int comboRight = headerIconsLeft - Px(state, 10);
     const int comboLeftLimit = Px(state, 184);
@@ -1899,7 +1979,8 @@ void ShowMoreMenu(ConversationState& state) {
     AppendMenuW(menu, MF_STRING, 5, L"更换我的头像…");
     AppendMenuW(menu, MF_STRING, 6, L"恢复默认头像");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, 3, L"运行状态");
+    if (state.advancedMode) AppendMenuW(menu, MF_STRING, 3, L"运行状态");
+    AppendMenuW(menu, MF_STRING | (state.advancedMode ? MF_CHECKED : 0), 7, L"高级模式");
     POINT point{state.moreRect.left, state.moreRect.bottom};
     ClientToScreen(state.window, &point);
     const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, state.window, nullptr);
@@ -1917,6 +1998,16 @@ void ShowMoreMenu(ConversationState& state) {
         DeleteConversationAvatarFiles(false);
         DeleteConversationAvatarFiles(true);
         InvalidateConversation(state, false);
+    } else if (command == 7) {
+        state.advancedMode = !state.advancedMode;
+        WriteConversationAdvancedMode(state.advancedMode);
+        RECT client{};
+        if (state.window && GetClientRect(state.window, &client)) {
+            UpdateConversationApiProfileRect(state, static_cast<int>(client.right));
+        }
+        AddEntry(state, EntryKind::System, state.advancedMode
+            ? L"已开启高级模式：显示 API 配置切换与运行状态。"
+            : L"已切换为简单模式：隐藏技术选项，只保留常用操作。");
     }
 }
 
@@ -2052,6 +2143,14 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
             return 0;
         }
         if (PointIn(state->moreRect, point)) { ShowMoreMenu(*state); return 0; }
+        for (const auto& hit : state->suggestionHits) {
+            if (!PointIn(hit.bounds, point)) continue;
+            if (!state->busy && !state->pendingConfirmation && !hit.text.empty()) {
+                SetWindowTextW(state->input, hit.text.c_str());
+                SendPrompt(*state);
+            }
+            return 0;
+        }
         if (state->pendingConfirmation && PointIn(state->confirmRect, point)) { ConfirmPending(*state); return 0; }
         if (state->pendingConfirmation && PointIn(state->cancelRect, point)) { CancelPending(*state); return 0; }
         break;
@@ -2061,7 +2160,11 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         POINT point{};
         GetCursorPos(&point);
         ScreenToClient(hwnd, &point);
-        if (PointIn(state->sendRect, point) || PointIn(state->apiProfileRect, point) ||
+        bool overSuggestion = false;
+        for (const auto& hit : state->suggestionHits) {
+            if (PointIn(hit.bounds, point)) { overSuggestion = true; break; }
+        }
+        if (overSuggestion || PointIn(state->sendRect, point) || PointIn(state->apiProfileRect, point) ||
             PointIn(state->avatarRect, point) ||
             PointIn(state->closeRect, point) || PointIn(state->pinRect, point) ||
             PointIn(state->historyRect, point) || PointIn(state->moreRect, point) ||
@@ -2208,6 +2311,7 @@ bool ShowL3CliWindow(HINSTANCE instance, HWND owner, L3Agent& agent, const std::
     state->pi = &gPiRuntime;
     (void)agent;
     state->dpi = std::max(96u, GetDpiForWindow(owner));
+    state->advancedMode = ReadConversationAdvancedMode();
     state->inputBrush = CreateSolidBrush(RGB(255, 255, 255));
     state->inputBrushDark = false;
     RefreshConversationInputBrush(*state);
