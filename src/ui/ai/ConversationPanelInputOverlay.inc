@@ -57,6 +57,23 @@ std::wstring ReadImeComposition(HWND input) {
     return result;
 }
 
+void StripLeadingInputNewlines(HWND input, WNDPROC core) {
+    if (!input || !core || !gConversationImeComposition.empty()) return;
+    const std::wstring text = ReadInputCoreText(input, core);
+    std::size_t count = 0;
+    while (count < text.size() && (text[count] == L'\r' || text[count] == L'\n')) ++count;
+    if (count == 0) return;
+    DWORD selectionStart = 0;
+    DWORD selectionEnd = 0;
+    CallWindowProcW(core, input, EM_GETSEL, reinterpret_cast<WPARAM>(&selectionStart),
+                    reinterpret_cast<LPARAM>(&selectionEnd));
+    CallWindowProcW(core, input, EM_SETSEL, 0, static_cast<LPARAM>(count));
+    CallWindowProcW(core, input, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
+    const DWORD newStart = selectionStart > count ? selectionStart - static_cast<DWORD>(count) : 0;
+    const DWORD newEnd = selectionEnd > count ? selectionEnd - static_cast<DWORD>(count) : 0;
+    CallWindowProcW(core, input, EM_SETSEL, static_cast<WPARAM>(newStart), static_cast<LPARAM>(newEnd));
+}
+
 RECT ConversationInputTextRect(const ConversationState& state) {
     RECT client{};
     GetClientRect(state.window, &client);
@@ -76,9 +93,12 @@ POINT ConversationVisualCaretPoint(ConversationState& state, WNDPROC inputCore =
     if (visible.empty() || !gConversationSurface.dwrite) return caret;
 
     auto format = LayerFormat(static_cast<float>(Px(state, 15)));
+    const float layoutWidth = static_cast<float>(textRect.right - textRect.left);
+    const float layoutHeight = static_cast<float>(textRect.bottom - textRect.top);
+    const float verticalOffset = ConversationInputTextVerticalOffset(
+        visible, format.Get(), layoutWidth, layoutHeight);
     auto layout = ConversationRawInputLayout(
-        visible, format.Get(), static_cast<float>(textRect.right - textRect.left),
-        static_cast<float>(textRect.bottom - textRect.top));
+        visible, format.Get(), layoutWidth, layoutHeight * 2.0f);
     if (!layout) return caret;
 
     DWORD selectionStart = 0;
@@ -96,7 +116,7 @@ POINT ConversationVisualCaretPoint(ConversationState& state, WNDPROC inputCore =
         DWRITE_HIT_TEST_METRICS metrics{};
         if (SUCCEEDED(layout->HitTestTextPosition(hitPosition, atEnd ? TRUE : FALSE, &hitX, &hitY, &metrics))) {
             caret.x = textRect.left + static_cast<LONG>(std::lround(hitX));
-            caret.y = textRect.top + static_cast<LONG>(std::lround(hitY + metrics.height));
+            caret.y = textRect.top + static_cast<LONG>(std::lround(verticalOffset + hitY + metrics.height));
         }
     }
     caret.x = (std::clamp)(caret.x, textRect.left, textRect.right - 1);
@@ -156,6 +176,7 @@ LRESULT CALLBACK ConversationInputOverlayProc(HWND hwnd, UINT message, WPARAM wP
         const LRESULT result = CallWindowProcW(core, hwnd, message, wParam, lParam);
         gConversationImeComposition.clear();
         if (state) {
+            StripLeadingInputNewlines(hwnd, core);
             PositionConversationInputProxyAnchored(*state, core);
             gConversationCaretVisible = true;
             RenderConversationLayerSurface(*state);
@@ -167,6 +188,7 @@ LRESULT CALLBACK ConversationInputOverlayProc(HWND hwnd, UINT message, WPARAM wP
     if (!state) return result;
 
     if (message == WM_SETFOCUS || message == WM_KEYUP || message == WM_CHAR) {
+        if (message == WM_KEYUP || message == WM_CHAR) StripLeadingInputNewlines(hwnd, core);
         PositionConversationInputProxyAnchored(*state, core);
         gConversationCaretVisible = true;
         RenderConversationLayerSurface(*state);

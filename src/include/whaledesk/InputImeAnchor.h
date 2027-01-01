@@ -196,15 +196,17 @@ inline RECT ConversationEditRect(HWND edit) {
     RECT client{};
     GetClientRect(parent, &client);
     const int inputTop =
-        static_cast<int>(client.bottom) - ConversationPx(parent, 64) - ConversationPx(parent, 16);
+        static_cast<int>(client.bottom) - ConversationPx(parent, 90) - ConversationPx(parent, 22);
     const int left = ConversationPx(parent, 38);
-    const int top = inputTop + ConversationPx(parent, 13);
+    // The visible text row shares the send button's vertical band (top 42, height 36)
+    // inside the 90px input card.
+    const int top = inputTop + ConversationPx(parent, 42);
 
     // Keep this in lockstep with ConversationPanel's visible text rectangle:
-    // sendLeft = right-74; mic = -8-34; attach = -4-34; textRight = attach-8.
-    const int visibleRight = static_cast<int>(client.right) - ConversationPx(parent, 162);
+    // sendLeft = right-34-84 = right-118; textRight = sendLeft-12 = right-130.
+    const int visibleRight = static_cast<int>(client.right) - ConversationPx(parent, 130);
     const int right = std::max(left + ConversationPx(parent, 80), visibleRight);
-    const int height = ConversationPx(parent, 38);
+    const int height = ConversationPx(parent, 36);
     result = RECT{left, top, right, top + height};
     return result;
 }

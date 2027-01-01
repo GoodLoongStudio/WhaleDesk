@@ -180,11 +180,13 @@ void FocusConversationInputAtPoint(ConversationState& state, POINT point) {
             state, static_cast<int>(gConversationSurface.width),
             static_cast<int>(gConversationSurface.height));
         const float inputLeft = static_cast<float>(textArea.left);
-        const float layoutTop = static_cast<float>(textArea.top);
         const float layoutHeight = static_cast<float>(textArea.bottom - textArea.top);
         const float layoutWidth = static_cast<float>((std::max)(Px(state, 40), static_cast<int>(textArea.right - textArea.left)));
         auto format = LayerFormat(static_cast<float>(Px(state, 15)));
-        auto layout = ConversationRawInputLayout(inputText, format.Get(), layoutWidth, layoutHeight);
+        const float verticalOffset = ConversationInputTextVerticalOffset(
+            inputText, format.Get(), layoutWidth, layoutHeight);
+        const float layoutTop = static_cast<float>(textArea.top) + verticalOffset;
+        auto layout = ConversationRawInputLayout(inputText, format.Get(), layoutWidth, layoutHeight * 2.0f);
         if (layout) {
             BOOL trailing = FALSE;
             BOOL inside = FALSE;
@@ -239,14 +241,16 @@ void DrawConversationInputFocusAndCaret() {
             *state, static_cast<int>(surface.width), static_cast<int>(surface.height));
         const float inputLeft = static_cast<float>(textArea.left);
         const float inputRight = static_cast<float>(textArea.right);
-        const float layoutTop = static_cast<float>(textArea.top);
         const float layoutHeight = static_cast<float>(textArea.bottom - textArea.top);
         const std::wstring inputText = ReadText(state->input);
         auto format = LayerFormat(static_cast<float>(Px(*state, 15)));
-        auto layout = ConversationRawInputLayout(inputText, format.Get(), inputRight - inputLeft, layoutHeight);
+        const float verticalOffset = ConversationInputTextVerticalOffset(
+            inputText, format.Get(), inputRight - inputLeft, layoutHeight);
+        const float layoutTop = static_cast<float>(textArea.top) + verticalOffset;
+        auto layout = ConversationRawInputLayout(inputText, format.Get(), inputRight - inputLeft, layoutHeight * 2.0f);
 
         float caretX = inputLeft;
-        float caretTop = layoutTop + Px(*state, 5.0f);
+        float caretTop = layoutTop + Px(*state, 9.0f);
         float caretBottom = layoutTop + Px(*state, 27.0f);
         if (layout && !inputText.empty()) {
             DWORD selectionStart = 0;

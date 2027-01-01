@@ -139,6 +139,31 @@ float LayerTextWidth(const std::wstring& text, IDWriteTextFormat* format, float 
     return std::min(maxWidth, std::max(1.0f, metrics.widthIncludingTrailingWhitespace));
 }
 
+Microsoft::WRL::ComPtr<IDWriteTextLayout> LayerRawLayout(
+    const std::wstring& text, IDWriteTextFormat* format, float width, float height = 4096.0f) {
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    if (!format || !gConversationSurface.dwrite) return layout;
+    const wchar_t* content = text.empty() ? L" " : text.c_str();
+    const UINT32 length = text.empty() ? 1u : static_cast<UINT32>(text.size());
+    gConversationSurface.dwrite->CreateTextLayout(
+        content, length, format, std::max(1.0f, width), std::max(1.0f, height),
+        layout.GetAddressOf());
+    return layout;
+}
+
+// Single-line input text and the placeholder are vertically centered in the input row
+// so they line up with the send button instead of hugging the divider above.
+float ConversationInputTextVerticalOffset(const std::wstring& text, IDWriteTextFormat* format,
+                                          float width, float rowHeight) {
+    if (text.empty() || !format) return 0.0f;
+    auto layout = LayerRawLayout(text, format, width, 4096.0f);
+    if (!layout) return 0.0f;
+    DWRITE_TEXT_METRICS metrics{};
+    if (FAILED(layout->GetMetrics(&metrics))) return 0.0f;
+    if (metrics.height <= 0.0f || metrics.height >= rowHeight) return 0.0f;
+    return (rowHeight - metrics.height) * 0.5f;
+}
+
 Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> LayerGradient(
     ID2D1RenderTarget* target, D2D1_POINT_2F start, D2D1_POINT_2F end,
     UINT32 color0, float alpha0, UINT32 color1, float alpha1) {
@@ -810,7 +835,7 @@ bool RenderConversationLayerSurface(ConversationState& state) {
     const float inputRight = static_cast<float>(textArea.right);
     const float inputTextTop = static_cast<float>(textArea.top);
     if (!state.pendingAttachments.empty()) {
-        float chipY = static_cast<float>(inputTop + Px(state, 44));
+        float chipY = static_cast<float>(inputTop + Px(state, 42));
         for (const auto& path : state.pendingAttachments) {
             const float chipH = static_cast<float>(Px(state, 20));
             const auto chip = D2D1::RoundedRect(D2D1::RectF(inputLeft, chipY, inputRight, chipY + chipH),
@@ -822,8 +847,26 @@ bool RenderConversationLayerSurface(ConversationState& state) {
             chipY += chipH + static_cast<float>(Px(state, 2));
         }
     }
-    if (inputText.empty()) LayerText(target, state.inputCue, bodyFormat.Get(), secondary.Get(), inputLeft, inputTextTop, inputRight - inputLeft, Px(state, 30.0f));
-    else LayerText(target, inputText, bodyFormat.Get(), text.Get(), inputLeft, inputTextTop, inputRight - inputLeft, Px(state, 34.0f));
+    const float inputRowHeight = static_cast<float>(Px(state, 36));
+    if (inputText.empty()) {
+        auto cueLayout = LayerRawLayout(state.inputCue, bodyFormat.Get(), inputRight - inputLeft, inputRowHeight * 2.0f);
+        if (cueLayout) {
+            const float offsetY = ConversationInputTextVerticalOffset(
+                state.inputCue, bodyFormat.Get(), inputRight - inputLeft, inputRowHeight);
+            target->DrawTextLayout(
+                D2D1::Point2F(inputLeft, inputTextTop + offsetY),
+                cueLayout.Get(), secondary.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    } else {
+        auto inputLayout = LayerRawLayout(inputText, bodyFormat.Get(), inputRight - inputLeft, inputRowHeight * 2.0f);
+        if (inputLayout) {
+            const float offsetY = ConversationInputTextVerticalOffset(
+                inputText, bodyFormat.Get(), inputRight - inputLeft, inputRowHeight);
+            target->DrawTextLayout(
+                D2D1::Point2F(inputLeft, inputTextTop + offsetY),
+                inputLayout.Get(), text.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
 
     auto footer = LayerLayout(L"Enter 发送 · Shift + Enter 换行 · Esc 停止 / 收起", tinyFormat.Get(), w - Px(state, 80.0f), Px(state, 18.0f));
     if (footer) {

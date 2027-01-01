@@ -179,7 +179,7 @@ inline int ConversationInputTop(const ConversationState& state, int height) {
 }
 
 inline int ConversationInputTextTop(const ConversationState& state, int inputTop) {
-    return inputTop + Px(state, 44) +
+    return inputTop + Px(state, 42) +
            static_cast<int>(state.pendingAttachments.size()) * Px(state, 22);
 }
 
@@ -1358,11 +1358,17 @@ LRESULT CALLBACK InputProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
     auto* state = reinterpret_cast<ConversationState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (!state) return DefWindowProcW(hwnd, message, wParam, lParam);
     if (message == WM_KEYDOWN) {
+        const bool composing = input_ime_detail::HasImeComposition(hwnd);
         if (wParam == VK_RETURN && (GetKeyState(VK_SHIFT) & 0x8000) == 0) {
+            // While an IME composition is active, Enter commits the candidate text;
+            // intercepting it here would send a half-composed message and leave a
+            // stray newline behind in the edit control.
+            if (composing) return CallWindowProcW(state->oldInputProc, hwnd, message, wParam, lParam);
             SendPrompt(*state);
             return 0;
         }
         if (wParam == VK_ESCAPE) {
+            if (composing) return CallWindowProcW(state->oldInputProc, hwnd, message, wParam, lParam);
             if (state->busy) StopTurn(*state);
             else {
                 SaveConversationArchive(*state);

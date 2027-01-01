@@ -79,6 +79,9 @@ LRESULT CALLBACK ConversationImageIntentInputProc(HWND hwnd, UINT message, WPARA
     auto* state = reinterpret_cast<ConversationState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 
     if (state && message == WM_KEYDOWN && wParam == VK_RETURN && (GetKeyState(VK_SHIFT) & 0x8000) == 0) {
+        if (input_ime_detail::HasImeComposition(hwnd)) {
+            return CallWindowProcW(core, hwnd, message, wParam, lParam);
+        }
         if (HandleConversationImageIntent(*state)) return 0;
     }
 
