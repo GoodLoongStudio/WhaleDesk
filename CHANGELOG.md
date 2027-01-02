@@ -17,6 +17,12 @@ WhaleDesK 所有显著变更均记录于此文件。
 
 > 当前内容以 `main` 为准。RC 版本号尚未提升;最终 version bump 只在 Issue #60 的真机验收、参考机性能基线和同一 SHA 发布链验证完成后执行。
 
+### 2027-01-02 · Phase 4 紧凑 NTFS 索引、INI 膨胀修复与空闲 CPU/RAM 优化（`89a47a7f`）
+
+- **Performance**：`WhaleIndexDaemon.cpp` 移除 `lowerPool` 与全盘 `frnToIdx`，改为 `kAsciiLowerTable` 原地忽略大小写匹配、20 字节打包 `IndexEntry`、`baseCount` 有序前缀二分查找与极小 `liveOverlayFrnToIdx`，初始扫描后执行 `shrink_to_fit()` / `HeapCompact` / `SetProcessWorkingSetSize` 并将 USN 轮询放宽至 `1000ms`（保持协议零改动）。
+- **Fixed**：`WallpaperLegacyConfig.cpp` 对 `MonitorTopology` 与错误信息做换行扁平化（`SanitizeIniValue`）、增加 `CompactBloatedDiagnosticsLocked` 自动清理 `[Diagnostics]` 下历史残留 `#` 行，并用 `lastSignature` 避免重复写盘。
+- **Performance**：`WallpaperWebRuntimeCoordinator.cpp` 引入 `ReadFileStamp` 与单次 `LoadWidgetEnableFlags` 缓存及动态空闲等待，`WallpaperEntry.cpp` 优化监督器/协调器等待与工作集回收，`ContentWidgetHost.cpp` 动态调度刷新定时器；`SearchWindow.h`/`SearchWindow.cpp` 启用 `IDXGIDevice3::Trim()`、`1280px` 毛玻璃 WIC 缩放并外提图标转换 `IWICImagingFactory`；新增 `tests/phase4-perf-and-memory.mjs`。
+
 ### 2027-01-02 · Phase 3 UTF-8 收口与 Release PE 加固（`ea15f19a`）
 
 - **Refactored**：新增 `src/include/whaledesk/WhaleUtf8.h` 收口 `RuntimeLogger.h`、`main.cpp`、`GozSearch.cpp`、`WhaleIndexCli.cpp`、`WhaleIndexDaemon.cpp`、`WallpaperLibrary.cpp`、`WhaleContentPackageManager.cpp` 与 `WallpaperControlCenterWebUi.cpp` 共 8 处重复 UTF-8 编解码实现。
