@@ -266,8 +266,11 @@ async function generateImage(prompt: string, fileName: string, signal?: AbortSig
 }
 
 function activateNativeTools(pi: ExtensionAPI) {
+  const simpleMode = process.env.WHALEDESK_CHAT_ADVANCED_MODE !== "1";
+  const blocked = new Set(["bash", "edit", "write", "read", "grep", "find", "ls"]);
   const active = pi.getActiveTools();
-  pi.setActiveTools([...new Set([...active, ...TOOL_NAMES])]);
+  const merged = [...new Set([...active, ...TOOL_NAMES])];
+  pi.setActiveTools(simpleMode ? merged.filter((t) => !blocked.has(t)) : merged);
 }
 )PIEXT";
 
@@ -298,6 +301,7 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
     Type.Object({
       location: Type.Union([Type.Literal("desktop"), Type.Literal("documents"), Type.Literal("downloads")]),
       file_name: Type.String(), content: Type.String(),
+      overwrite: Type.Optional(Type.Boolean()),
     }, { additionalProperties: false }));
   native("folder_list", "List User Folder", "List Desktop, Documents, or Downloads.",
     Type.Object({ location: Type.Union([Type.Literal("desktop"), Type.Literal("documents"), Type.Literal("downloads")]) }, { additionalProperties: false }));
@@ -432,13 +436,6 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
   const APPROVAL_REQUIRED_TOOLS = new Set(["bash", "edit", "write"]);
   const SCRUB_ENV_KEY_RE = /^(WHALEDESK_.*(KEY|TOKEN|SECRET)|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY)$/i;
 
-  const activateChatTools = () => {
-    activateNativeTools(pi);
-    if (CHAT_SIMPLE_MODE) {
-      pi.setActiveTools(pi.getActiveTools().filter((t) => !HIGH_RISK_SHELL_TOOLS.has(t)));
-    }
-  };
-
   if (!CHAT_SIMPLE_MODE) {
     pi.registerTool(createBashToolDefinition(process.cwd(), {
       spawnHook: (ctx) => {
@@ -480,9 +477,9 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
     return undefined;
   });
 
-  pi.on("session_start", () => activateChatTools());
+  pi.on("session_start", () => activateNativeTools(pi));
   pi.on("before_agent_start", async (event) => {
-    activateChatTools();
+    activateNativeTools(pi);
     return {
       systemPrompt: `${event.systemPrompt}\n\n## WhaleDesK Safety\n- Wallpaper changes are preview-first (desktop_preview_wallpaper; presets aurora_flow/neon_flow/ocean_flow); only the user's Apply button commits.\n- Load content_skill_get before authoring any .mdwall/.mdwidget JSON package; never emit widget HTML/CSS/JS.\n- Never claim an action succeeded unless the tool result confirms it.`,
     };
