@@ -123,6 +123,7 @@ inline std::wstring ReadIni(const fs::path& path, const wchar_t* section, const 
 
 inline std::vector<std::wstring> ProfileSections() {
     const auto path = ProfilesPath();
+    if (!path.empty()) WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
     std::array<wchar_t, 32768> sections{};
     const DWORD copied = GetPrivateProfileSectionNamesW(sections.data(), static_cast<DWORD>(sections.size()), path.c_str());
     // 同 ReadIni:段名清单一样会被静默截断。而这一侧的后果更直接 ——
@@ -173,7 +174,13 @@ inline bool NeedsKey(const std::wstring& baseUrl) {
     const auto lower = Lower(baseUrl);
     return lower.find(L"127.0.0.1") == std::wstring::npos &&
            lower.find(L"localhost") == std::wstring::npos &&
-           lower.find(L"[::1]") == std::wstring::npos;
+           lower.find(L"[::1]") == std::wstring::npos &&
+           lower.find(L"0.0.0.0") == std::wstring::npos;
+}
+
+inline bool NeedsKey(const std::wstring& baseUrl, const std::wstring& serviceType) {
+    if (Lower(serviceType).find(L"ollama") != std::wstring::npos) return false;
+    return NeedsKey(baseUrl);
 }
 
 inline RuntimeProfile ReadSection(const std::wstring& section) {
@@ -210,7 +217,7 @@ inline RuntimeProfile ReadSection(const std::wstring& section) {
                lowerType.find(L"gemini") != std::wstring::npos ||
                lowerBase.find(L"generativelanguage") != std::wstring::npos) {
         profile.providerId = L"google";
-    } else if (!NeedsKey(profile.baseUrl)) {
+    } else if (!NeedsKey(profile.baseUrl, profile.serviceType)) {
         profile.providerId = L"local-openai-compatible";
     }
 
@@ -247,7 +254,7 @@ inline RuntimeProfile ReadSection(const std::wstring& section) {
     }
 
     profile.configured = !profile.baseUrl.empty() && !profile.model.empty() &&
-                         (!NeedsKey(profile.baseUrl) || !profile.apiKey.empty()) &&
+                         (!NeedsKey(profile.baseUrl, profile.serviceType) || !profile.apiKey.empty()) &&
                          profile.keyHeaderSafe;
     return profile;
 }

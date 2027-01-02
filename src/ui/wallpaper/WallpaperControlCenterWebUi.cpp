@@ -746,6 +746,48 @@ bool ExportDiagnosticsZip(
     return true;
 }
 
+std::wstring StripNewlines(std::wstring value) {
+    value.erase(std::remove_if(value.begin(), value.end(), [](wchar_t ch) {
+        return ch == L'\r' || ch == L'\n';
+    }), value.end());
+    return settings_detail::Trim(std::move(value));
+}
+
+bool IsLocalApiHint(std::wstring_view url, std::wstring_view serviceType) {
+    auto lower = [](std::wstring_view s) {
+        std::wstring out(s);
+        std::transform(out.begin(), out.end(), out.begin(), [](wchar_t ch) {
+            return static_cast<wchar_t>(std::towlower(ch));
+        });
+        return out;
+    };
+    const std::wstring lu = lower(url);
+    const std::wstring lt = lower(serviceType);
+    return lt.find(L"ollama") != std::wstring::npos ||
+           lu.find(L"127.0.0.1") != std::wstring::npos ||
+           lu.find(L"localhost") != std::wstring::npos ||
+           lu.find(L"[::1]") != std::wstring::npos ||
+           lu.find(L"0.0.0.0") != std::wstring::npos;
+}
+
+std::wstring NormalizeApiBaseUrl(std::wstring url, std::wstring_view serviceType) {
+    url = settings_detail::Trim(std::move(url));
+    if (url.empty()) return url;
+    if (url.find(L"://") == std::wstring::npos) {
+        url = (IsLocalApiHint(url, serviceType) ? L"http://" : L"https://") + url;
+    }
+    while (url.size() > 1 && url.back() == L'/') url.pop_back();
+    return url;
+}
+
+bool HasHttpScheme(const std::wstring& url) {
+    std::wstring prefix = url.substr(0, 8);
+    std::transform(prefix.begin(), prefix.end(), prefix.begin(), [](wchar_t ch) {
+        return static_cast<wchar_t>(std::towlower(ch));
+    });
+    return prefix.rfind(L"http://", 0) == 0 || prefix.rfind(L"https://", 0) == 0;
+}
+
 bool ProfileConfigured(const settings_detail::ApiProfileStore& store, const settings_detail::ApiProfile& p) {
     if (p.baseUrl.empty() || p.model.empty()) return false;
     return !p.NeedsKey() || store.HasKey(p);
@@ -1423,39 +1465,48 @@ struct WallpaperControlCenterWebUi::Impl {
             profile.name = settings_detail::Trim(msg.GetString(L"name"));
             if (profile.name.empty()) profile.name = L"API 配置";
             profile.serviceType = settings_detail::Trim(msg.GetString(L"serviceType", L"OpenAI Compatible"));
-            profile.baseUrl = settings_detail::Trim(msg.GetString(L"baseUrl"));
+            profile.baseUrl = NormalizeApiBaseUrl(msg.GetString(L"baseUrl"), profile.serviceType);
             profile.model = settings_detail::Trim(msg.GetString(L"model"));
-            profile.imageBaseUrl = settings_detail::Trim(msg.GetString(L"imageBaseUrl"));
+            profile.imageBaseUrl = NormalizeApiBaseUrl(msg.GetString(L"imageBaseUrl"), profile.serviceType);
             profile.imageModel = settings_detail::Trim(msg.GetString(L"imageModel"));
 
             for (const auto& existing : profiles) {
                 if (_wcsicmp(existing.id.c_str(), profile.id.c_str()) != 0 &&
                     _wcsicmp(existing.name.c_str(), profile.name.c_str()) == 0) {
-                    replyErr(L"配置名称不能重复；AI 窗口会按这个名称选择 API。");
+                    replyErr(L"配置名称「" + profile.name + L"」已存在，请换一个名称。");
                     return;
                 }
             }
             if (profile.baseUrl.empty()) { replyErr(L"请输入 Base URL。"); return; }
+            if (!HasHttpScheme(profile.baseUrl)) { replyErr(L"Base URL 请以 http:// 或 https:// 开头。"); return; }
+            if (!profile.imageBaseUrl.empty() && !HasHttpScheme(profile.imageBaseUrl)) {
+                replyErr(L"Image Base URL 请以 http:// 或 https:// 开头。");
+                return;
+            }
             if (profile.model.empty()) { replyErr(L"请输入 Model，或点击「探测模型」。"); return; }
             if (api_url::UrlCarriesSecret(profile.baseUrl)) { replyErr(L"Base URL 里含疑似密钥参数；Key 请填到 API Key 字段。"); return; }
             if (api_url::UrlCarriesSecret(profile.imageBaseUrl)) { replyErr(L"Image Base URL 里含疑似密钥参数；请填到 Image API Key 字段。"); return; }
 
-            const std::wstring rawKey = settings_detail::Trim(msg.GetString(L"apiKey"));
+            const std::wstring rawKey = StripNewlines(msg.GetString(L"apiKey"));
             std::wstring effectiveKey = rawKey == kStoredKeyMask ? store.Key(profile) : rawKey;
             if (profile.NeedsKey() && effectiveKey.empty()) { replyErr(L"请输入 API Key。"); return; }
             if (!effectiveKey.empty() && !settings_detail::HeaderSafeSecret(effectiveKey)) {
-                replyErr(L"API Key 包含非法 HTTP Header 字符。");
+                replyErr(L"API Key 包含中文或不可见字符，请检查粘贴内容。");
                 return;
             }
-            if (!rawKey.empty() && rawKey != kStoredKeyMask && !store.SaveKey(profile, rawKey)) {
-                replyErr(L"API Key 写入 Windows 凭据管理器失败。");
-                return;
+            if (!rawKey.empty() && rawKey != kStoredKeyMask) {
+                if (!store.SaveKey(profile, rawKey)) {
+                    replyErr(L"API Key 写入 Windows 凭据管理器失败（Win32=" + std::to_wstring(GetLastError()) + L"）。");
+                    return;
+                }
+            } else if (!profile.NeedsKey() && rawKey.empty()) {
+                store.SaveKey(profile, L"");
             }
 
-            const std::wstring rawImgKey = settings_detail::Trim(msg.GetString(L"imageApiKey"));
+            const std::wstring rawImgKey = StripNewlines(msg.GetString(L"imageApiKey"));
             if (!rawImgKey.empty() && rawImgKey != kStoredKeyMask) {
                 if (!settings_detail::HeaderSafeSecret(rawImgKey) || !store.SaveImageKey(profile, rawImgKey)) {
-                    replyErr(L"Image API Key 保存失败或格式异常。");
+                    replyErr(L"Image API Key 保存失败或包含非法字符。");
                     return;
                 }
             } else if (rawImgKey.empty()) {
@@ -1466,8 +1517,24 @@ struct WallpaperControlCenterWebUi::Impl {
             profile.lastOk = true;
             profile.lastMessage = L"配置已保存。";
             store.Save(profile);
+            if (msg.GetBool(L"makeDefault", false)) {
+                store.MoveToFirst(profile.id);
+            }
             api_profile_notifications::NotifyRuntimeConsumers();
-            replyOk(L"{\"message\":\"配置已保存。列表首个已配置项将作为默认 API。\"}");
+            replyOk(L"{\"id\":" + JsonEscapeString(profile.id)
+                    + L",\"message\":\"配置已保存。列表首个已配置项将作为默认 API。\"}");
+            return;
+        }
+        if (action == L"setDefaultAiProfile") {
+            settings_detail::ApiProfileStore store;
+            const std::wstring targetId = settings_detail::Trim(msg.GetString(L"id"));
+            if (targetId.empty() || !store.MoveToFirst(targetId)) {
+                replyErr(L"未找到指定的 API 配置，请先保存后再设为默认。");
+                return;
+            }
+            api_profile_notifications::NotifyRuntimeConsumers();
+            replyOk(L"{\"id\":" + JsonEscapeString(targetId)
+                    + L",\"message\":\"已设为默认 API 配置。\"}");
             return;
         }
         if (action == L"deleteAiProfile") {
@@ -1487,14 +1554,16 @@ struct WallpaperControlCenterWebUi::Impl {
         if (action == L"probeAiModels" || action == L"testAiConnection") {
             const bool isTest = action == L"testAiConnection";
             const std::wstring profileId = msg.GetString(L"id");
-            const std::wstring baseUrl = settings_detail::Trim(msg.GetString(L"baseUrl"));
-            const std::wstring rawKey = settings_detail::Trim(msg.GetString(L"apiKey"));
+            const std::wstring serviceType = settings_detail::Trim(msg.GetString(L"serviceType", L"OpenAI Compatible"));
+            const std::wstring baseUrl = NormalizeApiBaseUrl(msg.GetString(L"baseUrl"), serviceType);
+            const std::wstring rawKey = StripNewlines(msg.GetString(L"apiKey"));
             const auto token = alive;
             const HWND targetHwnd = host;
-            std::thread([token, targetHwnd, id, isTest, profileId, baseUrl, rawKey]() {
+            std::thread([token, targetHwnd, id, isTest, profileId, serviceType, baseUrl, rawKey]() {
                 settings_detail::ApiProfileStore store;
                 settings_detail::ApiProfile temp;
                 temp.id = profileId;
+                temp.serviceType = serviceType;
                 temp.baseUrl = baseUrl;
                 const std::wstring key = (rawKey.empty() || rawKey == kStoredKeyMask) ? store.Key(temp) : rawKey;
                 auto* reply = new AsyncRpcReply{};
@@ -1502,12 +1571,15 @@ struct WallpaperControlCenterWebUi::Impl {
                 if (baseUrl.empty()) {
                     reply->ok = false;
                     reply->payload = L"请先填写 Base URL。";
+                } else if (!HasHttpScheme(baseUrl)) {
+                    reply->ok = false;
+                    reply->payload = L"Base URL 请以 http:// 或 https:// 开头。";
                 } else if (temp.NeedsKey() && key.empty()) {
                     reply->ok = false;
                     reply->payload = L"请先填写 API Key。";
                 } else if (!key.empty() && !settings_detail::HeaderSafeSecret(key)) {
                     reply->ok = false;
-                    reply->payload = L"API Key 格式异常。";
+                    reply->payload = L"API Key 包含中文或不可见字符，请检查粘贴内容。";
                 } else {
                     L3Agent agent;
                     const ModelProbeResult probe = agent.ProbeModels(baseUrl, key, false);

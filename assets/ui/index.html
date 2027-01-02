@@ -549,14 +549,29 @@
             <span class="header-subtitle">密钥加密存储于 Windows 凭据管理器 · 列表首个已配置项为默认</span>
           </div>
           <div class="header-actions">
-            <button class="btn btn-secondary" id="newAiProfileBtn" type="button">＋ 新增配置</button>
+            <button class="btn btn-primary" id="newAiProfileBtn" type="button">＋ 新增 API 配置</button>
           </div>
         </header>
 
         <div class="ai-layout">
-          <aside class="ai-list-pane" id="aiProfileList"></aside>
+          <aside class="ai-list-col">
+            <div class="ai-list-head">
+              <button class="btn btn-secondary btn-sm ai-list-add-btn" id="newAiProfileListBtn" type="button">＋ 新增配置</button>
+            </div>
+            <div class="ai-list-pane" id="aiProfileList"></div>
+          </aside>
           <div class="ai-form-pane">
             <div class="settings-card ai-card" id="aiFormCard">
+              <div class="ai-preset-bar" id="aiPresetBar" role="group" aria-label="快捷服务商预设">
+                <span class="ai-preset-label">快捷预设</span>
+                <button class="ai-preset-chip" type="button" data-ai-preset="deepseek">DeepSeek</button>
+                <button class="ai-preset-chip" type="button" data-ai-preset="openai">OpenAI</button>
+                <button class="ai-preset-chip" type="button" data-ai-preset="anthropic">Claude</button>
+                <button class="ai-preset-chip" type="button" data-ai-preset="siliconflow">硅基流动</button>
+                <button class="ai-preset-chip" type="button" data-ai-preset="openrouter">OpenRouter</button>
+                <button class="ai-preset-chip" type="button" data-ai-preset="ollama">Ollama 本地</button>
+                <button class="ai-preset-chip" type="button" data-ai-preset="custom">自定义</button>
+              </div>
               <div class="form-grid-2">
                 <div class="field-group">
                   <label for="aiName">配置名称</label>
@@ -616,6 +631,7 @@
 
               <div class="ai-actions">
                 <button class="btn btn-danger-soft" id="aiDeleteBtn" type="button">删除配置</button>
+                <button class="btn btn-secondary" id="aiSetDefaultBtn" type="button">设为默认</button>
                 <div class="ml-auto inline-pair">
                   <button class="btn btn-secondary" id="aiTestBtn" type="button">测试连接</button>
                   <button class="btn btn-primary" id="aiSaveBtn" type="button">保存配置</button>

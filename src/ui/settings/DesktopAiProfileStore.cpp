@@ -1,5 +1,6 @@
 #include "DesktopAiProfileStore.h"
 #include "whaledesk/AppPaths.h"
+#include "whaledesk/RuntimeLogger.h"
 
 #include <windows.h>
 #include <wincred.h>
@@ -36,6 +37,10 @@ std::wstring ReadIni(const fs::path& path, const wchar_t* section, const wchar_t
     GetPrivateProfileStringW(section, key, fallback, buffer.data(),
                              static_cast<DWORD>(buffer.size()), path.c_str());
     return buffer.data();
+}
+
+void FlushIniCache(const fs::path& path) {
+    if (!path.empty()) WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
 }
 
 void WriteIni(const fs::path& path, const wchar_t* section, const wchar_t* key,
@@ -84,7 +89,14 @@ bool WriteCredential(std::wstring_view target, const std::wstring& value) {
     credential.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<wchar_t*>(value.data()));
     credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
     credential.UserName = const_cast<wchar_t*>(L"WhaleDesK");
-    return CredWriteW(&credential, 0) != FALSE;
+    const BOOL ok = CredWriteW(&credential, 0);
+    if (!ok) {
+        whaledesk::log::Warn(
+            L"ApiProfile",
+            L"CredWriteW failed for target=" + std::wstring(target) +
+                L" win32=" + std::to_wstring(GetLastError()));
+    }
+    return ok != FALSE;
 }
 
 void DeleteCredential(std::wstring_view target) {
@@ -113,6 +125,7 @@ ApiProfileStore::ApiProfileStore() : path_(ProfilesPath()) {}
 
 
 std::vector<ApiProfile> ApiProfileStore::Load() {
+    FlushIniCache(path_);
     std::vector<ApiProfile> profiles;
     std::array<wchar_t, 16384> sections{};
     GetPrivateProfileSectionNamesW(sections.data(), static_cast<DWORD>(sections.size()), path_.c_str());
@@ -173,15 +186,79 @@ void ApiProfileStore::Save(const ApiProfile& profile) {
     WriteIni(path_, section.c_str(), L"lastOk", profile.lastOk ? L"1" : L"0");
     WriteIni(path_, section.c_str(), L"lastMessage", profile.lastMessage);
     WriteIni(path_, section.c_str(), L"builtIn", L"0");
+    FlushIniCache(path_);
 }
 
 void ApiProfileStore::SaveAll(const std::vector<ApiProfile>& profiles) {
     for (const auto& profile : profiles) Save(profile);
+    FlushIniCache(path_);
+}
+
+bool ApiProfileStore::MoveToFirst(std::wstring_view id) {
+    if (id.empty()) return false;
+    auto profiles = Load();
+    const std::wstring targetId(id);
+    auto it = std::find_if(profiles.begin(), profiles.end(), [&](const ApiProfile& p) {
+        return _wcsicmp(p.id.c_str(), targetId.c_str()) == 0;
+    });
+    if (it == profiles.end()) return false;
+    if (it != profiles.begin()) {
+        ApiProfile chosen = std::move(*it);
+        profiles.erase(it);
+        profiles.insert(profiles.begin(), std::move(chosen));
+    }
+
+    std::wstring content;
+    content.reserve(profiles.size() * 256u + 16u);
+    auto appendLine = [&](const std::wstring& line) {
+        content += line;
+        content += L"\r\n";
+    };
+    for (const auto& p : profiles) {
+        appendLine(L"[profile:" + p.id + L"]");
+        appendLine(L"name=" + p.name);
+        appendLine(L"type=" + p.serviceType);
+        appendLine(L"baseUrl=" + p.baseUrl);
+        appendLine(L"model=" + p.model);
+        appendLine(L"imageBaseUrl=" + p.imageBaseUrl);
+        appendLine(L"imageModel=" + p.imageModel);
+        appendLine(L"default=0");
+        appendLine(std::wstring(L"lastOk=") + (p.lastOk ? L"1" : L"0"));
+        appendLine(L"lastMessage=" + p.lastMessage);
+        appendLine(L"builtIn=0");
+        content += L"\r\n";
+    }
+
+    std::error_code ec;
+    if (!path_.parent_path().empty()) fs::create_directories(path_.parent_path(), ec);
+    const fs::path tmpPath = path_.wstring() + L".tmp";
+    HANDLE file = CreateFileW(
+        tmpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (!file || file == INVALID_HANDLE_VALUE) {
+        whaledesk::log::Warn(L"ApiProfile", L"MoveToFirst failed to create temp ini, win32=" + std::to_wstring(GetLastError()));
+        return false;
+    }
+    const BYTE bom[2]{0xff, 0xfe};
+    DWORD written = 0;
+    const DWORD bodyBytes = static_cast<DWORD>(content.size() * sizeof(wchar_t));
+    const BOOL okBom = WriteFile(file, bom, sizeof(bom), &written, nullptr);
+    const BOOL okBody = okBom && (bodyBytes == 0 || WriteFile(file, content.data(), bodyBytes, &written, nullptr));
+    CloseHandle(file);
+    if (!okBody || !MoveFileExW(tmpPath.c_str(), path_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD err = GetLastError();
+        DeleteFileW(tmpPath.c_str());
+        whaledesk::log::Warn(L"ApiProfile", L"MoveToFirst failed to replace api-profiles.ini, win32=" + std::to_wstring(err));
+        return false;
+    }
+    FlushIniCache(path_);
+    return true;
 }
 
 void ApiProfileStore::Remove(const ApiProfile& profile) {
     const std::wstring section = L"profile:" + profile.id;
     WritePrivateProfileStringW(section.c_str(), nullptr, nullptr, path_.c_str());
+    FlushIniCache(path_);
     DeleteCredential(CredentialTarget(profile.id));
     DeleteCredential(ImageCredentialTarget(profile.id));
 }

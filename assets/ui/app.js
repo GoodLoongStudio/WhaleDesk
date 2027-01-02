@@ -993,9 +993,125 @@
     };
   }
 
+  const AI_PROVIDER_PRESETS = {
+    deepseek: { name: 'DeepSeek 官方', serviceType: 'OpenAI Compatible', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+    openai: { name: 'OpenAI', serviceType: 'OpenAI Compatible', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
+    anthropic: { name: 'Anthropic Claude', serviceType: 'Anthropic Messages', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-20250514' },
+    siliconflow: { name: '硅基流动', serviceType: 'OpenAI Compatible', baseUrl: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
+    openrouter: { name: 'OpenRouter', serviceType: 'OpenAI Compatible', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4.1-mini' },
+    ollama: { name: 'Ollama 本地', serviceType: 'Ollama Local', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+    custom: { name: '自定义 API', serviceType: 'OpenAI Compatible', baseUrl: '', model: '' },
+  };
+
+  function isLocalAiEndpoint(baseUrl, serviceType) {
+    const u = String(baseUrl || '').toLowerCase();
+    const t = String(serviceType || '').toLowerCase();
+    return t.includes('ollama') || u.includes('127.0.0.1') || u.includes('localhost') || u.includes('[::1]') || u.includes('0.0.0.0');
+  }
+
+  function makeUniqueAiName(baseName) {
+    const base = String(baseName || '新 API 配置').trim() || '新 API 配置';
+    const exists = (name) => state.aiProfiles.some((p) => String(p.name || '').trim().toLowerCase() === name.toLowerCase());
+    if (!exists(base)) return base;
+    for (let i = 2; i < 200; i++) {
+      const candidate = `${base} ${i}`;
+      if (!exists(candidate)) return candidate;
+    }
+    return `${base} ${Date.now() % 10000}`;
+  }
+
+  function clearAiInvalidMarks() {
+    ['aiName', 'aiBaseUrl', 'aiApiKey', 'aiModel'].forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.remove('input-invalid');
+    });
+  }
+
+  function updateAiKeyPlaceholder() {
+    const keyEl = $('aiApiKey');
+    if (!keyEl) return;
+    keyEl.placeholder = isLocalAiEndpoint($('aiBaseUrl').value, $('aiServiceType').value)
+      ? '本地服务无需 Key（可留空）'
+      : 'sk-...';
+  }
+
+  function startNewAiDraft(presetKey = '') {
+    const preset = AI_PROVIDER_PRESETS[presetKey] || null;
+    let draft = state.aiProfiles.find((p) => p.isNew && !p.baseUrl && !p.model);
+    if (!draft) {
+      draft = {
+        id: 'custom-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        name: makeUniqueAiName(preset ? preset.name : '新 API 配置'),
+        serviceType: preset ? preset.serviceType : 'OpenAI Compatible',
+        baseUrl: preset ? preset.baseUrl : '',
+        model: preset ? preset.model : '',
+        imageBaseUrl: '',
+        imageModel: '',
+        hasKey: false,
+        hasImageKey: false,
+        configured: false,
+        lastOk: true,
+        lastMessage: preset
+          ? (presetKey === 'ollama'
+            ? '已套用 Ollama 本地预设：无需 Key，点击「探测模型」或直接保存。'
+            : `已套用「${preset.name}」预设，请填入 API Key 后点击「保存配置」。`)
+          : '选择上方快捷预设，或手动填写 Base URL / API Key / Model 后点击「保存配置」。',
+        isNew: true,
+      };
+      state.aiProfiles.push(draft);
+    } else if (preset) {
+      draft.name = makeUniqueAiName(preset.name);
+      draft.serviceType = preset.serviceType;
+      draft.baseUrl = preset.baseUrl;
+      draft.model = preset.model;
+      draft.lastOk = true;
+      draft.lastMessage = presetKey === 'ollama'
+        ? '已套用 Ollama 本地预设：无需 Key，点击「探测模型」或直接保存。'
+        : `已套用「${preset.name}」预设，请填入 API Key 后点击「保存配置」。`;
+    }
+    state.selectedAiId = draft.id;
+    state.aiProbedModels = [];
+    renderKeys.aiList = '';
+    renderAiList();
+    fillAiForm(draft);
+    const card = $('aiFormCard');
+    if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (preset && preset.baseUrl && presetKey !== 'ollama') $('aiApiKey').focus();
+    else if (presetKey === 'custom') $('aiBaseUrl').focus();
+    else $('aiName').focus();
+  }
+
+  function applyAiPreset(presetKey) {
+    const preset = AI_PROVIDER_PRESETS[presetKey];
+    if (!preset) return;
+    const current = state.aiProfiles.find((p) => p.id === state.selectedAiId);
+    if (!current || !current.isNew) {
+      startNewAiDraft(presetKey);
+      return;
+    }
+    current.serviceType = preset.serviceType;
+    current.baseUrl = preset.baseUrl;
+    current.model = preset.model;
+    if (/^(新 API 配置|自定义 API|未命名配置)/.test(String(current.name || ''))) {
+      current.name = makeUniqueAiName(preset.name);
+    }
+    current.lastOk = true;
+    current.lastMessage = presetKey === 'ollama'
+      ? '已套用 Ollama 本地预设：无需 Key，点击「探测模型」或直接保存。'
+      : (presetKey === 'custom'
+        ? '请填写 Base URL、API Key 与 Model 后点击「保存配置」。'
+        : `已套用「${preset.name}」预设，请填入 API Key 后点击「保存配置」。`);
+    renderKeys.aiList = '';
+    renderAiList();
+    fillAiForm(current);
+    if (presetKey === 'custom') $('aiBaseUrl').focus();
+    else if (presetKey === 'ollama') $('aiModel').focus();
+    else $('aiApiKey').focus();
+  }
+
   function renderAiList() {
     const pane = $('aiProfileList');
-    const aiKey = JSON.stringify(state.aiProfiles.map((p) => [p.id, p.name, p.model, !!p.configured]));
+    const aiKey = JSON.stringify(state.aiProfiles.map((p) => [p.id, p.name, p.model, !!p.configured, !!p.isNew]));
     if (aiKey === renderKeys.aiList && pane.childElementCount === state.aiProfiles.length && state.aiProfiles.length > 0) {
       pane.querySelectorAll('.ai-profile-item').forEach((el) => {
         el.classList.toggle('active', el.dataset.aiId === state.selectedAiId);
@@ -1005,22 +1121,25 @@
     renderKeys.aiList = aiKey;
     pane.innerHTML = '';
     if (state.aiProfiles.length === 0) {
-      pane.innerHTML = '<div style="padding:18px 8px;color:var(--text-muted);text-align:center;font-size:12px">还没有配置<br/>点右上角「＋ 新增配置」</div>';
+      pane.innerHTML = '<div style="padding:18px 8px;color:var(--text-muted);text-align:center;font-size:12px">还没有配置<br/>点上方「＋ 新增配置」</div>';
       return;
     }
-    const firstConfigured = state.aiProfiles.find((p) => p.configured);
+    const firstConfigured = state.aiProfiles.find((p) => p.configured && !p.isNew);
     for (const p of state.aiProfiles) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ai-profile-item' + (p.id === state.selectedAiId ? ' active' : '');
       btn.dataset.aiId = p.id;
       const isDefault = firstConfigured && firstConfigured.id === p.id;
+      const tagHtml = p.isNew
+        ? '<span class="ai-draft-tag">未保存</span>'
+        : (isDefault ? '<span class="ai-default-tag">默认</span>' : '');
       btn.innerHTML = `
         <div class="ai-item-top">
           <span class="ai-item-name">${esc(p.name || '未命名配置')}</span>
-          ${isDefault ? '<span class="ai-default-tag">默认</span>' : ''}
+          ${tagHtml}
         </div>
-        <div class="ai-item-model">${esc(p.model || '未填写模型')}</div>
+        <div class="ai-item-model">${esc(p.model || (p.isNew ? '点击右侧填写或选择预设' : '未填写模型'))}</div>
       `;
       btn.addEventListener('click', () => {
         state.selectedAiId = p.id;
@@ -1042,11 +1161,16 @@
   }
 
   function fillAiForm(p) {
+    clearAiInvalidMarks();
     const has = !!p;
     ['aiName', 'aiServiceType', 'aiBaseUrl', 'aiApiKey', 'aiModel', 'aiImageBaseUrl', 'aiImageModel', 'aiImageApiKey',
       'aiRevealKeyBtn', 'aiCopyKeyBtn', 'aiProbeModelsBtn', 'aiTestBtn', 'aiSaveBtn', 'aiDeleteBtn'].forEach((id) => {
       $(id).disabled = !has;
     });
+    if ($('aiSetDefaultBtn')) {
+      const firstConfigured = state.aiProfiles.find((x) => x.configured && !x.isNew);
+      $('aiSetDefaultBtn').disabled = !has || !!p.isNew || !p.configured || (!!firstConfigured && firstConfigured.id === p.id);
+    }
     if (!has) {
       $('aiName').value = '';
       $('aiBaseUrl').value = '';
@@ -1056,7 +1180,8 @@
       $('aiImageModel').value = '';
       $('aiImageApiKey').value = '';
       $('aiModelChips').innerHTML = '';
-      setAiStatus('点击右上角「＋ 新增配置」开始配置 AI 模型。');
+      updateAiKeyPlaceholder();
+      setAiStatus('点击「＋ 新增 API 配置」或上方快捷预设开始配置 AI 模型。');
       return;
     }
     $('aiName').value = p.name || '';
@@ -1069,6 +1194,7 @@
     $('aiImageBaseUrl').value = p.imageBaseUrl || '';
     $('aiImageModel').value = p.imageModel || '';
     $('aiImageApiKey').value = p.hasImageKey ? '************************' : '';
+    updateAiKeyPlaceholder();
     renderAiModelChips();
     setAiStatus(p.lastMessage || '配置已加载。', p.lastMessage ? (p.lastOk ? 'ok' : 'err') : '');
   }
@@ -1247,14 +1373,18 @@
   }
 
   async function loadAiProfiles(silent = false) {
+    if (silent && state.aiProfiles.some((p) => p.isNew)) return;
     try {
       const data = await rpc('listAiProfiles');
-      state.aiProfiles = data.profiles || [];
+      const fetched = data.profiles || [];
+      const pendingDrafts = state.aiProfiles.filter((p) => p.isNew && !fetched.some((f) => f.id === p.id));
+      state.aiProfiles = fetched.concat(pendingDrafts);
       if (!state.selectedAiId || !state.aiProfiles.some((p) => p.id === state.selectedAiId)) {
         state.selectedAiId = state.aiProfiles.length > 0 ? state.aiProfiles[0].id : '';
       }
       renderAiList();
-      fillAiForm(state.aiProfiles.find((p) => p.id === state.selectedAiId) || null);
+      const selected = state.aiProfiles.find((p) => p.id === state.selectedAiId) || null;
+      if (!silent || !selected || !selected.isNew) fillAiForm(selected);
     } catch (err) {
       if (!silent) toast(err.message, 'err');
     }
@@ -1599,29 +1729,38 @@
     });
 
     // AI Profiles
-    $('newAiProfileBtn').addEventListener('click', () => {
-      const draft = {
-        id: 'custom-' + Date.now(),
-        name: '新 API 配置 ' + (state.aiProfiles.length + 1),
-        serviceType: 'OpenAI Compatible',
-        baseUrl: '',
-        model: '',
-        imageBaseUrl: '',
-        imageModel: '',
-        hasKey: false,
-        hasImageKey: false,
-        configured: false,
-        lastOk: true,
-        lastMessage: '填写 Base URL 与 API Key，再点击「探测模型」或手动输入。',
-        isNew: true,
-      };
-      state.aiProfiles.push(draft);
-      state.selectedAiId = draft.id;
-      state.aiProbedModels = [];
-      renderAiList();
-      fillAiForm(draft);
-      $('aiName').focus();
+    $('newAiProfileBtn').addEventListener('click', () => startNewAiDraft());
+    if ($('newAiProfileListBtn')) {
+      $('newAiProfileListBtn').addEventListener('click', () => startNewAiDraft());
+    }
+    document.querySelectorAll('#aiPresetBar [data-ai-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => applyAiPreset(btn.dataset.aiPreset));
     });
+    $('aiServiceType').addEventListener('change', () => {
+      if ($('aiServiceType').value === 'Ollama Local' && !$('aiBaseUrl').value.trim()) {
+        $('aiBaseUrl').value = 'http://127.0.0.1:11434/v1';
+      }
+      updateAiKeyPlaceholder();
+      const cur = state.aiProfiles.find((p) => p.id === state.selectedAiId);
+      if (cur && cur.isNew) {
+        cur.serviceType = $('aiServiceType').value;
+        cur.baseUrl = $('aiBaseUrl').value.trim();
+      }
+    });
+    ['aiName', 'aiBaseUrl', 'aiModel'].forEach((id) => {
+      $(id).addEventListener('input', () => {
+        $(id).classList.remove('input-invalid');
+        if (id === 'aiBaseUrl') updateAiKeyPlaceholder();
+        const cur = state.aiProfiles.find((p) => p.id === state.selectedAiId);
+        if (cur && cur.isNew) {
+          if (id === 'aiName') cur.name = $('aiName').value;
+          if (id === 'aiBaseUrl') cur.baseUrl = $('aiBaseUrl').value;
+          if (id === 'aiModel') cur.model = $('aiModel').value;
+          renderAiList();
+        }
+      });
+    });
+    $('aiApiKey').addEventListener('input', () => $('aiApiKey').classList.remove('input-invalid'));
     $('aiRevealKeyBtn').addEventListener('click', async () => {
       const input = $('aiApiKey');
       if (input.type === 'text') {
@@ -1660,6 +1799,7 @@
       try {
         const res = await rpc('probeAiModels', {
           id: state.selectedAiId,
+          serviceType: $('aiServiceType').value,
           baseUrl: $('aiBaseUrl').value.trim(),
           apiKey: $('aiApiKey').value.trim(),
         });
@@ -1671,6 +1811,7 @@
         setAiStatus(res.message || `探测到 ${state.aiProbedModels.length} 个模型`, 'ok');
       } catch (err) {
         setAiStatus(err.message, 'err');
+        toast(err.message, 'err');
       } finally {
         $('aiProbeModelsBtn').disabled = false;
       }
@@ -1682,6 +1823,7 @@
         const res = await rpc('testAiConnection', {
           id: state.selectedAiId,
           name: $('aiName').value.trim(),
+          serviceType: $('aiServiceType').value,
           baseUrl: $('aiBaseUrl').value.trim(),
           apiKey: $('aiApiKey').value.trim(),
           model: $('aiModel').value.trim(),
@@ -1693,28 +1835,79 @@
         setAiStatus(res.message || '连接正常', 'ok');
       } catch (err) {
         setAiStatus(err.message, 'err');
+        toast(err.message, 'err');
       } finally {
         $('aiTestBtn').disabled = false;
       }
     });
+    if ($('aiSetDefaultBtn')) {
+      $('aiSetDefaultBtn').addEventListener('click', async () => {
+        if (!state.selectedAiId) return;
+        try {
+          const res = await rpc('setDefaultAiProfile', { id: state.selectedAiId });
+          toast(res.message || '已设为默认 API 配置', 'ok');
+          await loadAiProfiles();
+        } catch (err) {
+          setAiStatus(err.message, 'err');
+          toast(err.message, 'err');
+        }
+      });
+    }
     $('aiSaveBtn').addEventListener('click', async () => {
+      clearAiInvalidMarks();
+      const name = $('aiName').value.trim();
+      const serviceType = $('aiServiceType').value;
+      const baseUrl = $('aiBaseUrl').value.trim();
+      const apiKey = $('aiApiKey').value.trim();
+      const model = $('aiModel').value.trim();
+      const needsKey = !isLocalAiEndpoint(baseUrl, serviceType);
+      const failField = (fieldId, msg) => {
+        const el = $(fieldId);
+        if (el) {
+          el.classList.add('input-invalid');
+          el.focus();
+        }
+        setAiStatus(msg, 'err');
+        toast(msg, 'err');
+        const banner = $('aiStatusBanner');
+        if (banner && banner.scrollIntoView) banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      };
+      if (!baseUrl) { failField('aiBaseUrl', '请输入 Base URL（或点击上方快捷预设）。'); return; }
+      if (needsKey && !apiKey) { failField('aiApiKey', '请输入 API Key（本地 Ollama 无需填写）。'); return; }
+      if (!model) { failField('aiModel', '请输入 Model，或点击「探测模型」。'); return; }
+
+      const targetId = state.selectedAiId || ('custom-' + Date.now());
+      const saveBtn = $('aiSaveBtn');
+      const prevText = saveBtn.textContent;
+      saveBtn.disabled = true;
+      saveBtn.textContent = '保存中…';
       try {
         const res = await rpc('saveAiProfile', {
-          id: state.selectedAiId,
-          name: $('aiName').value.trim(),
-          serviceType: $('aiServiceType').value,
-          baseUrl: $('aiBaseUrl').value.trim(),
-          apiKey: $('aiApiKey').value.trim(),
-          model: $('aiModel').value.trim(),
+          id: targetId,
+          name,
+          serviceType,
+          baseUrl,
+          apiKey,
+          model,
           imageBaseUrl: $('aiImageBaseUrl').value.trim(),
           imageModel: $('aiImageModel').value.trim(),
           imageApiKey: $('aiImageApiKey').value.trim(),
         });
+        const savedId = (res && res.id) || targetId;
+        state.aiProfiles = state.aiProfiles.filter((p) => p.id !== targetId && p.id !== savedId);
+        state.selectedAiId = savedId;
+        renderKeys.aiList = '';
         setAiStatus(res.message || '配置已保存', 'ok');
         toast('AI 配置已保存', 'ok');
         await loadAiProfiles();
       } catch (err) {
         setAiStatus(err.message, 'err');
+        toast(err.message, 'err');
+        const banner = $('aiStatusBanner');
+        if (banner && banner.scrollIntoView) banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = prevText;
       }
     });
     $('aiDeleteBtn').addEventListener('click', () => {

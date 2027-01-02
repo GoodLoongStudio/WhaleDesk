@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cwctype>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -24,8 +26,19 @@ struct ApiProfile {
     bool builtIn{};
 
     bool NeedsKey() const {
-        return baseUrl.find(L"127.0.0.1") == std::wstring::npos &&
-               baseUrl.find(L"localhost") == std::wstring::npos;
+        auto lower = [](std::wstring s) {
+            std::transform(s.begin(), s.end(), s.begin(), [](wchar_t ch) {
+                return static_cast<wchar_t>(std::towlower(ch));
+            });
+            return s;
+        };
+        const std::wstring url = lower(baseUrl);
+        const std::wstring type = lower(serviceType);
+        if (type.find(L"ollama") != std::wstring::npos) return false;
+        return url.find(L"127.0.0.1") == std::wstring::npos &&
+               url.find(L"localhost") == std::wstring::npos &&
+               url.find(L"[::1]") == std::wstring::npos &&
+               url.find(L"0.0.0.0") == std::wstring::npos;
     }
 };
 
@@ -37,6 +50,7 @@ public:
     std::vector<ApiProfile> Load();
     void Save(const ApiProfile& profile);
     void SaveAll(const std::vector<ApiProfile>& profiles);
+    bool MoveToFirst(std::wstring_view id);
     void Remove(const ApiProfile& profile);
     bool HasKey(const ApiProfile& profile) const;
     std::wstring Key(const ApiProfile& profile) const;

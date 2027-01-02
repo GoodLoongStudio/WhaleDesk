@@ -676,3 +676,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify AI API profile creation, presets, cache flush, and set-default flow
+        shell: bash
+        run: |
+          out=$(node tests/ai-profile-add-and-default.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
