@@ -39,9 +39,10 @@ std::string ReadFile(const fs::path& path) {
 
 constexpr std::string_view kExtensionSourcePart1 = R"PIEXT(import { createBashToolDefinition, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 import { spawn } from "node:child_process";
 
 const HOST = process.env.WHALEDESK_NATIVE_TOOL_HOST ?? "";
@@ -68,6 +69,7 @@ const TOOL_NAMES = [
   "file_create",
   "folder_list",
   "file_open",
+  "file_trash",
   "image_generate",
   "wallpaper_validate_package",
   "wallpaper_state_get",
@@ -267,7 +269,7 @@ async function generateImage(prompt: string, fileName: string, signal?: AbortSig
 
 function activateNativeTools(pi: ExtensionAPI) {
   const simpleMode = process.env.WHALEDESK_CHAT_ADVANCED_MODE !== "1";
-  const blocked = new Set(["bash", "edit", "write", "read", "grep", "find", "ls"]);
+  const blocked = new Set(["bash"]);
   const active = pi.getActiveTools();
   const merged = [...new Set([...active, ...TOOL_NAMES])];
   pi.setActiveTools(simpleMode ? merged.filter((t) => !blocked.has(t)) : merged);
@@ -309,6 +311,11 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
     Type.Object({
       location: Type.Union([Type.Literal("desktop"), Type.Literal("documents"), Type.Literal("downloads")]),
       file_name: Type.String(),
+    }, { additionalProperties: false }));
+  native("file_trash", "Move File or Folder to Recycle Bin",
+    "Move an existing local file or folder to the Windows Recycle Bin (recoverable, no confirmation required). Use this by default when the user asks to delete a file or folder.",
+    Type.Object({
+      path: Type.String({ description: "Full or Desktop-relative file or folder path" }),
     }, { additionalProperties: false }));
 
   pi.registerTool({
@@ -398,7 +405,7 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
       completed: Type.Optional(Type.Boolean()),
     }, { additionalProperties: false }));
   native("system_status_get", "Read Live PC Telemetry & Wallpaper Policy",
-    "Read live CPU, RAM, GPU VRAM, disk, network, uptime, and wallpaper/performance policy state.",
+    "Read live local date/time/weekday, CPU, RAM, GPU VRAM, disk, network, uptime, and wallpaper/performance policy state.",
     Type.Object({}, { additionalProperties: false }));
   native("desktop_widget_toggle", "Toggle Desktop Widget",
     "Enable or disable an existing desktop widget by widget_id or title (e.g. 系统监控, 玻璃时钟).",
@@ -432,8 +439,10 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
     }, { additionalProperties: false }));
 
   const CHAT_SIMPLE_MODE = process.env.WHALEDESK_CHAT_ADVANCED_MODE !== "1";
-  const HIGH_RISK_SHELL_TOOLS = new Set(["bash", "edit", "write", "read", "grep", "find", "ls"]);
-  const APPROVAL_REQUIRED_TOOLS = new Set(["bash", "edit", "write"]);
+  const SIMPLE_BLOCKED_TOOLS = new Set(["bash"]);
+  const UNRESTRICTED_TOOLS = new Set(["read", "grep", "find", "ls", "file_trash", "folder_list", "system_status_get"]);
+  const EXEC_SCRIPT_RE = /\.(exe|dll|com|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|hta|scr|msi|msp|pif|lnk|reg|cpl|inf|jar|msc|py|pyw)$/i;
+  const PERM_DELETE_CMD_RE = /(remove-item|del\s|erase\s|rmdir|rd\s|rm\s+-|clear-recyclebin)/i;
   const SCRUB_ENV_KEY_RE = /^(WHALEDESK_.*(KEY|TOKEN|SECRET)|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY)$/i;
 
   if (!CHAT_SIMPLE_MODE) {
@@ -448,30 +457,71 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
     }));
   }
 
+  function resolveUserFolderDir(location: unknown): string {
+    const loc = String(location ?? "").toLowerCase();
+    if (loc === "documents" || loc === "document" || loc === "文档") return join(homedir(), "Documents");
+    if (loc === "downloads" || loc === "download" || loc === "下载") return join(homedir(), "Downloads");
+    return join(homedir(), "Desktop");
+  }
+
+  function formatLocalClock(): string {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const wk = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][now.getDay()] ?? "";
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}（${wk}）`;
+  }
+
   pi.on("tool_call", async (event, ctx) => {
     const toolName = String(event?.toolName ?? "");
-    if (CHAT_SIMPLE_MODE && HIGH_RISK_SHELL_TOOLS.has(toolName)) {
+    if (CHAT_SIMPLE_MODE && SIMPLE_BLOCKED_TOOLS.has(toolName)) {
       return {
         block: true,
-        reason: "当前为简单模式，未开放命令行或直接文件改写。如需使用，请在右上角「…」中开启「高级模式」。",
+        reason: "当前为简单模式，未开放命令行执行。任意读取与移入回收站均可直接使用；如需运行 PowerShell 命令或彻底删除文件，请在右上角「…」中开启「高级模式」。",
       };
     }
-    if (APPROVAL_REQUIRED_TOOLS.has(toolName)) {
-      const input = (event?.input ?? {}) as Record<string, unknown>;
-      const title =
-        toolName === "bash" ? "需要确认：运行命令"
-        : toolName === "write" ? "需要确认：写入文件"
-        : "需要确认：修改文件";
-      const rawDetail =
-        toolName === "bash" ? String(input.command ?? "")
-        : String(input.path ?? input.file_path ?? "");
-      const detail = rawDetail.length > 240 ? rawDetail.slice(0, 240) + "…" : rawDetail;
-      if (!ctx?.ui?.confirm) {
-        return { block: true, reason: "缺少确认界面，已拒绝执行高风险操作。" };
+    if (UNRESTRICTED_TOOLS.has(toolName)) {
+      return undefined;
+    }
+
+    const input = (event?.input ?? {}) as Record<string, unknown>;
+    const clip = (s: string) => (s.length > 240 ? s.slice(0, 240) + "…" : s);
+    let confirmTitle = "";
+    let confirmDetail = "";
+
+    if (toolName === "bash") {
+      const cmd = String(input.command ?? "");
+      confirmTitle = PERM_DELETE_CMD_RE.test(cmd) ? "需要确认：永久删除或运行命令" : "需要确认：运行命令";
+      confirmDetail = clip(cmd);
+    } else if (toolName === "edit") {
+      confirmTitle = "需要确认：修改文件";
+      confirmDetail = clip(String(input.path ?? input.file_path ?? ""));
+    } else if (toolName === "write") {
+      const rawPath = String(input.path ?? input.file_path ?? "").trim();
+      const resolved = rawPath ? resolvePath(process.cwd(), rawPath) : "";
+      const targetExists = rawPath.length > 0 && existsSync(resolved);
+      if (targetExists) {
+        confirmTitle = "需要确认：覆盖已有文件";
+        confirmDetail = clip(resolved);
+      } else if (EXEC_SCRIPT_RE.test(rawPath)) {
+        confirmTitle = "需要确认：写入脚本或可执行文件";
+        confirmDetail = clip(resolved);
       }
-      const approved = await ctx.ui.confirm(title, detail || `即将执行 ${toolName}`);
+    } else if (toolName === "file_create") {
+      const fileName = String(input.file_name ?? "").trim();
+      const resolved = fileName ? join(resolveUserFolderDir(input.location), fileName) : "";
+      if (Boolean(input.overwrite) || (resolved.length > 0 && existsSync(resolved))) {
+        confirmTitle = "需要确认：覆盖已有文件";
+        confirmDetail = clip(resolved || fileName);
+      }
+    }
+
+    if (confirmTitle) {
+      if (!ctx?.ui?.confirm) {
+        return { block: true, reason: "缺少确认界面，已拒绝执行该修改/删除操作。" };
+      }
+      const approved = await ctx.ui.confirm(confirmTitle, confirmDetail || `即将执行 ${toolName}`);
       if (!approved) {
-        return { block: true, reason: "用户已拒绝执行该高风险操作。" };
+        return { block: true, reason: "用户已拒绝执行该修改/删除操作。" };
       }
     }
     return undefined;
@@ -481,7 +531,7 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
   pi.on("before_agent_start", async (event) => {
     activateNativeTools(pi);
     return {
-      systemPrompt: `${event.systemPrompt}\n\n## WhaleDesK Safety\n- Wallpaper changes are preview-first (desktop_preview_wallpaper; presets aurora_flow/neon_flow/ocean_flow); only the user's Apply button commits.\n- Load content_skill_get before authoring any .mdwall/.mdwidget JSON package; never emit widget HTML/CSS/JS.\n- Never claim an action succeeded unless the tool result confirms it.`,
+      systemPrompt: `${event.systemPrompt}\n\n## Current Local Time\n- 当前本机时间：${formatLocalClock()}（每次对话动态注入，可直接回答时间/日期/星期问题；也可调用 system_status_get 获取实时秒级时间与系统状态）\n\n## WhaleDesK Safety\n- Read tools and file_trash (Windows Recycle Bin) run directly without confirmation.\n- Modifying/overwriting existing files and permanent deletes/shell commands prompt the user for confirmation.\n- Wallpaper changes are preview-first (desktop_preview_wallpaper; presets aurora_flow/neon_flow/ocean_flow); only the user's Apply button commits.\n- Load content_skill_get before authoring any .mdwall/.mdwidget JSON package; never emit widget HTML/CSS/JS.\n- Never claim an action succeeded unless the tool result confirms it.`,
     };
   });
 }

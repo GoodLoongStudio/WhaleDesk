@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 const read = (p) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 
-// 1. Simple mode chat allowlist excludes bash/edit/write/read/grep/find/ls
+// 1. Simple mode excludes bash, allows unrestricted read + Recycle Bin file_trash + confirmed edit/write
 const profile = read("src/desktop/control/PiLaunchProfile.cpp");
 const decl = profile.indexOf("const wchar_t kPiChatSimpleToolAllowlist[] =");
 assert.notStrictEqual(decl, -1, "kPiChatSimpleToolAllowlist must be defined");
@@ -16,8 +16,9 @@ const simpleTools = new Set(
     .map((s) => s.trim())
     .filter(Boolean)
 );
-for (const forbidden of ["bash", "edit", "write", "read", "grep", "find", "ls"]) {
-  assert.ok(!simpleTools.has(forbidden), `simple mode allowlist must exclude ${forbidden}`);
+assert.ok(!simpleTools.has("bash"), "simple mode allowlist must exclude bash");
+for (const allowed of ["read", "grep", "find", "ls", "edit", "write", "file_trash"]) {
+  assert.ok(simpleTools.has(allowed), `simple mode allowlist must include ${allowed}`);
 }
 assert.match(profile, /PiLaunchProfile MakeChatLaunchProfileForMode\(/,
   "MakeChatLaunchProfileForMode must exist");
@@ -32,22 +33,30 @@ assert.match(piRuntime, /extension_ui_request/, "PiRuntime must handle extension
 assert.match(piRuntime, /extension_ui_response/, "PiRuntime must reply with extension_ui_response");
 assert.match(piRuntime, /WHALEDESK_CHAT_ADVANCED_MODE/, "PiRuntime must export WHALEDESK_CHAT_ADVANCED_MODE");
 
-// 3. Extension enforces tool_call gate and scrubs API keys from bash env
+// 3. Extension enforces tool_call gate (free read/trash, confirm edit/overwrite/bash), injects clock, and scrubs API keys
 const ext = read("src/ai/pi/PiNativeToolsExtension.cpp");
 assert.match(ext, /pi\.on\("tool_call"/, "extension must install tool_call hook");
 assert.match(ext, /ctx\.ui\.confirm/, "extension must request user confirmation via ctx.ui.confirm");
+assert.match(ext, /UNRESTRICTED_TOOLS = new Set\(\["read", "grep", "find", "ls", "file_trash"/, "extension must allow read & Recycle Bin trash without confirm");
+assert.match(ext, /需要确认：修改文件/, "extension must confirm edit");
+assert.match(ext, /需要确认：覆盖已有文件/, "extension must confirm overwriting existing files");
+assert.match(ext, /formatLocalClock/, "extension must inject current local time in before_agent_start");
 assert.match(ext, /createBashToolDefinition/, "extension must wrap bash tool definition");
 assert.match(ext, /SCRUB_ENV_KEY_RE/, "extension must scrub secret env keys from bash child");
 
-// 4. NativeTools uses WhaleJson and WhaleToolSafetyPolicy
+// 4. NativeTools uses WhaleJson, WhaleToolSafetyPolicy, Recycle Bin trash, and live clock telemetry
 const nativeTools = read("src/ai/tools/NativeTools.cpp");
 const safetyPolicy = read("src/include/whaledesk/WhaleToolSafetyPolicy.h");
 for (const blocked of [".cmd", ".bat", ".ps1", ".exe", ".vbs", ".hta"]) {
   assert.ok(safetyPolicy.includes(`L"${blocked}"`), `safety policy must block ${blocked}`);
 }
+assert.match(safetyPolicy, /ShouldBlockFileTrash\(/, "safety policy must define ShouldBlockFileTrash");
 assert.match(nativeTools, /ShouldBlockFileCreate\(/, "CreateFile must call ShouldBlockFileCreate");
 assert.match(nativeTools, /ShouldBlockFileOpen\(/, "OpenFile must call ShouldBlockFileOpen");
+assert.match(nativeTools, /ShouldBlockFileTrash\(/, "TrashFile must call ShouldBlockFileTrash");
+assert.match(nativeTools, /FOF_ALLOWUNDO/, "TrashFile must move items to the Windows Recycle Bin");
 assert.match(nativeTools, /ParseJsonUtf8\(/, "NativeTools must use full JSON parser WhaleJson.h");
+assert.match(read("src/ai/tools/DesktopWidgetTools.cpp"), /GetLocalTime\(&localNow\)/, "system_status_get must report live local time");
 
 // 5. Control Center WebView2 disables DevTools by default and hides plaintext keys
 const cc = read("src/ui/wallpaper/WallpaperControlCenterWebUi.cpp");

@@ -1015,12 +1015,25 @@ bool LooksDestructive(const std::wstring& prompt) {
                            lower.find(L"马上") != std::wstring::npos ||
                            lower.find(L"please") != std::wstring::npos;
     if (asksHowTo && !asksToAct) return false;
-    for (const wchar_t* keyword : {L"删除", L"删掉", L"清空", L"卸载", L"格式化", L"永久移除",
-                                   L"覆盖原文件", L"覆盖", L"移除", L"结束进程", L"杀掉", L"关机",
+    const bool mentionsTrash = lower.find(L"回收站") != std::wstring::npos ||
+                               lower.find(L"recycle") != std::wstring::npos ||
+                               lower.find(L"trash") != std::wstring::npos;
+    const bool mentionsPermanent = lower.find(L"永久") != std::wstring::npos ||
+                                   lower.find(L"彻底") != std::wstring::npos ||
+                                   lower.find(L"清空回收站") != std::wstring::npos ||
+                                   lower.find(L"rm -rf") != std::wstring::npos ||
+                                   lower.find(L"del /") != std::wstring::npos ||
+                                   lower.find(L"shift+del") != std::wstring::npos;
+    if (mentionsTrash && !mentionsPermanent) return false;
+    // File edits, overwrites, and shell commands are confirmed precisely at the
+    // tool_call gate (allowing unrestricted reads and Recycle Bin soft-deletes).
+    for (const wchar_t* keyword : {L"永久删除", L"彻底删除", L"永久移除", L"清空回收站",
+                                   L"清空", L"卸载", L"格式化",
+                                   L"结束进程", L"杀掉", L"关机",
                                    L"重启电脑", L"注销", L"注册表", L"运行脚本", L"执行命令", L"执行脚本",
                                    L"安装软件", L"安装程序", L"禁用服务", L"停止服务",
-                                   L"delete ", L"remove ", L"uninstall", L"format ", L"wipe ", L"erase ",
-                                   L"overwrite", L"rm -rf", L"del /", L"shutdown", L"restart", L"kill ",
+                                   L"uninstall", L"format ", L"wipe ",
+                                   L"rm -rf", L"del /", L"shutdown", L"restart", L"kill ",
                                    L"regedit", L"taskkill"}) {
         if (lower.find(keyword) != std::wstring::npos) return true;
     }

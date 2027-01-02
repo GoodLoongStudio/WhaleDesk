@@ -19,6 +19,8 @@ inline std::wstring FriendlyToolName(const std::wstring& raw) {
     if (raw == L"file_create") return L"创建文件";
     if (raw == L"folder_list") return L"查看文件夹";
     if (raw == L"file_open") return L"打开文件";
+    if (raw == L"file_trash") return L"移入回收站";
+    if (raw == L"system_status_get") return L"读取本机状态与时间";
     if (raw == L"image_generate") return L"生成图片";
     if (raw == L"settings_open") return L"打开鲸鱼设置";
     if (raw == L"wallpaper_validate_package") return L"检查壁纸包";

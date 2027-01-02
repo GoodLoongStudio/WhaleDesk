@@ -112,6 +112,7 @@ bool IsAllowedPiNativeTool(std::string_view tool) {
            tool == "file_create" ||
            tool == "folder_list" ||
            tool == "file_open" ||
+           tool == "file_trash" ||
            tool == "wallpaper_validate_package" ||
            tool == "wallpaper_state_get" ||
            tool == "desktop_widget_list" ||

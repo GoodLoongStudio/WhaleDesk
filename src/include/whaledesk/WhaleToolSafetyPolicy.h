@@ -82,4 +82,45 @@ inline SafetyDecision ShouldBlockFileOpen(std::wstring_view filename) noexcept {
     return {false, L""};
 }
 
+inline SafetyDecision ShouldBlockFileTrash(std::wstring_view rawPath) {
+    std::wstring path(rawPath);
+    while (!path.empty() && (path.back() == L' ' || path.back() == L'\t')) path.pop_back();
+    if (path.empty()) {
+        return {true, L"安全策略：移入回收站的路径不能为空。"};
+    }
+    if (path.size() >= 2 && path.find(L':', 2) != std::wstring::npos) {
+        return {true, L"安全策略：不允许操作包含备用数据流的路径。"};
+    }
+    for (auto& ch : path) {
+        if (ch == L'/') ch = L'\\';
+        ch = AsciiLower(ch);
+    }
+    if (path.rfind(L"\\\\", 0) == 0) {
+        return {true, L"安全策略：不支持将网络 UNC 路径移入回收站。"};
+    }
+    while (path.size() > 3 && path.back() == L'\\') path.pop_back();
+    if (path.size() <= 3 && path.size() >= 2 && path[1] == L':') {
+        return {true, L"安全策略：不允许将磁盘根目录移入回收站。"};
+    }
+    if (path.size() >= 3 && path[1] == L':' && path[2] == L'\\') {
+        const std::wstring_view rest(path.data() + 2, path.size() - 2);
+        static constexpr std::wstring_view kProtectedRoots[] = {
+            L"\\windows",
+            L"\\program files",
+            L"\\program files (x86)",
+            L"\\programdata",
+            L"\\users",
+        };
+        for (const auto protectedRoot : kProtectedRoots) {
+            if (rest == protectedRoot) {
+                return {true, L"安全策略：不允许将系统关键目录移入回收站。"};
+            }
+            if (protectedRoot == L"\\windows" && rest.rfind(L"\\windows\\", 0) == 0) {
+                return {true, L"安全策略：不允许将 Windows 系统目录下的文件移入回收站。"};
+            }
+        }
+    }
+    return {false, L""};
+}
+
 } // namespace whaledesk::tool_safety

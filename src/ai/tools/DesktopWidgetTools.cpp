@@ -167,8 +167,19 @@ NativeToolResult SystemStatusGet() {
     const std::wstring focusAct = ReadIniActionLabel(wallpaperIni, L"FocusedAction", L"normal");
     const std::wstring gameAct = ReadIniActionLabel(wallpaperIni, L"GameRunningAction", L"pause");
 
+    SYSTEMTIME localNow{};
+    GetLocalTime(&localNow);
+    static constexpr const wchar_t* kWeekdays[7] = {
+        L"周日", L"周一", L"周二", L"周三", L"周四", L"周五", L"周六"
+    };
+    wchar_t timeBuf[64]{};
+    swprintf_s(timeBuf, L"%04u-%02u-%02u %02u:%02u:%02u（%s）",
+               localNow.wYear, localNow.wMonth, localNow.wDay,
+               localNow.wHour, localNow.wMinute, localNow.wSecond,
+               kWeekdays[localNow.wDayOfWeek % 7]);
+
     std::wostringstream out;
-    out << L"本机实时状态：";
+    out << L"本机实时状态：当前本机时间=" << timeBuf << L"；";
     if (snap.hasCpu) {
         out << L"CPU=" << static_cast<int>(snap.cpuPercent + 0.5f) << L"%";
     } else {

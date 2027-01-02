@@ -345,7 +345,7 @@ PiRuntime::ProviderSetup PiRuntime::BuildProviderSetup(const L3Agent& agent) con
                       L"|img=" + setup.imageProvider + L":" + setup.imageBaseUrl + L":" + setup.imageModel +
                       L":key=" + std::to_wstring(static_cast<unsigned long long>(imageCredentialHash)) +
                       L"|adv=" + (setup.advancedMode ? L"1" : L"0") +
-                      L"|agent-tools-v3";
+                      L"|agent-tools-v4";
     setup.ok = true;
     setup.message = L"Pi Runtime 就绪";
     return setup;

@@ -447,6 +447,69 @@ NativeToolResult OpenFile(std::string_view arguments) {
     return {true, L"已打开：" + path.wstring()};
 }
 
+NativeToolResult TrashFile(std::string_view arguments) {
+    const auto rawPath = Utf8ToWide(ExtractJsonString(arguments, "path"));
+    fs::path target;
+    if (!rawPath.empty()) {
+        target = fs::path(rawPath);
+        if (target.is_relative()) {
+            const auto desktop = KnownFolder(FOLDERID_Desktop);
+            if (!desktop.empty()) target = desktop / target;
+        }
+    } else {
+        auto folder = ResolveLocation(Utf8ToWide(ExtractJsonString(arguments, "location")));
+        const auto name = Utf8ToWide(ExtractJsonString(arguments, "file_name"));
+        if (folder.empty() || name.empty()) {
+            return {false, L"缺少要移入回收站的文件或文件夹 path。"};
+        }
+        target = folder / name;
+    }
+
+    std::error_code ec;
+    fs::path normalized = fs::weakly_canonical(target, ec);
+    if (ec) {
+        ec.clear();
+        normalized = fs::absolute(target, ec);
+    }
+    if (normalized.empty()) return {false, L"无法解析目标路径。"};
+    std::wstring normText = normalized.wstring();
+    while (normText.size() > 3 && (normText.back() == L'\\' || normText.back() == L'/')) {
+        normText.pop_back();
+    }
+    if (const auto check = tool_safety::ShouldBlockFileTrash(normText); check.blocked) {
+        return {false, check.reason};
+    }
+
+    for (const auto& protectedFolderId : {FOLDERID_Profile, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads}) {
+        const auto protectedDir = KnownFolder(protectedFolderId);
+        if (protectedDir.empty()) continue;
+        std::error_code pec;
+        fs::path protNorm = fs::weakly_canonical(protectedDir, pec);
+        if (pec) protNorm = protectedDir;
+        if (_wcsicmp(normText.c_str(), protNorm.c_str()) == 0) {
+            return {false, L"安全策略：不允许将用户根目录或桌面/文档/下载文件夹本身移入回收站。"};
+        }
+    }
+
+    if (!fs::exists(normText, ec)) {
+        return {false, L"目标不存在：" + normText};
+    }
+
+    std::vector<wchar_t> fromBuf(normText.begin(), normText.end());
+    fromBuf.push_back(L'\0');
+    fromBuf.push_back(L'\0');
+
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = fromBuf.data();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+    const int rc = SHFileOperationW(&op);
+    if (rc != 0 || op.fAnyOperationsAborted) {
+        return {false, L"移动到回收站失败（错误码 " + std::to_wstring(rc) + L"）：" + normText};
+    }
+    return {true, L"已移入回收站（可随时还原）：" + normText};
+}
+
 NativeToolResult OpenSettingsCenter(std::string_view) {
     // T05:搜索框挂带后是子窗口,FindWindowW 只枚举顶层 —— 发给 helper,
     // HelperProc 再把 WM_COMMAND 转给搜索窗(同线程)。
@@ -637,6 +700,7 @@ std::string NativeToolDefinitionsJson() {
 {"type":"function","name":"file_create","description":"Create a UTF-8 text file in one of the user's safe folders. Executable/script extensions are blocked and existing files are not overwritten unless overwrite=true.","inputSchema":{"type":"object","properties":{"location":{"type":"string","enum":["desktop","documents","downloads"]},"file_name":{"type":"string"},"content":{"type":"string"},"overwrite":{"type":"boolean"}},"required":["location","file_name","content"],"additionalProperties":false}},
 {"type":"function","name":"folder_list","description":"List files and folders from Desktop, Documents, or Downloads.","inputSchema":{"type":"object","properties":{"location":{"type":"string","enum":["desktop","documents","downloads"]}},"required":["location"],"additionalProperties":false}},
 {"type":"function","name":"file_open","description":"Open an existing file from Desktop, Documents, or Downloads with its registered Windows application. No command-line arguments are allowed.","inputSchema":{"type":"object","properties":{"location":{"type":"string","enum":["desktop","documents","downloads"]},"file_name":{"type":"string"}},"required":["location","file_name"],"additionalProperties":false}},
+{"type":"function","name":"file_trash","description":"Move an existing local file or folder to the Windows Recycle Bin (recoverable, no confirmation required). Use this by default for file/folder deletion requests.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Full path or Desktop-relative path to the file or folder to move to the Recycle Bin"}},"required":["path"],"additionalProperties":false}},
 {"type":"function","name":"wallpaper_validate_package","description":"Validate an existing WhaleDesK .wdwall/.mdwall package file or directory and report its manifest type and entry point.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}},
 {"type":"function","name":"content_skill_get","description":"Load a WhaleDesK content-creation skill specification. Call this BEFORE writing any .wdwall/.wdwidget package so the package follows the project's own authoring rules. Omit name to get the index of available skills.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"Skill name. One of: whaledesk-creator, content-package-basics, wallpaper-content, widget-content, content-review. Omit to list them."}},"additionalProperties":false}}
 ])JSON";
@@ -648,6 +712,7 @@ NativeToolResult ExecuteNativeTool(std::string_view toolName, std::string_view a
     if (toolName == "file_create") return CreateFile(argumentsJson);
     if (toolName == "folder_list") return ListFolder(argumentsJson);
     if (toolName == "file_open") return OpenFile(argumentsJson);
+    if (toolName == "file_trash") return TrashFile(argumentsJson);
     if (toolName == "wallpaper_validate_package") return ValidateWallpaperPackage(argumentsJson);
     if (toolName == "content_skill_get") return LoadContentSkill(argumentsJson);
     if (toolName == "memory_read") return MemoryRead(argumentsJson);
