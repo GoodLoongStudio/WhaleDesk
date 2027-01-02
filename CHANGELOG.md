@@ -17,6 +17,10 @@ WhaleDesK 所有显著变更均记录于此文件。
 
 > 当前内容以 `main` 为准。RC 版本号尚未提升;最终 version bump 只在 Issue #60 的真机验收、参考机性能基线和同一 SHA 发布链验证完成后执行。
 
+### 2027-01-02 · 搜索结果临时顶置浮窗（`c74fcae7`）
+
+- **Improved**：`SearchWindow.h`/`SearchWindow.cpp` 新增 `WhaleDesK.Native.SearchResultsPopup` 非激活顶置分层弹窗（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED`、`MA_NOACTIVATE`），带模式下胶囊保持 `56px` 不破坏 Win+D 免疫，结果面板临时浮于普通应用窗口之上且打字更新保持 `SWP_NOZORDER` 不遮挡输入法候选栏，折叠立即隐藏并释放 D2D/DIB 表面；回退模式展开时临时 `HWND_TOPMOST`、折叠恢复 `HWND_NOTOPMOST`；新增 `tests/search-results-popup-topmost.mjs`。
+
 ### 2027-01-02 · Phase 4 紧凑 NTFS 索引、INI 膨胀修复与空闲 CPU/RAM 优化（`89a47a7f`）
 
 - **Performance**：`WhaleIndexDaemon.cpp` 移除 `lowerPool` 与全盘 `frnToIdx`，改为 `kAsciiLowerTable` 原地忽略大小写匹配、20 字节打包 `IndexEntry`、`baseCount` 有序前缀二分查找与极小 `liveOverlayFrnToIdx`，初始扫描后执行 `shrink_to_fit()` / `HeapCompact` / `SetProcessWorkingSetSize` 并将 USN 轮询放宽至 `1000ms`（保持协议零改动）。
