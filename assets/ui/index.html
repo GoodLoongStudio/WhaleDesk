@@ -110,6 +110,10 @@
               <input id="wallpaperSearch" type="text" placeholder="搜索壁纸… (按 / 聚焦)" autocomplete="off" />
               <button class="search-clear" id="wallpaperSearchClear" type="button" aria-label="清空搜索" hidden>×</button>
             </div>
+            <button class="btn btn-secondary monitor-trigger-btn" id="openMonitorModalBtn" type="button" title="选择应用目标显示器">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              <span id="monitorTriggerLabel">显示器: 全局</span>
+            </button>
             <button class="btn btn-primary-glow" id="createWallpaperAiBtn" type="button">
               <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
               <span>AI 创作</span>
@@ -158,20 +162,6 @@
             </label>
             <button class="btn btn-secondary btn-sm" id="bgCompatCloseBtn" type="button" data-i18n="compat.close">关闭</button>
           </div>
-        </div>
-
-        <div class="monitor-strip" id="wallpaperMonitorBar">
-          <div class="monitor-strip-head">
-            <div class="monitor-strip-title">
-              <strong data-i18n="monitor.selectTitle">显示器选择</strong>
-              <span class="monitor-strip-hint" id="monitorStripSummary">点击屏幕图块选择应用目标</span>
-            </div>
-            <div class="monitor-strip-actions">
-              <button class="btn btn-secondary btn-sm active" id="monitorGlobalBtn" type="button" data-i18n="monitor.allBtn">全局</button>
-              <button class="btn btn-secondary btn-sm" id="identifyMonitorsBtn" type="button" data-i18n="monitor.identifyBtn">标识屏幕</button>
-            </div>
-          </div>
-          <div class="topology-canvas topology-compact" id="wallpaperTopologyCanvas" role="group" aria-label="显示器拓扑图"></div>
         </div>
 
         <div class="chip-bar" id="wallpaperChips"></div>
@@ -783,6 +773,39 @@
       <div class="modal-foot">
         <button class="btn btn-secondary" data-close-modal="webModal" type="button">取消</button>
         <button class="btn btn-primary" id="webUrlConfirmBtn" type="button">添加壁纸</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Monitor Target & Layout Confirmation Modal -->
+  <div class="modal-backdrop" id="monitorModal" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="monitorModalTitle">
+      <div class="modal-head">
+        <h3 id="monitorModalTitle" data-i18n="monitor.selectTitle">显示器选择</h3>
+        <button class="icon-btn" data-close-modal="monitorModal" type="button">×</button>
+      </div>
+      <div class="modal-body monitor-modal-body">
+        <div class="monitor-modal-bar">
+          <span class="monitor-strip-hint" id="monitorStripSummary">点击屏幕图块选择应用目标，双击可直接确认</span>
+          <div class="monitor-strip-actions">
+            <button class="btn btn-secondary btn-sm active" id="monitorGlobalBtn" type="button" data-i18n="monitor.allBtn">全局</button>
+            <button class="btn btn-secondary btn-sm" id="identifyMonitorsBtn" type="button" data-i18n="monitor.identifyBtn">标识屏幕</button>
+          </div>
+        </div>
+        <div class="topology-canvas topology-modal" id="wallpaperTopologyCanvas" role="group" aria-label="显示器拓扑图"></div>
+        <div class="monitor-modal-layout-row">
+          <span class="monitor-modal-layout-label" data-i18n="monitor.layoutLabel">多屏布局</span>
+          <div class="pill-group" id="modalLayoutPills">
+            <button type="button" data-layout="independent">每屏独立</button>
+            <button type="button" data-layout="span">跨屏延展</button>
+            <button type="button" data-layout="clone">每屏同壁纸</button>
+            <button type="button" data-layout="primary">仅主显示器</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" data-close-modal="monitorModal" type="button" data-i18n="monitor.cancelBtn">取消</button>
+        <button class="btn btn-primary" id="monitorModalConfirmBtn" type="button" data-i18n="monitor.confirmBtn">确认</button>
       </div>
     </div>
   </div>

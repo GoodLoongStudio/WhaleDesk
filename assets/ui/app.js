@@ -56,6 +56,9 @@
       'monitor.topoTitle': '多显示器拓扑与布局',
       'monitor.allBtn': '全局',
       'monitor.identifyBtn': '标识屏幕',
+      'monitor.layoutLabel': '多屏布局',
+      'monitor.cancelBtn': '取消',
+      'monitor.confirmBtn': '确认',
       'safemode.restore': '恢复上次壁纸',
       'safemode.dismiss': '保持停止并重选壁纸',
       'perf.syncWallpaper': '同步壁纸封面为 Windows 静态底图',
@@ -104,6 +107,9 @@
       'monitor.topoTitle': 'Multi-Monitor Topology & Layout',
       'monitor.allBtn': 'All Displays',
       'monitor.identifyBtn': 'Identify',
+      'monitor.layoutLabel': 'Multi-Monitor Layout',
+      'monitor.cancelBtn': 'Cancel',
+      'monitor.confirmBtn': 'Confirm',
       'safemode.restore': 'Restore Previous Wallpaper',
       'safemode.dismiss': 'Keep Stopped & Choose Another',
       'perf.syncWallpaper': 'Sync cover as Windows static wallpaper',
@@ -154,6 +160,7 @@
     widgetQuery: '',
     selectedWallpaperId: '',
     selectedMonitorId: '',
+    pendingMonitorId: null,
     inspectorOpen: false,
     perf: null,
     diagnostics: '',
@@ -281,6 +288,17 @@
     const el = $(id);
     if (el) el.hidden = true;
     if (id === 'confirmModal') state.confirmHandler = null;
+    if (id === 'monitorModal') state.pendingMonitorId = null;
+  }
+
+  function openMonitorModal() {
+    const modal = $('monitorModal');
+    if (!modal) return;
+    state.pendingMonitorId = state.selectedMonitorId;
+    modal.hidden = false;
+    const canvas = $('wallpaperTopologyCanvas');
+    if (canvas) canvas.dataset.topoKey = '';
+    requestAnimationFrame(() => renderMonitorSelects());
   }
 
   function applyTheme(mode, resolvedDark) {
@@ -331,7 +349,7 @@
     if (tab === 'widgets') refreshWidgets();
     else if (tab === 'performance') {
       renderPerformance();
-      renderMonitorSelects();
+      requestAnimationFrame(() => renderMonitorSelects());
     }
     else if (tab === 'ai') loadAiProfiles();
     else if (tab === 'skills') loadSkills();
@@ -421,14 +439,19 @@
       : '系统定期换图时可能短暂盖住动态壁纸并造成层级抖动。建议在 Windows 背景设置中改为静态「图片」或「纯色」。';
   }
 
-  function renderMonitorTopology(container, compact) {
+  function renderMonitorTopology(container, options = {}) {
     if (!container) return;
+    const boxW = container.clientWidth;
+    const boxH = container.clientHeight;
+    if (boxW <= 0 || boxH <= 0) {
+      container.dataset.topoKey = '';
+      return;
+    }
     const monitors = state.monitors || [];
-    const boxW = container.clientWidth || (compact ? 640 : 720);
-    const boxH = container.clientHeight || (compact ? 78 : 162);
+    const selectedId = options.selectedId !== undefined ? options.selectedId : state.selectedMonitorId;
     const topoKey = JSON.stringify(monitors.map((m, idx) => [
       m.id, m.index || idx + 1, m.name, m.primary ? 1 : 0, m.left, m.top, m.width, m.height,
-    ])) + '|' + state.selectedMonitorId + '|' + state.lang + '|' + boxW + 'x' + boxH;
+    ])) + '|' + selectedId + '|' + state.lang + '|' + boxW + 'x' + boxH;
     if (container.dataset.topoKey === topoKey) return;
     container.dataset.topoKey = topoKey;
     container.innerHTML = '';
@@ -464,8 +487,8 @@
     const spanW = Math.max(1, maxR - minL);
     const spanH = Math.max(1, maxB - minT);
 
-    const padX = compact ? 10 : 18;
-    const padY = compact ? 8 : 14;
+    const padX = 24;
+    const padY = 20;
     const availW = Math.max(40, boxW - padX * 2);
     const availH = Math.max(30, boxH - padY * 2);
     const scale = Math.min(availW / spanW, availH / spanH);
@@ -476,32 +499,54 @@
 
     for (const n of normalized) {
       const m = n.raw;
-      const x = offX + (n.left - minL) * scale;
-      const y = offY + (n.top - minT) * scale;
-      const w = Math.max(compact ? 68 : 96, n.width * scale - 4);
-      const h = Math.max(compact ? 42 : 64, n.height * scale - 4);
+      const rawX = offX + (n.left - minL) * scale;
+      const rawY = offY + (n.top - minT) * scale;
+      const rawW = n.width * scale;
+      const rawH = n.height * scale;
+      const inset = Math.min(2, rawW * 0.06, rawH * 0.06);
+      const x = rawX + inset;
+      const y = rawY + inset;
+      const w = Math.max(12, rawW - inset * 2);
+      const h = Math.max(12, rawH - inset * 2);
 
       const btn = document.createElement('button');
       btn.type = 'button';
-      const isSelected = state.selectedMonitorId && state.selectedMonitorId === m.id;
-      const isGlobalAll = !state.selectedMonitorId;
-      btn.className = 'topo-screen' + (isSelected ? ' active' : '') + (isGlobalAll ? ' global-all' : '');
-      btn.style.left = `${((x / boxW) * 100).toFixed(2)}%`;
-      btn.style.top = `${((y / boxH) * 100).toFixed(2)}%`;
-      btn.style.width = `${Math.min(98, (w / boxW) * 100).toFixed(2)}%`;
-      btn.style.height = `${Math.min(94, (h / boxH) * 100).toFixed(2)}%`;
+      const isSelected = !!(selectedId && selectedId === m.id);
+      const isGlobalAll = !selectedId;
+      const tight = w < 74 || h < 54;
+      btn.className = 'topo-screen'
+        + (isSelected ? ' active' : '')
+        + (isGlobalAll ? ' global-all' : '')
+        + (tight ? ' topo-tight' : '');
+      btn.style.left = `${x.toFixed(1)}px`;
+      btn.style.top = `${y.toFixed(1)}px`;
+      btn.style.width = `${w.toFixed(1)}px`;
+      btn.style.height = `${h.toFixed(1)}px`;
       btn.title = `${m.primary ? '[主屏] ' : ''}${m.name || ''} · ${n.width}×${n.height} @ (${n.left},${n.top})`;
 
       const star = m.primary ? '<span class="topo-primary-star">★</span>' : '';
       const resText = `${n.width}×${n.height}`;
-      btn.innerHTML = `<span class="topo-index">#${n.index}${star}</span>`
-        + `<span class="topo-meta">${esc(resText)}</span>`
-        + `<span class="topo-meta topo-name">${esc(m.name || (m.primary ? '主显示器' : '显示器'))}</span>`;
+      const displayName = m.name || (m.primary ? '主显示器' : '显示器');
+      let inner = `<span class="topo-index">#${n.index}${star}</span>`;
+      if (w >= 62 && h >= 44) {
+        inner += `<span class="topo-meta">${esc(resText)}</span>`;
+      }
+      if (w >= 76 && h >= 64) {
+        inner += `<span class="topo-meta topo-name">${esc(displayName)}</span>`;
+      }
+      btn.innerHTML = inner;
 
       btn.addEventListener('click', () => {
-        state.selectedMonitorId = state.selectedMonitorId === m.id ? '' : m.id;
-        renderMonitorSelects();
+        if (options.onSelect) {
+          options.onSelect(m.id);
+        } else {
+          state.selectedMonitorId = state.selectedMonitorId === m.id ? '' : m.id;
+          renderMonitorSelects();
+        }
       });
+      if (options.onConfirm) {
+        btn.addEventListener('dblclick', () => options.onConfirm(m.id));
+      }
       container.appendChild(btn);
     }
   }
@@ -528,17 +573,36 @@
         sel.value = '';
       }
     }
+
+    const modal = $('monitorModal');
+    const modalOpen = !!(modal && !modal.hidden);
+    const activeId = modalOpen && state.pendingMonitorId !== null
+      ? state.pendingMonitorId
+      : state.selectedMonitorId;
+
     const globalBtn = $('monitorGlobalBtn');
-    if (globalBtn) globalBtn.classList.toggle('active', !state.selectedMonitorId);
+    if (globalBtn) globalBtn.classList.toggle('active', !activeId);
 
     const count = (state.monitors || []).length;
     const isEn = state.lang === 'en-US';
+    const committedMon = state.monitors.find((m) => m.id === state.selectedMonitorId);
+    const triggerBtn = $('openMonitorModalBtn');
+    const triggerLabel = $('monitorTriggerLabel');
+    if (triggerBtn) triggerBtn.classList.toggle('has-selection', !!committedMon);
+    if (triggerLabel) {
+      if (committedMon) {
+        triggerLabel.textContent = `${isEn ? 'Display' : '显示器'}: #${committedMon.index || 1}${committedMon.primary ? ' ★' : ''}`;
+      } else {
+        triggerLabel.textContent = `${isEn ? 'Displays: All' : '显示器: 全局'}${count > 1 ? ` (${count})` : ''}`;
+      }
+    }
+
     const stripHint = $('monitorStripSummary');
     if (stripHint) {
-      const targetMon = state.monitors.find((m) => m.id === state.selectedMonitorId);
+      const targetMon = state.monitors.find((m) => m.id === activeId);
       stripHint.textContent = targetMon
-        ? (isEn ? `Selected: #${targetMon.index || 1} ${targetMon.name || ''}` : `已选目标：#${targetMon.index || 1} ${targetMon.name || ''}`)
-        : (isEn ? `${count} display(s) · Click a screen to target` : `共 ${count} 块屏幕 · 点击图块选择应用目标`);
+        ? (isEn ? `Selected: #${targetMon.index || 1} ${targetMon.name || ''} · Click Confirm to apply` : `已选目标：#${targetMon.index || 1} ${targetMon.name || ''} · 点击确认生效`)
+        : (isEn ? `${count} display(s) · Click a screen to target, double-click to confirm` : `共 ${count} 块屏幕 · 点击图块选择目标，双击可直接确认`);
     }
     const perfHint = $('perfTopologySummary');
     if (perfHint) {
@@ -547,8 +611,24 @@
         : `已连接 ${count} 块显示器 · 按真实虚拟桌面坐标与长宽比绘制`;
     }
 
-    renderMonitorTopology($('wallpaperTopologyCanvas'), true);
-    renderMonitorTopology($('perfTopologyCanvas'), false);
+    if (modalOpen) {
+      renderMonitorTopology($('wallpaperTopologyCanvas'), {
+        selectedId: activeId,
+        onSelect: (id) => {
+          state.pendingMonitorId = state.pendingMonitorId === id ? '' : id;
+          renderMonitorSelects();
+        },
+        onConfirm: (id) => {
+          state.selectedMonitorId = id;
+          state.pendingMonitorId = null;
+          closeModal('monitorModal');
+          renderMonitorSelects();
+        },
+      });
+    }
+    if (state.tab === 'performance') {
+      renderMonitorTopology($('perfTopologyCanvas'), { selectedId: state.selectedMonitorId });
+    }
   }
 
   function filteredWallpapers() {
@@ -828,7 +908,7 @@
     $('perfFpsCap').value = String(p.fpsCap || 30);
     $('perfThrottleFps').value = String(p.throttleFps || 15);
     $('perfLayout').value = p.layout || 'span';
-    document.querySelectorAll('#perfLayoutPills button').forEach((btn) => {
+    document.querySelectorAll('#perfLayoutPills button, #modalLayoutPills button').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.layout === (p.layout || 'span'));
     });
     $('perfScale').value = p.scale || 'cover';
@@ -1340,15 +1420,30 @@
         toast(err.message || '标识屏幕失败', 'err');
       }
     };
+    if ($('openMonitorModalBtn')) {
+      $('openMonitorModalBtn').addEventListener('click', openMonitorModal);
+    }
     if ($('monitorGlobalBtn')) {
       $('monitorGlobalBtn').addEventListener('click', () => {
-        state.selectedMonitorId = '';
+        const modal = $('monitorModal');
+        if (modal && !modal.hidden) state.pendingMonitorId = '';
+        else state.selectedMonitorId = '';
+        renderMonitorSelects();
+      });
+    }
+    if ($('monitorModalConfirmBtn')) {
+      $('monitorModalConfirmBtn').addEventListener('click', () => {
+        if (state.pendingMonitorId !== null) {
+          state.selectedMonitorId = state.pendingMonitorId;
+          state.pendingMonitorId = null;
+        }
+        closeModal('monitorModal');
         renderMonitorSelects();
       });
     }
     if ($('identifyMonitorsBtn')) $('identifyMonitorsBtn').addEventListener('click', triggerIdentify);
     if ($('perfIdentifyMonitorsBtn')) $('perfIdentifyMonitorsBtn').addEventListener('click', triggerIdentify);
-    document.querySelectorAll('#perfLayoutPills button').forEach((btn) => {
+    document.querySelectorAll('#perfLayoutPills button, #modalLayoutPills button').forEach((btn) => {
       btn.addEventListener('click', () => {
         const layout = btn.dataset.layout;
         $('perfLayout').value = layout;
@@ -1676,10 +1771,17 @@
       }
     });
 
+    window.addEventListener('resize', () => {
+      const modal = $('monitorModal');
+      if ((modal && !modal.hidden) || state.tab === 'performance') {
+        requestAnimationFrame(() => renderMonitorSelects());
+      }
+    });
+
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        for (const id of ['confirmModal', 'widgetPresetModal', 'webModal']) {
+        for (const id of ['confirmModal', 'widgetPresetModal', 'webModal', 'monitorModal']) {
           if (!$(id).hidden) { closeModal(id); return; }
         }
         if (state.inspectorOpen) {

@@ -1373,8 +1373,37 @@ button { cursor: pointer; }
 [data-theme="light"] .topology-canvas {
   background: rgba(148, 163, 184, 0.14);
 }
-.topology-compact { height: 78px; }
-.topology-large { height: 162px; }
+.monitor-trigger-btn.has-selection {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.monitor-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.monitor-modal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.monitor-modal-layout-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.monitor-modal-layout-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.topology-modal { height: 224px; }
+.topology-large { height: 196px; }
 .topo-empty {
   position: absolute;
   inset: 0;
@@ -1422,7 +1451,7 @@ button { cursor: pointer; }
   font-weight: 700;
   line-height: 1.1;
 }
-.topo-compact .topo-index { font-size: 12px; }
+.topo-screen.topo-tight .topo-index { font-size: 12px; }
 .topo-primary-star {
   color: #fbbf24;
   font-size: 11px;
@@ -1435,7 +1464,6 @@ button { cursor: pointer; }
   text-overflow: ellipsis;
   max-width: 100%;
 }
-.topo-compact .topo-name { display: none; }
 .topo-layout-pills {
   align-self: flex-start;
 }

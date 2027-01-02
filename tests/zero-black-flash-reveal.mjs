@@ -226,4 +226,18 @@ const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8").replace(
   assert.ok(css.includes("background: var(--bg-elevated);"), "assets/ui/styles.css must use theme-matched thumbnail background");
 }
 
+// 9. One-time monitor selector modal & true-scale topology coordinates
+{
+  const html = read("assets/ui/index.html");
+  for (const token of ['id="monitorModal"', 'id="openMonitorModalBtn"', 'id="monitorModalConfirmBtn"']) {
+    assert.ok(html.includes(token), `assets/ui/index.html must contain ${token}`);
+  }
+  assert.doesNotMatch(html, /id="wallpaperMonitorBar"/, "Permanent wallpaperMonitorBar strip must be replaced by #monitorModal");
+
+  const js = read("assets/ui/app.js");
+  assert.ok(js.includes("openMonitorModal"), "assets/ui/app.js must define openMonitorModal");
+  assert.ok(js.includes("pendingMonitorId"), "assets/ui/app.js must track pendingMonitorId for confirm/cancel");
+  assert.doesNotMatch(js, /Math\.max\(compact \? 68 : 96/, "Topology renderer must not clamp monitor sizes past real coordinates");
+}
+
 console.log("PASS: zero-black-flash reveal, instant cover overlay, and fast web startup contracts verified.");
