@@ -6,6 +6,7 @@
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/StartupManager.h"
 #include "whaledesk/UnicodeProfileFile.h"
+#include "whaledesk/WindowsBackgroundCompat.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -129,6 +130,7 @@ enum HitId {
     kHitQuality2 = 12,
     kHitQuality3 = 13,
     kHitAccentCheck = 20,
+    kHitWinBgSettingsBtn = 25,
     kHitAutoStartCheck = 30,
     kHitStartupSettingsBtn = 31,
     kHitThemeDark = 40,
@@ -162,6 +164,7 @@ struct WizardApp {
     bool isEn{false};
     int qualityIndex{1};
     bool syncWindowsAccent{false};
+    desktop_compat::WindowsBackgroundType winBgType{desktop_compat::WindowsBackgroundType::Unknown};
     bool autoStart{true};
     ui::UiThemeMode themeMode{ui::UiThemeMode::Dark};
     int audioActionIndex{0};
@@ -190,6 +193,7 @@ struct WizardApp {
         qualityIndex = DetectCurrentQualityIndex();
         themeMode = ui::LoadUiThemeMode();
         audioActionIndex = DetectAudioActionIndex();
+        winBgType = desktop_compat::QueryWindowsBackgroundType();
 
         const fs::path wpIni = WallpaperIniPath();
         if (!wpIni.empty()) {
@@ -548,7 +552,50 @@ struct WizardApp {
             rt->DrawText(intro.c_str(), static_cast<UINT32>(intro.size()), fmtBody.Get(),
                          D2D1::RectF(left, 178.0f, right, 238.0f), mutedBrush.Get());
 
-            DrawEmblem(W * 0.5f, 326.0f, dark);
+            const bool bgConflict = desktop_compat::IsConflictingWindowsBackground(winBgType);
+            DrawEmblem(W * 0.5f, bgConflict ? 294.0f : 326.0f, dark);
+
+            if (bgConflict) {
+                const bool isSpotlight = (winBgType == desktop_compat::WindowsBackgroundType::Spotlight);
+                const D2D1_RECT_F warnCard{left, 376.0f, right, 442.0f};
+                Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> warnBg;
+                Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> warnBorder;
+                Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> warnText;
+                rt->CreateSolidColorBrush(RgbColor(0xF59E0B, dark ? 0.14f : 0.12f), warnBg.GetAddressOf());
+                rt->CreateSolidColorBrush(RgbColor(0xF59E0B, dark ? 0.52f : 0.60f), warnBorder.GetAddressOf());
+                rt->CreateSolidColorBrush(RgbColor(dark ? 0xFCD34D : 0x92400E, 1.0f), warnText.GetAddressOf());
+                if (warnBg) rt->FillRoundedRectangle(D2D1::RoundedRect(warnCard, 10.0f, 10.0f), warnBg.Get());
+                if (warnBorder) rt->DrawRoundedRectangle(D2D1::RoundedRect(warnCard, 10.0f, 10.0f), warnBorder.Get(), 1.2f);
+
+                const std::wstring warnTitle = isEn
+                    ? (isSpotlight
+                        ? L"Windows Spotlight is currently active"
+                        : L"Windows Slideshow is currently active")
+                    : (isSpotlight
+                        ? L"检测到当前正在使用「Windows 聚焦」"
+                        : L"检测到当前正在使用「幻灯片放映」");
+                const std::wstring warnDesc = isEn
+                    ? L"Switch Windows background to Picture or Solid Color to prevent periodic flicker."
+                    : L"系统定期换图可能导致壁纸短暂闪退，建议改为静态「图片」或「纯色」。";
+                if (warnText) {
+                    rt->DrawText(warnTitle.c_str(), static_cast<UINT32>(warnTitle.size()),
+                                 fmtSmall.Get(), D2D1::RectF(left + 14.0f, 384.0f, right - 168.0f, 406.0f),
+                                 warnText.Get());
+                }
+                rt->DrawText(warnDesc.c_str(), static_cast<UINT32>(warnDesc.size()),
+                             fmtSmall.Get(), D2D1::RectF(left + 14.0f, 408.0f, right - 168.0f, 434.0f),
+                             mutedBrush.Get());
+
+                const D2D1_RECT_F bgBtn{right - 156.0f, 392.0f, right - 14.0f, 426.0f};
+                rt->FillRoundedRectangle(D2D1::RoundedRect(bgBtn, 7.0f, 7.0f),
+                                         hoverId == kHitWinBgSettingsBtn ? btnSecHover.Get() : btnSecBg.Get());
+                rt->DrawRoundedRectangle(D2D1::RoundedRect(bgBtn, 7.0f, 7.0f),
+                                         warnBorder ? warnBorder.Get() : borderBrush.Get(), 1.0f);
+                const std::wstring bgBtnTxt = isEn ? L"Background Settings" : L"前往背景设置";
+                rt->DrawText(bgBtnTxt.c_str(), static_cast<UINT32>(bgBtnTxt.size()),
+                             fmtCenterSmall.Get(), bgBtn, textBrush.Get());
+                hits.push_back({kHitWinBgSettingsBtn, bgBtn});
+            }
         } else if (step == 1) {
             // Step 2: Wallpaper Quality & Performance Preset
             const std::wstring desc = isEn
@@ -726,6 +773,9 @@ struct WizardApp {
         case kHitAccentCheck:
             syncWindowsAccent = !syncWindowsAccent;
             break;
+        case kHitWinBgSettingsBtn:
+            desktop_compat::OpenWindowsBackgroundSettings(hwnd);
+            return;
         case kHitAutoStartCheck:
             autoStart = !autoStart;
             break;
@@ -798,6 +848,12 @@ struct WizardApp {
         if (!self) return DefWindowProcW(wnd, msg, wParam, lParam);
 
         switch (msg) {
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) != WA_INACTIVE) {
+                self->winBgType = desktop_compat::QueryWindowsBackgroundType();
+                InvalidateRect(wnd, nullptr, FALSE);
+            }
+            break;
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             BeginPaint(wnd, &ps);

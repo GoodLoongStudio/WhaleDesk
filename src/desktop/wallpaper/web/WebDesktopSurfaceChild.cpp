@@ -3,6 +3,7 @@
 #include "whaledesk/DesktopShellHost.h"
 #include "whaledesk/NativeWidgetPreset.h"
 #include "whaledesk/NativeWidgetSettingsDialog.h"
+#include "whaledesk/WhaleAudioDuckingPolicy.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/WallpaperWebAudioEnvelope.h"
 #include "whaledesk/WhaleWebParameterStore.h"
@@ -843,6 +844,12 @@ private:
                                     Fail(67);
                                     return S_OK;
                                 }
+                                UINT32 browserPid = 0;
+                                if (SUCCEEDED(webview_->get_BrowserProcessId(&browserPid)) && browserPid != 0) {
+                                    webViewBrowserPid_ = browserPid;
+                                    audioTap_.SetExcludedProcessId(browserPid);
+                                }
+                                effectiveWebMuted_ = options_.muted;
                                 SetReadyProperty(kWebSurfaceControllerReadyProperty, true);
                                 ComPtr<ICoreWebView2_3> webview3;
                                 webview_.As(&webview3);
@@ -951,6 +958,56 @@ private:
         }
     }
 
+    void ApplyWebMute(bool muted) {
+        if (!webview_ || muted == effectiveWebMuted_) return;
+        ComPtr<ICoreWebView2_8> webview8;
+        if (SUCCEEDED(webview_.As(&webview8)) && webview8) {
+            webview8->put_IsMuted(muted ? TRUE : FALSE);
+            effectiveWebMuted_ = muted;
+        }
+    }
+
+    void UpdateWebAudioDucking() {
+        if (StartsWithInsensitive(options_.itemId, L"widget-") || options_.muted || !webview_) return;
+        const ULONGLONG now = GetTickCount64();
+        if (lastAudioDuckTickMs_ != 0 && (now - lastAudioDuckTickMs_) < 400) return;
+        lastAudioDuckTickMs_ = now;
+
+        if (lastAudioPolicyPollMs_ == 0 || (now - lastAudioPolicyPollMs_) >= 1500) {
+            lastAudioPolicyPollMs_ = now;
+            const fs::path wpIni = paths::StateFile(L"wallpaper.ini");
+            if (!wpIni.empty()) {
+                wchar_t buf[32]{};
+                GetPrivateProfileStringW(L"Wallpaper", L"OtherAppAudioAction", L"mute", buf, 32, wpIni.c_str());
+                otherAppAudioAction_ = ParseOtherAppAudioAction(buf);
+            }
+        }
+
+        if (otherAppAudioAction_ == OtherAppAudioAction::KeepPlaying) {
+            audioDuckingState_.Reset();
+            ApplyWebMute(false);
+            if (audioDuckPaused_) {
+                audioDuckPaused_ = false;
+                PostEnvelopeUtf8(BuildWebPausedEnvelope(false));
+            }
+            return;
+        }
+
+        const bool otherPlaying = audioTap_.Running()
+            ? audioTap_.OtherAppsPlayingAudio()
+            : WhaleWallpaperAudioTap::QueryOtherAppsPlayingAudio(webViewBrowserPid_);
+        audioDuckingState_.Update(otherPlaying, static_cast<double>(now));
+
+        const bool shouldMute = audioDuckingState_.Ducked();
+        ApplyWebMute(shouldMute);
+
+        const bool shouldPause = audioDuckingState_.ShouldPause(otherAppAudioAction_);
+        if (shouldPause != audioDuckPaused_) {
+            audioDuckPaused_ = shouldPause;
+            PostEnvelopeUtf8(BuildWebPausedEnvelope(shouldPause));
+        }
+    }
+
     void PumpAudioFrame() {
         // While paused the host has asked this surface to stop doing work, so the frame
         // read and the post are both skipped. What is *not* done here is stopping the
@@ -961,6 +1018,7 @@ private:
         // Tracked in docs/TODO.md under B-6 rather than left implicit in a comment.
         if (paused_ || !webview_ || !hwnd_ || !IsWindow(hwnd_)) return;
         PollWebParametersIfChanged();
+        UpdateWebAudioDucking();
         content::inputbus::AudioSpectrumFrame frame;
         if (!audioTap_.LatestFrame(&frame)) return;
         const std::string envelope = BuildAudioBridgeEnvelope(frame);
@@ -1015,6 +1073,13 @@ private:
     fs::file_time_type lastOverridesWriteTime_{};
     bool hasOverridesWriteTime_{false};
     ULONGLONG lastParamPollMs_{0};
+    std::uint32_t webViewBrowserPid_{0};
+    OtherAppAudioAction otherAppAudioAction_{OtherAppAudioAction::Mute};
+    WallpaperAudioDuckingState audioDuckingState_;
+    bool effectiveWebMuted_{true};
+    bool audioDuckPaused_{false};
+    ULONGLONG lastAudioPolicyPollMs_{0};
+    ULONGLONG lastAudioDuckTickMs_{0};
 };
 
 } // namespace

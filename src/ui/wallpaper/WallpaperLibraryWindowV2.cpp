@@ -947,6 +947,7 @@ public:
         const bool wpEnabled = impl_->desktopControl.GetState(&deskState).success ? deskState.enabled : true;
         const std::wstring activeSource = ReadActiveWallpaperSource();
 
+        const auto liveTopology = QueryMonitorTopology();
         std::wstring out = L"{\"themeMode\":" + ControlCenterJsonEscape(ui::UiThemeModeKey(themeMode))
             + L",\"resolvedDark\":" + (resolvedDark ? L"true" : L"false")
             + L",\"version\":\"" + std::wstring(WHALEDESK_VERSION_WSTR) + L"\""
@@ -955,9 +956,30 @@ public:
         for (std::size_t i = 0; i < impl_->targets.size(); ++i) {
             if (i > 0) out.push_back(L',');
             const auto& t = impl_->targets[i];
+            RECT r = t.desktopRect;
+            UINT dpi = t.dpiX >= 72 ? t.dpiX : 96u;
+            if (r.right <= r.left || r.bottom <= r.top) {
+                if (const auto* info = FindMonitorByStableId(liveTopology, t.monitorId)) {
+                    r = info->desktopRect;
+                    if (info->dpiX >= 72) dpi = info->dpiX;
+                } else {
+                    r = RECT{0, 0, 1920, 1080};
+                }
+            }
+            const long monW = std::max<long>(1, r.right - r.left);
+            const long monH = std::max<long>(1, r.bottom - r.top);
             out += L"{\"id\":" + ControlCenterJsonEscape(t.monitorId)
                 + L",\"name\":" + ControlCenterJsonEscape(t.displayName)
-                + L",\"primary\":" + (t.primary ? L"true" : L"false") + L"}";
+                + L",\"primary\":" + (t.primary ? L"true" : L"false")
+                + L",\"index\":" + std::to_wstring(i + 1)
+                + L",\"left\":" + std::to_wstring(r.left)
+                + L",\"top\":" + std::to_wstring(r.top)
+                + L",\"right\":" + std::to_wstring(r.right)
+                + L",\"bottom\":" + std::to_wstring(r.bottom)
+                + L",\"width\":" + std::to_wstring(monW)
+                + L",\"height\":" + std::to_wstring(monH)
+                + L",\"dpi\":" + std::to_wstring(dpi)
+                + L",\"wallpaperId\":" + ControlCenterJsonEscape(t.assignedWallpaperId) + L"}";
         }
         out += L"],\"wallpapers\":[";
         if (impl_->library) {
@@ -987,6 +1009,7 @@ public:
         }
         out += L"],\"widgets\":" + BuildWidgetsArrayJson()
             + L",\"performance\":" + ControlCenterPerformanceJson()
+            + L",\"windowsBackgroundCompat\":" + ControlCenterBackgroundCompatJson()
             + L",\"diagnostics\":" + ControlCenterJsonEscape(ControlCenterDiagnosticsSummary())
             + L"}";
         return out;

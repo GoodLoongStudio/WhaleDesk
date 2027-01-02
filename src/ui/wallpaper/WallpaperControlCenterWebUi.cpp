@@ -10,6 +10,8 @@
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WallpaperMonitorLayout.h"
+#include "whaledesk/MonitorIdentifyOverlay.h"
+#include "whaledesk/WindowsBackgroundCompat.h"
 #include "whaledesk/WallpaperPerformancePolicy.h"
 #include "whaledesk/WallpaperRuntimeControl.h"
 #include "whaledesk/WallpaperScaling.h"
@@ -733,8 +735,26 @@ std::wstring ControlCenterJsonEscape(std::wstring_view value) {
     return JsonEscapeString(value);
 }
 
+std::wstring BuildWindowsBackgroundCompatJson() {
+    const auto bgType = desktop_compat::QueryWindowsBackgroundType();
+    const bool conflicting = desktop_compat::IsConflictingWindowsBackground(bgType);
+    const bool dismissed = desktop_compat::IsBackgroundCompatWarningDismissed();
+    std::wstring out = L"{\"type\":";
+    out += JsonEscapeString(desktop_compat::WindowsBackgroundTypeKey(bgType));
+    out += L",\"conflicting\":";
+    out += conflicting ? L"true" : L"false";
+    out += L",\"dismissed\":";
+    out += dismissed ? L"true" : L"false";
+    out += L"}";
+    return out;
+}
+
 std::wstring ControlCenterPerformanceJson() {
     return ReadPerformanceJson();
+}
+
+std::wstring ControlCenterBackgroundCompatJson() {
+    return BuildWindowsBackgroundCompatJson();
 }
 
 std::wstring ControlCenterDiagnosticsSummary() {
@@ -1495,6 +1515,26 @@ struct WallpaperControlCenterWebUi::Impl {
             ShellExecuteW(parent, L"open", exe.c_str(), L"--onboarding",
                           exe.parent_path().c_str(), SW_SHOWNORMAL);
             replyOk(L"{}");
+            return;
+        }
+        if (action == L"identifyMonitors") {
+            const auto topology = QueryMonitorTopology();
+            ShowMonitorIdentifyOverlays(GetModuleHandleW(nullptr));
+            replyOk(L"{\"count\":" + std::to_wstring(topology.monitors.size()) + L"}");
+            return;
+        }
+        if (action == L"getWindowsBackgroundCompat") {
+            replyOk(BuildWindowsBackgroundCompatJson());
+            return;
+        }
+        if (action == L"openWindowsBackgroundSettings") {
+            desktop_compat::OpenWindowsBackgroundSettings(parent);
+            replyOk(L"{}");
+            return;
+        }
+        if (action == L"dismissBackgroundCompatWarning") {
+            desktop_compat::SetBackgroundCompatWarningDismissed(msg.GetBool(L"dismissed", true));
+            replyOk(BuildWindowsBackgroundCompatJson());
             return;
         }
         if (action == L"setThemeMode") {

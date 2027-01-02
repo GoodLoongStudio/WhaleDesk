@@ -324,7 +324,7 @@ int RunDesktopShellSupervisor() {
     if (!stopEvent) return 45;
 
     whaledesk::wallpaper::DesktopShellHost shell;
-    ULONGLONG lastStackRepair = 0;
+    ULONGLONG lastStackRepair = GetTickCount64();
     SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
     while (WaitForSingleObject(stopEvent, 1000) == WAIT_TIMEOUT) {
         std::wstring ignored;
@@ -348,7 +348,7 @@ int RunDesktopShellSupervisor() {
             }
         }
         const ULONGLONG now = GetTickCount64();
-        if (stackRepairNeeded || (lastStackRepair != 0 && now - lastStackRepair >= 10000)) {
+        if (stackRepairNeeded || (now - lastStackRepair >= 10000)) {
             shell.RepairKnownWhaleDesKSurfaces();
             lastStackRepair = now;
         }

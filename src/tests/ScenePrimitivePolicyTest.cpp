@@ -1009,6 +1009,8 @@ void TestAudioDuckingPolicy() {
     Check(ParseOtherAppAudioAction(L"mute") == OtherAppAudioAction::Mute, "parse mute");
     Check(ParseOtherAppAudioAction(L"pause") == OtherAppAudioAction::Pause, "parse pause");
     Check(ParseOtherAppAudioAction(L"keep") == OtherAppAudioAction::KeepPlaying, "parse keep");
+    Check(ParseOtherAppAudioAction(L"duck") == OtherAppAudioAction::Duck, "parse duck");
+    Check(std::wstring_view(OtherAppAudioActionKey(OtherAppAudioAction::Duck)) == L"duck", "duck key");
 
     const AudioSessionProbeSample onlySelf[] = {
         {100u, true, false, 0.5f},
@@ -1017,6 +1019,19 @@ void TestAudioDuckingPolicy() {
         {400u, true, false, 0.0001f}, // below peak threshold ignored
     };
     Check(!HasOtherActiveAudioSession(onlySelf, 100u), "自身进程/系统音/静音会话不触发自动静音");
+
+    const std::uint32_t excludedTree[] = {100u, 777u};
+    const AudioSessionProbeSample webChildOnly[] = {
+        {100u, true, false, 0.5f},
+        {777u, true, false, 0.4f},
+    };
+    Check(!HasOtherActiveAudioSession(webChildOnly, excludedTree), "自身及 WebView2 子进程树音频不误触发自动静音");
+
+    const AudioSessionProbeSample otherWithWebChild[] = {
+        {777u, true, false, 0.4f},
+        {555u, true, false, 0.2f},
+    };
+    Check(HasOtherActiveAudioSession(otherWithWebChild, excludedTree), "排除自身子进程后仍能检出其他应用音频");
 
     const AudioSessionProbeSample otherPlaying[] = {
         {100u, true, false, 0.5f},
@@ -1030,12 +1045,18 @@ void TestAudioDuckingPolicy() {
           "其他应用发声立即静音");
     CheckNear(duck.EffectiveVolume(0.8f, OtherAppAudioAction::Mute, 1000.0), 0.0, 1e-6,
               "静音态有效音量为 0");
+    Check(!duck.EffectiveMuted(false, OtherAppAudioAction::Duck),
+          "Duck 模式不完全静音");
+    CheckNear(duck.EffectiveVolume(0.8f, OtherAppAudioAction::Duck, 1000.0), 0.16, 1e-5,
+              "Duck 模式压低至 20% 音量");
     duck.Update(false, 1400.0); // only 400ms elapsed (< 800ms hysteresis)
     Check(duck.Ducked(), "停声 400ms 内保持滞回防抖不误恢复");
     duck.Update(false, 1900.0); // 900ms elapsed (>= 800ms) -> unmuted at 1900ms
     Check(!duck.Ducked(), "连续静音超 800ms 后退出自动静音");
     const double midVol = duck.EffectiveVolume(1.0f, OtherAppAudioAction::Mute, 2075.0); // 175ms / 350ms = 0.5
     CheckNear(midVol, 0.5, 0.02, "恢复期 175ms 平滑淡入至 50% 音量");
+    const double midDuckVol = duck.EffectiveVolume(1.0f, OtherAppAudioAction::Duck, 2075.0); // 0.2 + 0.8 * 0.5 = 0.6
+    CheckNear(midDuckVol, 0.6, 0.02, "Duck 恢复期 175ms 从 20% 平滑淡入至 60%");
     CheckNear(duck.EffectiveVolume(1.0f, OtherAppAudioAction::Mute, 2500.0), 1.0, 1e-6,
               "恢复完成后回到目标音量 1.0");
 }

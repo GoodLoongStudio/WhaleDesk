@@ -11,6 +11,7 @@ namespace whaledesk::wallpaper {
 
 std::wstring ControlCenterJsonEscape(std::wstring_view value);
 std::wstring ControlCenterPerformanceJson();
+std::wstring ControlCenterBackgroundCompatJson();
 std::wstring ControlCenterDiagnosticsSummary();
 
 class WallpaperControlCenterWebUi {

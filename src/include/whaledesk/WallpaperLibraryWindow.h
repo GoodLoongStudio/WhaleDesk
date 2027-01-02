@@ -16,6 +16,9 @@ struct WallpaperLibraryTarget {
     std::wstring monitorId;
     std::wstring displayName;
     bool primary{};
+    RECT desktopRect{};
+    UINT dpiX{96};
+    std::wstring assignedWallpaperId;
 };
 
 class WallpaperLibraryWindow {

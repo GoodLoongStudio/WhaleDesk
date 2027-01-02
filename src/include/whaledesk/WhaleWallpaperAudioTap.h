@@ -57,13 +57,17 @@ public:
     // first frame arrives (which takes one FFT window, ~43 ms at the default config).
     bool LatestFrame(content::inputbus::AudioSpectrumFrame* out) const;
 
+    // Exclude an extra process-tree root (e.g. WebView2 browser PID) so a web
+    // wallpaper does not duck itself.
+    void SetExcludedProcessId(std::uint32_t pid) noexcept;
+
     // WE-C3: True when another process (excluding this process and system sounds)
     // holds an active render audio session on the default playback device.
     bool OtherAppsPlayingAudio() const noexcept;
 
     // Standalone one-shot probe for callers (such as VideoWallpaperPlayer hosts)
     // that do not run a continuous loopback capture thread.
-    static bool QueryOtherAppsPlayingAudio() noexcept;
+    static bool QueryOtherAppsPlayingAudio(std::uint32_t extraExcludedPid = 0) noexcept;
 
     std::wstring LastErrorText() const;
 

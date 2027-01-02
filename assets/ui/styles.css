@@ -1260,3 +1260,177 @@ button { cursor: pointer; }
   .ai-layout { grid-template-columns: 200px minmax(0, 1fr); }
   .form-grid-2 { grid-template-columns: 1fr; }
 }
+
+/* Windows Background Compatibility Banner */
+.compat-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin: 0 22px 10px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+}
+[data-theme="light"] .compat-banner {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(217, 119, 6, 0.45);
+}
+.compat-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 240px;
+  flex: 1;
+}
+.compat-banner-body strong {
+  font-size: 12.5px;
+  color: #fcd34d;
+}
+[data-theme="light"] .compat-banner-body strong { color: #92400e; }
+.compat-banner-body span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.compat-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.compat-dismiss-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Visual Multi-Monitor Topology Map */
+.monitor-strip {
+  margin: 0 22px 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.monitor-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.monitor-strip-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.monitor-strip-title strong {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.monitor-strip-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.monitor-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#monitorGlobalBtn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.monitor-topo-card {
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.topology-canvas {
+  position: relative;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+}
+[data-theme="light"] .topology-canvas {
+  background: rgba(148, 163, 184, 0.14);
+}
+.topology-compact { height: 78px; }
+.topology-large { height: 162px; }
+.topo-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.topo-screen {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 120ms var(--ease), border-color 140ms var(--ease), box-shadow 140ms var(--ease), background 140ms var(--ease);
+}
+.topo-screen:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  z-index: 2;
+}
+.topo-screen.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.24);
+  z-index: 3;
+}
+.topo-screen.global-all {
+  border-color: rgba(59, 130, 246, 0.55);
+}
+.topo-index {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.topo-compact .topo-index { font-size: 12px; }
+.topo-primary-star {
+  color: #fbbf24;
+  font-size: 11px;
+}
+.topo-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.topo-compact .topo-name { display: none; }
+.topo-layout-pills {
+  align-self: flex-start;
+}

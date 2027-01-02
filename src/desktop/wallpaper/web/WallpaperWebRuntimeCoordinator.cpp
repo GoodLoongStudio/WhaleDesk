@@ -115,6 +115,7 @@ int ReadInt(const fs::path& path, const wchar_t* key, int fallback) {
 
 struct RuntimeState {
     bool enabled{true};
+    bool videoMuted{true};
     std::wstring scene{L"aurora"};
     std::wstring source;
     LayoutMode layout{LayoutMode::Span};
@@ -126,6 +127,7 @@ RuntimeState LoadRuntimeState(const fs::path& path) {
     text::FlushProfileCache(path);
     RuntimeState state;
     state.enabled = ReadInt(path, L"Enabled", 1) != 0;
+    state.videoMuted = ReadInt(path, L"VideoMuted", 1) != 0;
     state.scene = ReadText(path, L"Wallpaper", L"Scene", L"aurora");
     state.source = ReadText(path, L"Wallpaper", L"Image", L"");
     state.layout = ParseLayoutMode(ReadText(path, L"Wallpaper", L"Layout", L"span"));
@@ -171,7 +173,7 @@ std::vector<WebWallpaperRequest> DesiredRequests(HWND host, const RuntimeState& 
             request.region = regions[i];
             request.source = state.source;
             request.itemId = L"global-web-" + std::to_wstring(i);
-            request.muted = true;
+            request.muted = state.videoMuted;
             requests.push_back(std::move(request));
         }
         return requests;
@@ -188,7 +190,7 @@ std::vector<WebWallpaperRequest> DesiredRequests(HWND host, const RuntimeState& 
         request.region = item.region;
         request.source = item.source.wstring();
         request.itemId = item.wallpaperId.empty() ? item.monitorId : item.wallpaperId;
-        request.muted = true;
+        request.muted = state.videoMuted;
         requests.push_back(std::move(request));
     }
     return requests;

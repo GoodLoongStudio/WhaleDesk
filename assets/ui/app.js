@@ -49,6 +49,13 @@
       'about.onboardingBtn': '重新打开新手引导',
       'about.issuesBtn': '问题反馈 (GitHub Issues)',
       'about.repoBtn': '项目仓库',
+      'compat.openSettings': '前往 Windows 背景设置',
+      'compat.dontRemind': '不再提醒',
+      'compat.close': '关闭',
+      'monitor.selectTitle': '显示器选择',
+      'monitor.topoTitle': '多显示器拓扑与布局',
+      'monitor.allBtn': '全局',
+      'monitor.identifyBtn': '标识屏幕',
     },
     'en-US': {
       'nav.wallpapers': 'Wallpapers',
@@ -85,6 +92,13 @@
       'about.onboardingBtn': 'Re-run Setup Wizard',
       'about.issuesBtn': 'Report Issue (GitHub)',
       'about.repoBtn': 'Repository',
+      'compat.openSettings': 'Windows Background Settings',
+      'compat.dontRemind': "Don't warn again",
+      'compat.close': 'Close',
+      'monitor.selectTitle': 'Display Target',
+      'monitor.topoTitle': 'Multi-Monitor Topology & Layout',
+      'monitor.allBtn': 'All Displays',
+      'monitor.identifyBtn': 'Identify',
     },
   };
 
@@ -101,6 +115,8 @@
     themeMode: 'dark',
     resolvedDark: true,
     about: null,
+    bgCompat: null,
+    bgCompatSessionClosed: false,
     lastDiagZip: '',
     wallpaperEnabled: true,
     monitors: [],
@@ -240,6 +256,8 @@
       const el = $(id);
       if (el) el.placeholder = text;
     });
+    renderBgCompatBanner();
+    renderMonitorSelects();
   }
 
   function switchTab(tab) {
@@ -254,7 +272,10 @@
     });
     $('importMenu').hidden = true;
     if (tab === 'widgets') refreshWidgets();
-    else if (tab === 'performance') renderPerformance();
+    else if (tab === 'performance') {
+      renderPerformance();
+      renderMonitorSelects();
+    }
     else if (tab === 'ai') loadAiProfiles();
     else if (tab === 'skills') loadSkills();
     else if (tab === 'logs') loadLogs();
@@ -309,22 +330,146 @@
     }
   }
 
+  function renderBgCompatBanner() {
+    const banner = $('bgCompatBanner');
+    if (!banner) return;
+    const c = state.bgCompat;
+    const show = !!(c && c.conflicting && !c.dismissed && !state.bgCompatSessionClosed);
+    banner.hidden = !show;
+    if (!show) return;
+    const isEn = state.lang === 'en-US';
+    const isSpotlight = c.type === 'spotlight';
+    $('bgCompatTitle').textContent = isEn
+      ? (isSpotlight ? 'Windows Spotlight is currently enabled' : 'Windows Slideshow is currently enabled')
+      : (isSpotlight ? '检测到当前正在使用「Windows 聚焦」' : '检测到当前正在使用「幻灯片放映」');
+    $('bgCompatDesc').textContent = isEn
+      ? 'Windows periodically swaps desktop layers during background transitions, which can briefly cover live wallpapers. Switch to Picture or Solid Color for best stability.'
+      : '系统定期换图时可能短暂盖住动态壁纸并造成层级抖动。建议在 Windows 背景设置中改为静态「图片」或「纯色」。';
+  }
+
+  function renderMonitorTopology(container, compact) {
+    if (!container) return;
+    container.innerHTML = '';
+    const monitors = state.monitors || [];
+    if (monitors.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'topo-empty';
+      empty.textContent = state.lang === 'en-US' ? 'No displays detected' : '未检测到显示器';
+      container.appendChild(empty);
+      return;
+    }
+
+    const normalized = monitors.map((m, idx) => {
+      const width = Number(m.width) > 0 ? Number(m.width) : 1920;
+      const height = Number(m.height) > 0 ? Number(m.height) : 1080;
+      const left = Number.isFinite(Number(m.left)) ? Number(m.left) : idx * width;
+      const top = Number.isFinite(Number(m.top)) ? Number(m.top) : 0;
+      return {
+        raw: m,
+        index: Number(m.index) > 0 ? Number(m.index) : idx + 1,
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+      };
+    });
+
+    const minL = Math.min(...normalized.map((n) => n.left));
+    const minT = Math.min(...normalized.map((n) => n.top));
+    const maxR = Math.max(...normalized.map((n) => n.right));
+    const maxB = Math.max(...normalized.map((n) => n.bottom));
+    const spanW = Math.max(1, maxR - minL);
+    const spanH = Math.max(1, maxB - minT);
+
+    const boxW = container.clientWidth || (compact ? 640 : 720);
+    const boxH = container.clientHeight || (compact ? 78 : 162);
+    const padX = compact ? 10 : 18;
+    const padY = compact ? 8 : 14;
+    const availW = Math.max(40, boxW - padX * 2);
+    const availH = Math.max(30, boxH - padY * 2);
+    const scale = Math.min(availW / spanW, availH / spanH);
+    const drawW = spanW * scale;
+    const drawH = spanH * scale;
+    const offX = (boxW - drawW) * 0.5;
+    const offY = (boxH - drawH) * 0.5;
+
+    for (const n of normalized) {
+      const m = n.raw;
+      const x = offX + (n.left - minL) * scale;
+      const y = offY + (n.top - minT) * scale;
+      const w = Math.max(compact ? 68 : 96, n.width * scale - 4);
+      const h = Math.max(compact ? 42 : 64, n.height * scale - 4);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isSelected = state.selectedMonitorId && state.selectedMonitorId === m.id;
+      const isGlobalAll = !state.selectedMonitorId;
+      btn.className = 'topo-screen' + (isSelected ? ' active' : '') + (isGlobalAll ? ' global-all' : '');
+      btn.style.left = `${((x / boxW) * 100).toFixed(2)}%`;
+      btn.style.top = `${((y / boxH) * 100).toFixed(2)}%`;
+      btn.style.width = `${Math.min(98, (w / boxW) * 100).toFixed(2)}%`;
+      btn.style.height = `${Math.min(94, (h / boxH) * 100).toFixed(2)}%`;
+      btn.title = `${m.primary ? '[主屏] ' : ''}${m.name || ''} · ${n.width}×${n.height} @ (${n.left},${n.top})`;
+
+      const star = m.primary ? '<span class="topo-primary-star">★</span>' : '';
+      const resText = `${n.width}×${n.height}`;
+      btn.innerHTML = `<span class="topo-index">#${n.index}${star}</span>`
+        + `<span class="topo-meta">${esc(resText)}</span>`
+        + `<span class="topo-meta topo-name">${esc(m.name || (m.primary ? '主显示器' : '显示器'))}</span>`;
+
+      btn.addEventListener('click', () => {
+        state.selectedMonitorId = state.selectedMonitorId === m.id ? '' : m.id;
+        renderMonitorSelects();
+      });
+      container.appendChild(btn);
+    }
+  }
+
   function renderMonitorSelects() {
     const sel = $('inspectorMonitor');
     const prev = state.selectedMonitorId;
-    sel.innerHTML = '';
-    const globalOpt = document.createElement('option');
-    globalOpt.value = '';
-    globalOpt.textContent = '全局 / 当前布局';
-    sel.appendChild(globalOpt);
-    for (const m of state.monitors) {
-      const opt = document.createElement('option');
-      opt.value = m.id;
-      opt.textContent = (m.primary ? '主屏 · ' : '显示器 · ') + (m.name || '未命名显示器');
-      sel.appendChild(opt);
+    if (sel) {
+      sel.innerHTML = '';
+      const globalOpt = document.createElement('option');
+      globalOpt.value = '';
+      globalOpt.textContent = state.lang === 'en-US' ? 'All / Current Layout' : '全局 / 当前布局';
+      sel.appendChild(globalOpt);
+      for (const m of state.monitors) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = (m.primary ? (state.lang === 'en-US' ? 'Primary · ' : '主屏 · ') : (state.lang === 'en-US' ? 'Display · ' : '显示器 · '))
+          + (m.name || '未命名显示器');
+        sel.appendChild(opt);
+      }
+      sel.value = prev;
+      if (sel.value !== prev) {
+        state.selectedMonitorId = '';
+        sel.value = '';
+      }
     }
-    sel.value = prev;
-    if (sel.value !== prev) sel.value = '';
+    const globalBtn = $('monitorGlobalBtn');
+    if (globalBtn) globalBtn.classList.toggle('active', !state.selectedMonitorId);
+
+    const count = (state.monitors || []).length;
+    const isEn = state.lang === 'en-US';
+    const stripHint = $('monitorStripSummary');
+    if (stripHint) {
+      const targetMon = state.monitors.find((m) => m.id === state.selectedMonitorId);
+      stripHint.textContent = targetMon
+        ? (isEn ? `Selected: #${targetMon.index || 1} ${targetMon.name || ''}` : `已选目标：#${targetMon.index || 1} ${targetMon.name || ''}`)
+        : (isEn ? `${count} display(s) · Click a screen to target` : `共 ${count} 块屏幕 · 点击图块选择应用目标`);
+    }
+    const perfHint = $('perfTopologySummary');
+    if (perfHint) {
+      perfHint.textContent = isEn
+        ? `${count} display(s) · Scaled from true virtual desktop coordinates`
+        : `已连接 ${count} 块显示器 · 按真实虚拟桌面坐标与长宽比绘制`;
+    }
+
+    renderMonitorTopology($('wallpaperTopologyCanvas'), true);
+    renderMonitorTopology($('perfTopologyCanvas'), false);
   }
 
   function filteredWallpapers() {
@@ -572,6 +717,9 @@
     $('perfFpsCap').value = String(p.fpsCap || 30);
     $('perfThrottleFps').value = String(p.throttleFps || 15);
     $('perfLayout').value = p.layout || 'span';
+    document.querySelectorAll('#perfLayoutPills button').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.layout === (p.layout || 'span'));
+    });
     $('perfScale').value = p.scale || 'cover';
     $('perfOtherAudio').value = p.otherAppAudioAction || 'mute';
     $('perfVideoLoop').checked = !!p.videoLoop;
@@ -745,11 +893,13 @@
       state.wallpapers = data.wallpapers || [];
       state.widgets = data.widgets || [];
       state.perf = data.performance || state.perf;
+      state.bgCompat = data.windowsBackgroundCompat || null;
       state.diagnostics = data.diagnostics || '';
       if (!state.selectedWallpaperId && state.wallpapers.length > 0) {
         state.selectedWallpaperId = state.wallpapers[0].id;
       }
       renderRuntimePill();
+      renderBgCompatBanner();
       renderMonitorSelects();
       renderWallpaperChips();
       renderWallpapers();
@@ -1040,7 +1190,60 @@
       state.inspectorOpen = false;
       renderInspector();
     });
-    $('inspectorMonitor').addEventListener('change', (e) => { state.selectedMonitorId = e.target.value; });
+    $('inspectorMonitor').addEventListener('change', (e) => {
+      state.selectedMonitorId = e.target.value;
+      renderMonitorSelects();
+    });
+    const triggerIdentify = async () => {
+      try {
+        const res = await rpc('identifyMonitors');
+        const cnt = (res && res.count) || state.monitors.length || 1;
+        toast(state.lang === 'en-US' ? `Identified ${cnt} display(s)` : `已在 ${cnt} 块显示器上显示屏幕编号`, 'ok');
+      } catch (err) {
+        toast(err.message || '标识屏幕失败', 'err');
+      }
+    };
+    if ($('monitorGlobalBtn')) {
+      $('monitorGlobalBtn').addEventListener('click', () => {
+        state.selectedMonitorId = '';
+        renderMonitorSelects();
+      });
+    }
+    if ($('identifyMonitorsBtn')) $('identifyMonitorsBtn').addEventListener('click', triggerIdentify);
+    if ($('perfIdentifyMonitorsBtn')) $('perfIdentifyMonitorsBtn').addEventListener('click', triggerIdentify);
+    document.querySelectorAll('#perfLayoutPills button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const layout = btn.dataset.layout;
+        $('perfLayout').value = layout;
+        if ($('quickLayoutSelect')) $('quickLayoutSelect').value = layout;
+        savePerformance({ layout });
+      });
+    });
+    if ($('bgCompatSettingsBtn')) {
+      $('bgCompatSettingsBtn').addEventListener('click', () => {
+        rpc('openWindowsBackgroundSettings').catch((e) => toast(e.message, 'err'));
+      });
+    }
+    if ($('bgCompatCloseBtn')) {
+      $('bgCompatCloseBtn').addEventListener('click', async () => {
+        state.bgCompatSessionClosed = true;
+        const dontRemind = $('bgCompatDontRemind') && $('bgCompatDontRemind').checked;
+        if (dontRemind) {
+          try {
+            state.bgCompat = await rpc('dismissBackgroundCompatWarning', { dismissed: true });
+          } catch {}
+        }
+        renderBgCompatBanner();
+      });
+    }
+    window.addEventListener('focus', async () => {
+      if (!hasHost()) return;
+      try {
+        const compat = await rpc('getWindowsBackgroundCompat');
+        state.bgCompat = compat;
+        renderBgCompatBanner();
+      } catch {}
+    });
     $('inspectorApplyBtn').addEventListener('click', () => { if (state.selectedWallpaperId) applyWallpaper(state.selectedWallpaperId); });
     $('inspectorFavBtn').addEventListener('click', () => { if (state.selectedWallpaperId) toggleFavorite(state.selectedWallpaperId); });
     $('inspectorParamsBtn').addEventListener('click', () => {

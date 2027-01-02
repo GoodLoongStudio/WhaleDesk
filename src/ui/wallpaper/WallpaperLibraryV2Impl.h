@@ -1,6 +1,7 @@
 #pragma once
 
 #include "whaledesk/WallpaperLibraryWindow.h"
+#include "whaledesk/WallpaperMonitorLayout.h"
 #include "whaledesk/BuiltinWallpaperCatalog.h"
 #include "whaledesk/ContentWidgetPreviewRenderer.h"
 #include "whaledesk/ContentCreatorBridge.h"

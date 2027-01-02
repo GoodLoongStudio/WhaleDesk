@@ -46,6 +46,7 @@ public:
     LRESULT HandleControl(UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT HandleHost(UINT message, WPARAM wParam, LPARAM lParam);
     void HandleTopologyChanged();
+    void ScheduleTopologyRefresh();
     void ResetGraphics();
     bool AttachToDesktop();
     void AddTray();
@@ -93,6 +94,7 @@ private:
     HWND closeButton_{};
     HWND status_{};
     NOTIFYICONDATAW tray_{};
+    HDEVNOTIFY displayDeviceNotify_{};
     bool trayAdded_{};
     bool mountOk_{};
     bool performanceStopped_{};

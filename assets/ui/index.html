@@ -119,6 +119,35 @@
           </div>
         </header>
 
+        <div class="compat-banner" id="bgCompatBanner" role="alert" hidden>
+          <div class="compat-banner-body">
+            <strong id="bgCompatTitle">检测到 Windows 聚焦 / 幻灯片放映</strong>
+            <span id="bgCompatDesc">系统定期换图可能导致动态壁纸短暂闪退，建议在 Windows 背景设置中改为静态「图片」或「纯色」。</span>
+          </div>
+          <div class="compat-banner-actions">
+            <button class="btn btn-secondary btn-sm" id="bgCompatSettingsBtn" type="button" data-i18n="compat.openSettings">前往 Windows 背景设置</button>
+            <label class="compat-dismiss-check">
+              <input type="checkbox" id="bgCompatDontRemind" />
+              <span data-i18n="compat.dontRemind">不再提醒</span>
+            </label>
+            <button class="btn btn-secondary btn-sm" id="bgCompatCloseBtn" type="button" data-i18n="compat.close">关闭</button>
+          </div>
+        </div>
+
+        <div class="monitor-strip" id="wallpaperMonitorBar">
+          <div class="monitor-strip-head">
+            <div class="monitor-strip-title">
+              <strong data-i18n="monitor.selectTitle">显示器选择</strong>
+              <span class="monitor-strip-hint" id="monitorStripSummary">点击屏幕图块选择应用目标</span>
+            </div>
+            <div class="monitor-strip-actions">
+              <button class="btn btn-secondary btn-sm active" id="monitorGlobalBtn" type="button" data-i18n="monitor.allBtn">全局</button>
+              <button class="btn btn-secondary btn-sm" id="identifyMonitorsBtn" type="button" data-i18n="monitor.identifyBtn">标识屏幕</button>
+            </div>
+          </div>
+          <div class="topology-canvas topology-compact" id="wallpaperTopologyCanvas" role="group" aria-label="显示器拓扑图"></div>
+        </div>
+
         <div class="chip-bar" id="wallpaperChips"></div>
 
         <div class="library-body">
@@ -268,6 +297,23 @@
         </header>
 
         <div class="settings-scroll">
+          <div class="settings-card monitor-topo-card" id="perfMonitorCard">
+            <div class="card-head-inline">
+              <div>
+                <h3 data-i18n="monitor.topoTitle">多显示器拓扑与布局</h3>
+                <p id="perfTopologySummary">按真实坐标与比例显示已连接屏幕，点击可切换目标显示器</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="perfIdentifyMonitorsBtn" type="button" data-i18n="monitor.identifyBtn">标识屏幕</button>
+            </div>
+            <div class="topology-canvas topology-large" id="perfTopologyCanvas" role="group" aria-label="多显示器拓扑图"></div>
+            <div class="segmented topo-layout-pills" id="perfLayoutPills" role="group" aria-label="多屏布局模式">
+              <button type="button" data-layout="independent">每屏独立</button>
+              <button type="button" data-layout="span">跨屏延展</button>
+              <button type="button" data-layout="clone">每屏同壁纸</button>
+              <button type="button" data-layout="primary">仅主显示器</button>
+            </div>
+          </div>
+
           <div class="settings-grid">
             <div class="settings-card">
               <div class="card-head">
@@ -395,6 +441,7 @@
                   <div class="form-label"><strong>其他应用播放音频时</strong></div>
                   <select id="perfOtherAudio" class="input select">
                     <option value="mute">自动静音</option>
+                    <option value="duck">降低音量 (20%)</option>
                     <option value="pause">自动暂停</option>
                     <option value="keep">继续播放</option>
                   </select>

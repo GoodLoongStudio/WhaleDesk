@@ -626,3 +626,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify P0 multi-monitor topology, Windows background compat, and audio ducking contracts
+        shell: bash
+        run: |
+          out=$(node tests/p0-multimonitor-compat-audio.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }

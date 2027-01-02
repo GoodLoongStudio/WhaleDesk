@@ -1,10 +1,20 @@
 #include "WallpaperApp.h"
+#include <dbt.h>
 
 namespace whaledesk::wallpaper::legacy {
+
+namespace {
+constexpr GUID kGuidDevInterfaceMonitor = {
+    0xe6f07b5f, 0xee97, 0x4a90, {0xb0, 0x76, 0x33, 0xf5, 0x7b, 0xf4, 0xea, 0xa7}};
+} // namespace
 
 WallpaperApp::WallpaperApp(HINSTANCE instance) : instance_(instance), config_(LoadConfig()) {}
 
 WallpaperApp::~WallpaperApp() {
+    if (displayDeviceNotify_) {
+        UnregisterDeviceNotification(displayDeviceNotify_);
+        displayDeviceNotify_ = nullptr;
+    }
     if (control_) WTSUnRegisterSessionNotification(control_);
     automationWindow_.Close();
     independentHost_.Stop();
@@ -47,6 +57,12 @@ bool WallpaperApp::Create() {
                                0, 0, 1, 1, nullptr, nullptr, instance_, this);
     if (!control_) return false;
     WTSRegisterSessionNotification(control_, NOTIFY_FOR_THIS_SESSION);
+    DEV_BROADCAST_DEVICEINTERFACE_W devFilter{};
+    devFilter.dbcc_size = sizeof(devFilter);
+    devFilter.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+    devFilter.dbcc_classguid = kGuidDevInterfaceMonitor;
+    displayDeviceNotify_ = RegisterDeviceNotificationW(
+        control_, &devFilter, DEVICE_NOTIFY_WINDOW_HANDLE);
 
     host_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
                             kHostClass, L"WhaleDesK Wallpaper Host", WS_POPUP,
@@ -230,6 +246,11 @@ std::vector<whaledesk::wallpaper::WallpaperLibraryTarget> WallpaperApp::LibraryT
         target.displayName = !monitor.friendlyName.empty() ? monitor.friendlyName :
                              (!monitor.deviceName.empty() ? monitor.deviceName : L"显示器");
         target.primary = monitor.primary;
+        target.desktopRect = monitor.desktopRect;
+        target.dpiX = monitor.dpiX;
+        if (const auto assigned = assignments_.WallpaperIdFor(monitor)) {
+            target.assignedWallpaperId = *assigned;
+        }
         targets.push_back(std::move(target));
     }
     return targets;
@@ -807,6 +828,13 @@ void WallpaperApp::ApplyPerformanceSnapshot(const whaledesk::wallpaper::Performa
     } else if (hasAppliedAudioDucking_) {
         hasAppliedAudioDucking_ = false;
         audioDuckingState_.Reset();
+        if (videoSet_.Active()) {
+            videoSet_.SetMuted(config_.videoMuted);
+            videoSet_.SetVolume(config_.videoVolume);
+        }
+        if (independentHost_.HasVideo()) {
+            independentHost_.SetVideoSettings(CurrentIndependentVideoSettings());
+        }
     }
 
     if (IsIndependent()) {
@@ -938,6 +966,11 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
         RefreshSettings();
         return 0;
     case WM_TIMER:
+        if (wParam == kTopologyDebounceTimer) {
+            KillTimer(control_, kTopologyDebounceTimer);
+            HandleTopologyChanged();
+            return 0;
+        }
         if (wParam == kRenderTimer) {
             ++healthTicks_;
             if (healthTicks_ >= 150) {
@@ -961,8 +994,20 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
         }
         return 0;
     case WM_DISPLAYCHANGE:
-        HandleTopologyChanged();
+        ScheduleTopologyRefresh();
         return 0;
+    case WM_DEVICECHANGE:
+        if (wParam == DBT_DEVICEARRIVAL ||
+            wParam == DBT_DEVICEREMOVECOMPLETE ||
+            wParam == DBT_DEVNODES_CHANGED) {
+            ScheduleTopologyRefresh();
+        }
+        return TRUE;
+    case WM_POWERBROADCAST:
+        if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+            ScheduleTopologyRefresh();
+        }
+        return TRUE;
     case WM_CLOSE:
         automationWindow_.Close();
         libraryWindow_.Close();
@@ -973,7 +1018,12 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
         DestroyWindow(control_);
         return 0;
     case WM_DESTROY:
+        if (displayDeviceNotify_) {
+            UnregisterDeviceNotification(displayDeviceNotify_);
+            displayDeviceNotify_ = nullptr;
+        }
         WTSUnRegisterSessionNotification(control_);
+        KillTimer(control_, kTopologyDebounceTimer);
         KillTimer(control_, kRenderTimer);
         control_ = nullptr;
         PostQuitMessage(0);
@@ -987,7 +1037,7 @@ LRESULT WallpaperApp::HandleHost(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_NCHITTEST:
         return HTTRANSPARENT;
     case WM_DISPLAYCHANGE:
-        HandleTopologyChanged();
+        ScheduleTopologyRefresh();
         return 0;
     case WM_SIZE:
         if (renderTarget_) renderTarget_->Resize(D2D1::SizeU(LOWORD(lParam), HIWORD(lParam)));
@@ -1006,6 +1056,12 @@ LRESULT WallpaperApp::HandleHost(UINT message, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     return DefWindowProcW(host_, message, wParam, lParam);
+}
+
+void WallpaperApp::ScheduleTopologyRefresh() {
+    if (control_ && IsWindow(control_)) {
+        SetTimer(control_, kTopologyDebounceTimer, kTopologyDebounceMs, nullptr);
+    }
 }
 
 void WallpaperApp::HandleTopologyChanged() {

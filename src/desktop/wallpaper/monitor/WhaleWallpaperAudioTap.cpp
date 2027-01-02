@@ -9,12 +9,15 @@
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #include <objbase.h>
+#include <tlhelp32.h>
 #include <wrl/client.h>
 
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace whaledesk::wallpaper {
@@ -35,7 +38,49 @@ constexpr IID kIIdIAudioClient = __uuidof(IAudioClient);
 constexpr IID kIIdIAudioCaptureClient = __uuidof(IAudioCaptureClient);
 constexpr IID kIIdIAudioSessionManager2 = __uuidof(IAudioSessionManager2);
 
-bool ProbeOtherActiveAudioSessionsOnDevice(IMMDevice* device, std::uint32_t selfPid) noexcept {
+std::vector<std::uint32_t> CollectExcludedProcessTree(
+    std::uint32_t selfPid,
+    std::uint32_t extraRootPid) {
+    std::vector<std::uint32_t> excluded;
+    std::unordered_set<std::uint32_t> roots;
+    if (selfPid != 0) roots.insert(selfPid);
+    if (extraRootPid != 0) roots.insert(extraRootPid);
+    for (const std::uint32_t r : roots) excluded.push_back(r);
+    if (roots.empty()) return excluded;
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return excluded;
+
+    std::unordered_map<std::uint32_t, std::uint32_t> parentMap;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snap, &entry)) {
+        do {
+            parentMap[entry.th32ProcessID] = entry.th32ParentProcessID;
+        } while (Process32NextW(snap, &entry));
+    }
+    CloseHandle(snap);
+
+    for (const auto& [pid, ppid] : parentMap) {
+        if (pid == 0 || roots.count(pid) != 0) continue;
+        std::uint32_t cursor = ppid;
+        for (int depth = 0; depth < 8 && cursor != 0; ++depth) {
+            if (roots.count(cursor) != 0) {
+                excluded.push_back(pid);
+                break;
+            }
+            const auto next = parentMap.find(cursor);
+            if (next == parentMap.end() || next->second == cursor) break;
+            cursor = next->second;
+        }
+    }
+    return excluded;
+}
+
+bool ProbeOtherActiveAudioSessionsOnDevice(
+    IMMDevice* device,
+    std::uint32_t selfPid,
+    std::uint32_t extraExcludedPid) noexcept {
     if (!device) return false;
     ComPtr<IAudioSessionManager2> manager;
     if (FAILED(device->Activate(kIIdIAudioSessionManager2, CLSCTX_ALL, nullptr,
@@ -75,7 +120,9 @@ bool ProbeOtherActiveAudioSessionsOnDevice(IMMDevice* device, std::uint32_t self
             peak,
         });
     }
-    return HasOtherActiveAudioSession(samples, selfPid);
+    if (samples.empty()) return false;
+    const std::vector<std::uint32_t> excluded = CollectExcludedProcessTree(selfPid, extraExcludedPid);
+    return HasOtherActiveAudioSession(samples, excluded);
 }
 
 bool IsFloatMixFormat(const WAVEFORMATEX* format) {
@@ -162,6 +209,9 @@ struct WhaleWallpaperAudioTap::Impl {
     }
 
     bool Running() const noexcept { return running.load(); }
+    void SetExcludedProcessId(std::uint32_t pid) noexcept {
+        extraExcludedPid.store(pid, std::memory_order_release);
+    }
     bool OtherAppsPlayingAudio() const noexcept { return otherAppsPlaying.load(std::memory_order_acquire); }
 
     bool LatestFrame(content::inputbus::AudioSpectrumFrame* out) const {
@@ -334,7 +384,8 @@ private:
             if (lastSessionProbeMs == 0 || nowMs - lastSessionProbeMs >= 250) {
                 lastSessionProbeMs = nowMs;
                 otherAppsPlaying.store(
-                    ProbeOtherActiveAudioSessionsOnDevice(device.Get(), selfPid),
+                    ProbeOtherActiveAudioSessionsOnDevice(
+                        device.Get(), selfPid, extraExcludedPid.load(std::memory_order_acquire)),
                     std::memory_order_release);
             }
             if (events.deviceChanged.load() || stopRequested.load()) break;
@@ -378,6 +429,7 @@ private:
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> running{false};
     std::atomic<bool> otherAppsPlaying{false};
+    std::atomic<std::uint32_t> extraExcludedPid{0};
     // True when Initialize succeeded with AUDCLNT_STREAMFLAGS_EVENTCALLBACK and the
     // wait can block on the event; false on the polling fallback path.
     bool eventDriven{false};
@@ -405,10 +457,13 @@ bool WhaleWallpaperAudioTap::Running() const noexcept { return impl_ && impl_->R
 bool WhaleWallpaperAudioTap::LatestFrame(content::inputbus::AudioSpectrumFrame* out) const {
     return impl_ && impl_->LatestFrame(out);
 }
+void WhaleWallpaperAudioTap::SetExcludedProcessId(std::uint32_t pid) noexcept {
+    if (impl_) impl_->SetExcludedProcessId(pid);
+}
 bool WhaleWallpaperAudioTap::OtherAppsPlayingAudio() const noexcept {
     return impl_ && impl_->OtherAppsPlayingAudio();
 }
-bool WhaleWallpaperAudioTap::QueryOtherAppsPlayingAudio() noexcept {
+bool WhaleWallpaperAudioTap::QueryOtherAppsPlayingAudio(std::uint32_t extraExcludedPid) noexcept {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool ownsCom = SUCCEEDED(com);
     bool active = false;
@@ -419,7 +474,9 @@ bool WhaleWallpaperAudioTap::QueryOtherAppsPlayingAudio() noexcept {
             ComPtr<IMMDevice> device;
             if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) && device) {
                 active = ProbeOtherActiveAudioSessionsOnDevice(
-                    device.Get(), static_cast<std::uint32_t>(GetCurrentProcessId()));
+                    device.Get(),
+                    static_cast<std::uint32_t>(GetCurrentProcessId()),
+                    extraExcludedPid);
             }
         }
     }
