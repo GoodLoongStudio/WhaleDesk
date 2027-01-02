@@ -412,7 +412,7 @@ void UpdateConversationPointerMode(HWND hwnd, ConversationState& state) {
     if (gConversationPointerMode == ConversationPointerMode::InputResize) {
         RECT client{};
         GetClientRect(hwnd, &client);
-        const int minHeight = Px(state, 64);
+        const int minHeight = Px(state, 90);
         const int maxHeight = std::max(minHeight, std::min(Px(state, 320),
             static_cast<int>(client.bottom) - Px(state, 70) - Px(state, 120) - Px(state, 22)));
         const int next = std::clamp(gConversationInputResizeStartHeight - dy, minHeight, maxHeight);

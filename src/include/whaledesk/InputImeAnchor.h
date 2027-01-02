@@ -200,7 +200,7 @@ inline RECT ConversationEditRect(HWND edit) {
     // splitter. Default 90 matches kConversationInputHeight.
     int inputHeight = static_cast<int>(reinterpret_cast<INT_PTR>(
         GetPropW(parent, L"WhaleDesK.Conversation.InputHeight")));
-    if (inputHeight < 64 || inputHeight > 320) inputHeight = 90;
+    if (inputHeight < 90 || inputHeight > 320) inputHeight = 90;
     const int inputTop =
         static_cast<int>(client.bottom) - ConversationPx(parent, inputHeight) - ConversationPx(parent, 22);
     const int left = ConversationPx(parent, 38);

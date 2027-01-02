@@ -337,7 +337,8 @@ int ReadConversationInputHeight() {
     const fs::path path = ConversationUiSettingsPath();
     if (path.empty()) return kConversationInputHeight;
     const int value = GetPrivateProfileIntW(L"Ui", L"InputHeight", kConversationInputHeight, path.c_str());
-    return std::clamp(value, 64, 320);
+    // 90 is the compact minimum: toolbar row + one text line + bottom inset.
+    return std::clamp(value, 90, 320);
 }
 
 void WriteConversationInputHeight(int height) {
@@ -345,7 +346,7 @@ void WriteConversationInputHeight(int height) {
     if (path.empty()) return;
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
-    const int clamped = std::clamp(height, 64, 320);
+    const int clamped = std::clamp(height, 90, 320);
     WritePrivateProfileStringW(L"Ui", L"InputHeight", std::to_wstring(clamped).c_str(), path.c_str());
 }
 
@@ -1753,7 +1754,7 @@ void PaintConversation(ConversationState& state, HDC target) {
     const int avatarR = Px(state, 18);
     state.avatarRect = {Px(state, 12), Px(state, 12), Px(state, 58), Px(state, 58)};
     DrawAvatar(dc, Px(state, 35), Px(state, 35), avatarR, false);
-    RECT title{Px(state, 62), Px(state, 14), Px(state, 178), Px(state, 42)};
+    RECT title{Px(state, 62), Px(state, 14), width - Px(state, 220), Px(state, 42)};
     DrawWrapped(dc, state.titleFont, RGB(36, 43, 55), state.headerTitle, title, DT_SINGLELINE);
     HBRUSH online = CreateSolidBrush(RGB(83, 190, 104));
     HGDIOBJ oldBrush = SelectObject(dc, online);
@@ -1976,9 +1977,21 @@ void ShowConversationApiProfileMenu(ConversationState& state) {
     InvalidateConversation(state);
 }
 
+void ClampConversationInputHeight(ConversationState& state) {
+    RECT client{};
+    if (!state.window || !GetClientRect(state.window, &client)) return;
+    const int minHeight = Px(state, 90);
+    // Keep at least ~120px of chat history above the input box no matter how tall
+    // the user dragged it or how small the window later gets resized.
+    const int maxHeight = std::max(minHeight, std::min(Px(state, 320),
+        static_cast<int>(client.bottom) - Px(state, 70) - Px(state, 120) - Px(state, 22)));
+    state.inputHeight = std::clamp(state.inputHeight, minHeight, maxHeight);
+}
+
 void PositionInput(ConversationState& state) {
     RECT client{};
     GetClientRect(state.window, &client);
+    ClampConversationInputHeight(state);
     if (state.window) {
         SetPropW(state.window, kConversationInputHeightProperty,
                  reinterpret_cast<HANDLE>(static_cast<INT_PTR>(state.inputHeight)));

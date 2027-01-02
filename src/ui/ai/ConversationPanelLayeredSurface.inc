@@ -780,7 +780,10 @@ bool RenderConversationLayerSurface(ConversationState& state) {
 
     state.avatarRect = {Px(state, 12), Px(state, 12), Px(state, 58), Px(state, 58)};
     LayerAvatarCustom(target, static_cast<float>(Px(state, 35)), static_cast<float>(Px(state, 35)), static_cast<float>(Px(state, 18)), false, dark);
-    LayerText(target, state.headerTitle, titleFormat.Get(), text.Get(), Px(state, 62.0f), Px(state, 14.0f), Px(state, 250.0f), Px(state, 26.0f));
+    const float titleWidth = std::max(
+        static_cast<float>(Px(state, 80)),
+        static_cast<float>(std::min(Px(state, 250), static_cast<int>(width) - Px(state, 216) - Px(state, 70))));
+    LayerText(target, state.headerTitle, titleFormat.Get(), text.Get(), Px(state, 62.0f), Px(state, 14.0f), titleWidth, Px(state, 26.0f));
     auto online = LayerBrush(target, 0x22C55E, 1.0f);
     target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(Px(state, 65.0f), Px(state, 49.0f)), Px(state, 4.0f), Px(state, 4.0f)), online.Get());
     LayerText(target, state.busy ? L"正在工作" : L"在线", smallFormat.Get(), secondary.Get(), Px(state, 76.0f), Px(state, 39.0f), Px(state, 120.0f), Px(state, 18.0f));
@@ -932,6 +935,9 @@ bool RenderConversationLayerSurface(ConversationState& state) {
     }
     const float inputRowHeight = static_cast<float>(std::max<LONG>(Px(state, 36), textArea.bottom - textArea.top));
     const std::wstring cue = state.searchActive ? L"搜索聊天记录…" : state.inputCue;
+    const float inputClipBottom = static_cast<float>(inputTop + Px(state, state.inputHeight) - Px(state, 6));
+    target->PushAxisAlignedClip(
+        D2D1::RectF(inputLeft, inputTextTop, inputRight, inputClipBottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     if (inputText.empty()) {
         auto cueLayout = LayerRawLayout(cue, bodyFormat.Get(), inputRight - inputLeft, inputRowHeight * 2.0f);
         if (cueLayout) {
@@ -951,6 +957,7 @@ bool RenderConversationLayerSurface(ConversationState& state) {
                 inputLayout.Get(), text.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
+    target->PopAxisAlignedClip();
 
     auto footer = LayerLayout(
         state.searchActive ? L"输入关键词搜索本地聊天记录 · Enter 打开第一条 · Esc 退出搜索"
