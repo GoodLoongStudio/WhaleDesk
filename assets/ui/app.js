@@ -13,13 +13,18 @@
     { id: 'auto', title: '自动轮换下一个', desc: '快速添加下一个可用预设' },
   ];
 
+  const VALID_TABS = new Set(['wallpapers', 'widgets', 'performance', 'ai', 'skills', 'logs', 'about']);
+
   const I18N = {
     'zh-CN': {
+      'nav.group.content': '内容管理',
+      'nav.group.settings': '设置中心',
+      'nav.group.system': '诊断与帮助',
       'nav.wallpapers': '壁纸库',
       'nav.widgets': '桌面小组件',
-      'nav.performance': '性能与显示',
-      'nav.ai': 'AI 模型配置',
-      'nav.skills': '外部创作 Skill',
+      'nav.performance': '常规与性能',
+      'nav.ai': 'AI 模型与接口',
+      'nav.skills': 'AI 创作扩展',
       'nav.logs': '运行日志',
       'nav.about': '关于与诊断',
       'sidebar.automation': '自动化与播放列表',
@@ -28,9 +33,14 @@
       'theme.system': '自动',
       'wp.title': '壁纸库',
       'wg.title': '桌面小组件',
-      'perf.title': '性能与显示',
-      'ai.title': 'AI 模型配置',
-      'skills.title': '外部 AI 创作 Skill',
+      'perf.title': '常规与性能',
+      'perf.generalTitle': '系统与启动',
+      'perf.autoStart': '开机自动启动',
+      'perf.autoStartDesc': '登录 Windows 后静默恢复动态壁纸与桌面搜索',
+      'perf.winStartupBtn': 'Windows 启动项设置',
+      'perf.onboardingBtn': '重新打开新手引导',
+      'ai.title': 'AI 模型与接口',
+      'skills.title': 'AI 创作扩展',
       'logs.title': '运行日志',
       'about.title': '关于与诊断',
       'about.subtitle': '版本信息、隐私声明、外部内容挂载状态与一键脱敏诊断导出',
@@ -66,9 +76,12 @@
       'about.openBackups': '打开配置备份',
     },
     'en-US': {
+      'nav.group.content': 'Content',
+      'nav.group.settings': 'Settings',
+      'nav.group.system': 'Help & Diag',
       'nav.wallpapers': 'Wallpapers',
       'nav.widgets': 'Widgets',
-      'nav.performance': 'Performance',
+      'nav.performance': 'General & Perf',
       'nav.ai': 'AI Models',
       'nav.skills': 'Creator Skill',
       'nav.logs': 'Logs',
@@ -79,9 +92,14 @@
       'theme.system': 'Auto',
       'wp.title': 'Wallpaper Library',
       'wg.title': 'Desktop Widgets',
-      'perf.title': 'Performance & Display',
+      'perf.title': 'General & Performance',
+      'perf.generalTitle': 'System & Startup',
+      'perf.autoStart': 'Launch at Windows startup',
+      'perf.autoStartDesc': 'Quietly restore dynamic wallpapers and desktop search after sign-in',
+      'perf.winStartupBtn': 'Windows Startup Settings',
+      'perf.onboardingBtn': 'Re-run Setup Wizard',
       'ai.title': 'AI Model Profiles',
-      'skills.title': 'External Creator Skill',
+      'skills.title': 'AI Creator Skill',
       'logs.title': 'Runtime Logs',
       'about.title': 'About & Diagnostics',
       'about.subtitle': 'Version info, privacy policy, external mounts, and one-click redacted diagnostic export',
@@ -256,6 +274,10 @@
     }
     if (name === 'toast' && data && data.message) {
       toast(data.message, data.kind || 'info');
+      return;
+    }
+    if (name === 'selectTab' && data && typeof data.tab === 'string' && VALID_TABS.has(data.tab)) {
+      switchTab(data.tab);
       return;
     }
     if (name === 'stateChanged') {
@@ -920,6 +942,10 @@
     $('perfVolumeText').textContent = `${volPct}%`;
     $('perfSyncAccent').checked = !!p.syncWindowsAccent;
     if ($('perfSyncWallpaper')) $('perfSyncWallpaper').checked = !!p.syncWindowsWallpaper;
+    if ($('perfAutoStart')) {
+      $('perfAutoStart').checked = !!p.autoStart;
+      $('perfAutoStart').disabled = !!p.packagedStartup;
+    }
 
     const rate = Number(p.videoRate) || 1;
     document.querySelectorAll('#perfRatePills button').forEach((btn) => {
@@ -1532,8 +1558,27 @@
     $('openWidgetCreateBtn').addEventListener('click', () => { $('widgetPresetModal').hidden = false; });
     $('emptyWidgetAddBtn').addEventListener('click', () => { $('widgetPresetModal').hidden = false; });
 
-    // Performance
+    // Performance & General
     $('savePerfBtn').addEventListener('click', () => savePerformance());
+    if ($('perfAutoStart')) {
+      $('perfAutoStart').addEventListener('change', async (e) => {
+        const next = !!e.target.checked;
+        try {
+          const res = await rpc('setAutoStart', { enabled: next });
+          if (state.perf) state.perf.autoStart = !!res.autoStart;
+          toast(res.autoStart ? '已开启开机自动启动' : '已关闭开机自动启动', 'ok');
+        } catch (err) {
+          e.target.checked = !next;
+          toast(err.message || '修改开机启动失败', 'err');
+        }
+      });
+    }
+    if ($('perfWinStartupBtn')) {
+      $('perfWinStartupBtn').addEventListener('click', () => rpc('openWindowsStartupSettings').catch((e) => toast(e.message, 'err')));
+    }
+    if ($('perfOnboardingBtn')) {
+      $('perfOnboardingBtn').addEventListener('click', () => rpc('openOnboarding').catch((e) => toast(e.message, 'err')));
+    }
     $('perfVideoVolume').addEventListener('input', (e) => { $('perfVolumeText').textContent = `${e.target.value}%`; });
     document.querySelectorAll('#perfRatePills button').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1803,6 +1848,9 @@
   initPresets();
   applyLanguage(state.lang);
   wireEvents();
+  if (window.__WHALE_INITIAL_TAB__ && VALID_TABS.has(window.__WHALE_INITIAL_TAB__)) {
+    switchTab(window.__WHALE_INITIAL_TAB__);
+  }
   if (hasHost()) {
     loadBootstrap();
   } else {

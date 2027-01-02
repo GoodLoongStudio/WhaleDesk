@@ -2,7 +2,8 @@
 
 namespace whaledesk::wallpaper::legacy {
 
-void WallpaperApp::ShowSettings() {
+void WallpaperApp::ShowSettings(whaledesk::wallpaper::ControlCenterTab tab) {
+    libraryWindow_.SelectTab(whaledesk::wallpaper::ControlCenterTabKey(tab));
     ShowLibrary();
 }
 
@@ -332,9 +333,9 @@ void WallpaperApp::HandleTray(UINT mouseMessage) {
     if (mouseMessage != WM_RBUTTONUP && mouseMessage != WM_CONTEXTMENU) return;
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu, MF_STRING, kTraySettings, L"壁纸设置");
+    AppendMenuW(menu, MF_STRING, kTraySettings, L"打开控制中心");
     AppendMenuW(menu, MF_STRING, kTrayAutomation, L"壁纸自动化");
-    AppendMenuW(menu, MF_STRING, kTrayToggle, config_.enabled ? L"停止壁纸" : L"恢复壁纸");
+    AppendMenuW(menu, MF_STRING, kTrayToggle, config_.enabled ? L"暂停动态壁纸" : L"恢复动态壁纸");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kTrayExit, L"退出壁纸引擎");
     POINT point{};

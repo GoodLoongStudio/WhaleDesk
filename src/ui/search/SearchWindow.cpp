@@ -1423,14 +1423,43 @@ void SearchWindow::HandleTray(UINT mouseMessage) {
 
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu, MF_STRING, kTrayShow, L"显示搜索");
-    AppendMenuW(menu, MF_STRING, kTraySettings, L"壁纸与组件库");
-    AppendMenuW(menu, MF_STRING, kTrayPerformance, L"性能与节能设置");
+    constexpr UINT kTrayOnboarding = 5107;
+    constexpr UINT kTrayAiChat = 5108;
+    constexpr UINT kTrayTabWidgets = 5109;
+    constexpr UINT kTrayTabAi = 5110;
+    constexpr UINT kTrayTabAbout = 5111;
+    constexpr UINT kTrayToggleStartup = 5112;
+    constexpr UINT kTrayTabWallpapers = 5113;
+
+    const bool startupEnabled = startup::IsStartupEnabled();
+
+    AppendMenuW(menu, MF_STRING, kTraySettings, L"打开控制中心");
+    SetMenuDefaultItem(menu, kTraySettings, FALSE);
+    AppendMenuW(menu, MF_STRING, kTrayShow, L"显示桌面搜索");
+    AppendMenuW(menu, MF_STRING, kTrayAiChat, L"打开 AI 对话");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kTrayToggleWallpaper,
                 wallpaperEnabled ? L"暂停动态壁纸" : L"恢复动态壁纸");
-    constexpr UINT kTrayOnboarding = 5107;
-    AppendMenuW(menu, MF_STRING, kTrayStartupSettings, L"开机启动设置");
-    AppendMenuW(menu, MF_STRING, kTrayOnboarding, L"首次启动引导");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    HMENU settingsMenu = CreatePopupMenu();
+    if (settingsMenu) {
+        AppendMenuW(settingsMenu, MF_STRING, kTrayTabWallpapers, L"壁纸库");
+        AppendMenuW(settingsMenu, MF_STRING, kTrayTabWidgets, L"桌面小组件");
+        AppendMenuW(settingsMenu, MF_STRING, kTrayPerformance, L"常规与性能设置");
+        AppendMenuW(settingsMenu, MF_STRING, kTrayTabAi, L"AI 模型与接口");
+        AppendMenuW(settingsMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(settingsMenu, MF_STRING | (startupEnabled ? MF_CHECKED : MF_UNCHECKED),
+                    kTrayToggleStartup, L"开机自动启动");
+        AppendMenuW(settingsMenu, MF_STRING, kTrayStartupSettings, L"Windows 启动项设置");
+        AppendMenuW(settingsMenu, MF_STRING, kTrayOnboarding, L"首次启动引导");
+        AppendMenuW(settingsMenu, MF_STRING, kTrayTabAbout, L"关于与诊断");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(settingsMenu), L"设置中心");
+    } else {
+        AppendMenuW(menu, MF_STRING, kTrayPerformance, L"常规与性能设置");
+        AppendMenuW(menu, MF_STRING, kTrayStartupSettings, L"Windows 启动项设置");
+        AppendMenuW(menu, MF_STRING, kTrayOnboarding, L"首次启动引导");
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kTrayExit, L"退出鲸鱼");
 
@@ -1443,17 +1472,25 @@ void SearchWindow::HandleTray(UINT mouseMessage) {
     DestroyMenu(menu);
 
     if (command == kTrayShow) ShowAndFocus();
-    else if (command == kTraySettings) OpenSettingsCenter();
-    else if (command == kTrayPerformance) {
-        if (!wallpaper::NotifyWallpaperShowAdvancedSettings()) {
-            const fs::path exe = paths::ExecutableDirectory() / L"WhaleDesKWallpaper.exe";
-            std::error_code ec;
-            if (fs::is_regular_file(exe, ec) && !ec) {
-                ShellExecuteW(hwnd_, L"open", exe.c_str(), L"--advanced-settings",
-                              exe.parent_path().c_str(), SW_SHOWNORMAL);
-            } else {
-                OpenSettingsCenter();
-            }
+    else if (command == kTrayAiChat) StartL3(L"");
+    else if (command == kTraySettings || command == kTrayTabWallpapers) OpenSettingsCenter();
+    else if (command == kTrayTabWidgets) {
+        if (!ShowSettingsCenterWindow(instance_, hwnd_, l3_, wallpaper::ControlCenterTab::Widgets))
+            SetStatus(L"设置启动失败", L"无法打开桌面小组件设置页。");
+    } else if (command == kTrayPerformance) {
+        if (!ShowSettingsCenterWindow(instance_, hwnd_, l3_, wallpaper::ControlCenterTab::Performance))
+            SetStatus(L"设置启动失败", L"无法打开常规与性能设置页。");
+    } else if (command == kTrayTabAi) {
+        if (!ShowSettingsCenterWindow(instance_, hwnd_, l3_, wallpaper::ControlCenterTab::Ai))
+            SetStatus(L"设置启动失败", L"无法打开 AI 模型设置页。");
+    } else if (command == kTrayTabAbout) {
+        if (!ShowSettingsCenterWindow(instance_, hwnd_, l3_, wallpaper::ControlCenterTab::About))
+            SetStatus(L"设置启动失败", L"无法打开关于与诊断页。");
+    } else if (command == kTrayToggleStartup) {
+        std::wstring startupError;
+        if (!startup::SetStartupEnabled(!startupEnabled, &startupError)) {
+            SetStatus(L"开机启动设置失败",
+                      startupError.empty() ? L"请在 Windows 启动项设置中调整。" : startupError);
         }
     } else if (command == kTrayToggleWallpaper) {
         const auto toggleRes = control.SetWallpaperEnabled(!wallpaperEnabled);

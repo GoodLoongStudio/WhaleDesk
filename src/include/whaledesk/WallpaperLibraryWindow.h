@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -49,6 +50,7 @@ public:
               const std::vector<WallpaperLibraryTarget>& targets,
               ApplyCallback applyCallback);
     void SetTargets(const std::vector<WallpaperLibraryTarget>& targets);
+    void SelectTab(std::wstring_view tab);
     void Close();
     void Refresh();
     void SetWallpaperEnabledState(bool enabled);
@@ -58,6 +60,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    std::wstring queuedTab_;
 };
 
 } // namespace whaledesk::wallpaper

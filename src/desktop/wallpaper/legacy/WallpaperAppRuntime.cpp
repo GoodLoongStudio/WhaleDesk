@@ -956,8 +956,8 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
 
     switch (message) {
     case kShowSettings:
-        whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kShowSettings，显示设置中心");
-        ShowSettings();
+        whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kShowSettings，显示控制与设置中心");
+        ShowSettings(whaledesk::wallpaper::ControlCenterTabFromWParam(wParam));
         return 0;
     case kShowAdvancedSettings:
         whaledesk::log::Info(L"Wallpaper", L"收到 IPC 消息 kShowAdvancedSettings，显示性能与高级设置");

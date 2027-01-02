@@ -574,7 +574,7 @@ bool WallpaperLibraryWindow::Impl::CreateWindowUi() {
     gridClass.style = CS_DBLCLKS;
     if (!RegisterClassExW(&gridClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
-    window = CreateWindowExW(WS_EX_APPWINDOW, kLibraryWindowClass, L"鲸鱼",
+    window = CreateWindowExW(WS_EX_APPWINDOW, kLibraryWindowClass, L"鲸鱼 · 控制与设置中心",
                              WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                              CW_USEDEFAULT, CW_USEDEFAULT, S(1160), S(790),
                              nullptr, nullptr, instance, this);
@@ -1257,6 +1257,7 @@ bool WallpaperLibraryWindow::Show(HINSTANCE instance, WallpaperLibrary* library,
     // First CreateWindowUi() already loaded local wallpaper list. Re-showing must
     // not refresh wallpaper, probe widget runtime, or touch Explorer attachment.
     impl_->RebuildTargets();
+    if (impl_->webUi && !queuedTab_.empty()) impl_->webUi->SelectTab(queuedTab_);
     ui::ApplyModernWindowChrome(impl_->window, ui::ResolveDarkModeActive());
     const bool wasVisible = IsWindowVisible(impl_->window) != FALSE;
     const bool cloakUntilReady = !wasVisible && impl_->webUi && impl_->webUi->PrepareCloakedShow();
@@ -1266,6 +1267,11 @@ bool WallpaperLibraryWindow::Show(HINSTANCE instance, WallpaperLibrary* library,
         SetForegroundWindow(impl_->window);
     }
     return true;
+}
+
+void WallpaperLibraryWindow::SelectTab(std::wstring_view tab) {
+    queuedTab_.assign(tab);
+    if (impl_->webUi) impl_->webUi->SelectTab(queuedTab_);
 }
 
 void WallpaperLibraryWindow::SetTargets(const std::vector<WallpaperLibraryTarget>& targets) {

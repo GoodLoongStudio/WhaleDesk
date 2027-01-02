@@ -666,3 +666,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify tray menu and Settings Center grouped navigation with tab routing
+        shell: bash
+        run: |
+          out=$(node tests/settings-center-navigation-and-tray.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }

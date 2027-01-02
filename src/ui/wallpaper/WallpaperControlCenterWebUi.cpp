@@ -362,6 +362,66 @@ std::wstring ReadIniText(const fs::path& path, const wchar_t* section, const wch
     return buf;
 }
 
+constexpr wchar_t kAutoStartRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kAutoStartRunValue[] = L"WhaleDesK";
+
+bool IsPackagedProcess() noexcept {
+    using GetCurrentPackageFullNameFn = LONG(WINAPI*)(UINT32*, PWSTR);
+    const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    if (!kernel32) return false;
+    const auto fn = reinterpret_cast<GetCurrentPackageFullNameFn>(
+        GetProcAddress(kernel32, "GetCurrentPackageFullName"));
+    if (!fn) return false;
+    UINT32 length = 0;
+    return fn(&length, nullptr) == ERROR_INSUFFICIENT_BUFFER;
+}
+
+bool IsUnpackagedAutoStartEnabled() noexcept {
+    wchar_t buffer[1024]{};
+    DWORD bytes = sizeof(buffer);
+    DWORD type = 0;
+    const LONG rc = RegGetValueW(
+        HKEY_CURRENT_USER, kAutoStartRunKey, kAutoStartRunValue,
+        RRF_RT_REG_SZ, &type, buffer, &bytes);
+    return rc == ERROR_SUCCESS && buffer[0] != L'\0';
+}
+
+bool SetUnpackagedAutoStartEnabled(bool enabled, std::wstring* error) {
+    if (!enabled) {
+        const LONG rc = RegDeleteKeyValueW(HKEY_CURRENT_USER, kAutoStartRunKey, kAutoStartRunValue);
+        if (rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND) return true;
+        if (error) *error = L"无法移除开机启动项，Win32=" + std::to_wstring(rc);
+        return false;
+    }
+    const fs::path exe = paths::ExecutableDirectory() / L"WhaleDesK.exe";
+    std::error_code ec;
+    if (!fs::is_regular_file(exe, ec) || ec) {
+        if (error) *error = L"未找到主程序 WhaleDesK.exe。";
+        return false;
+    }
+    HKEY key = nullptr;
+    const LONG opened = RegCreateKeyExW(
+        HKEY_CURRENT_USER, kAutoStartRunKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
+    if (opened != ERROR_SUCCESS) {
+        if (error) *error = L"无法打开开机启动注册表项，Win32=" + std::to_wstring(opened);
+        return false;
+    }
+    const std::wstring cmd = L"\"" + exe.wstring() + L"\" --startup";
+    const LONG written = RegSetValueExW(
+        key, kAutoStartRunValue, 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(cmd.c_str()),
+        static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+    if (written == ERROR_SUCCESS) return true;
+    if (error) *error = L"无法写入开机启动项，Win32=" + std::to_wstring(written);
+    return false;
+}
+
+bool IsValidControlCenterTabKey(std::wstring_view tab) noexcept {
+    return tab == L"wallpapers" || tab == L"widgets" || tab == L"performance" ||
+           tab == L"ai" || tab == L"skills" || tab == L"logs" || tab == L"about";
+}
+
 std::wstring ReadPerformanceJson() {
     const fs::path path = WallpaperIniPath();
     if (path.empty()) return L"{}";
@@ -415,6 +475,8 @@ std::wstring ReadPerformanceJson() {
        << L",\"lockedSessionAction\":" << JsonEscapeString(PerformanceActionKey(ParsePerformanceAction(ReadIniText(path, L"Wallpaper", L"LockedSessionAction", L"stop"))))
        << L",\"idleAction\":" << JsonEscapeString(PerformanceActionKey(ParsePerformanceAction(ReadIniText(path, L"Wallpaper", L"IdleAction", L"throttle"))))
        << L",\"otherAppAudioAction\":" << JsonEscapeString(OtherAppAudioActionKey(ParseOtherAppAudioAction(ReadIniText(path, L"Wallpaper", L"OtherAppAudioAction", L"mute"))))
+       << L",\"packagedStartup\":" << (IsPackagedProcess() ? L"true" : L"false")
+       << L",\"autoStart\":" << ((!IsPackagedProcess() && IsUnpackagedAutoStartEnabled()) ? L"true" : L"false")
        << L"}";
     return ss.str();
 }
@@ -805,6 +867,7 @@ struct WallpaperControlCenterWebUi::Impl {
     bool hidden{true};
     bool firstPaintReady{};
     bool cloakedForReveal{};
+    std::wstring pendingTab;
 
     Impl(HWND parentWindow, Delegate* del) : parent(parentWindow), delegate(del) {}
 
@@ -825,10 +888,14 @@ struct WallpaperControlCenterWebUi::Impl {
         const auto mode = ui::LoadUiThemeMode();
         const bool dark = ui::ResolveDarkModeActive(mode);
         const std::wstring lang = ui::LoadUiLanguage();
-        return std::wstring(kUiEntryUrl)
+        std::wstring url = std::wstring(kUiEntryUrl)
             + L"?theme=" + (dark ? L"dark" : L"light")
             + L"&themeMode=" + ui::UiThemeModeKey(mode)
             + L"&lang=" + lang;
+        if (!pendingTab.empty()) {
+            url += L"&tab=" + pendingTab;
+        }
+        return url;
     }
 
     void UncloakParent(bool bringToFront) {
@@ -1603,6 +1670,27 @@ struct WallpaperControlCenterWebUi::Impl {
             replyOk(L"{}");
             return;
         }
+        if (action == L"setAutoStart") {
+            if (IsPackagedProcess()) {
+                ShellExecuteW(parent, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL);
+                replyErr(L"商店版请在打开的 Windows 启动项设置中切换。");
+                return;
+            }
+            const bool enabled = msg.GetBool(L"enabled", false);
+            std::wstring err;
+            if (!SetUnpackagedAutoStartEnabled(enabled, &err)) {
+                replyErr(err.empty() ? L"无法修改开机启动设置。" : err);
+                return;
+            }
+            const bool actual = IsUnpackagedAutoStartEnabled();
+            replyOk(L"{\"autoStart\":" + std::wstring(actual ? L"true" : L"false") + L"}");
+            return;
+        }
+        if (action == L"openWindowsStartupSettings") {
+            ShellExecuteW(parent, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL);
+            replyOk(L"{}");
+            return;
+        }
         if (action == L"identifyMonitors") {
             const auto topology = QueryMonitorTopology();
             ShowMonitorIdentifyOverlays(GetModuleHandleW(nullptr));
@@ -1682,6 +1770,9 @@ void WallpaperControlCenterWebUi::OnWindowShown() {
         impl_->SyncBounds();
         impl_->ApplyBackgroundColor();
         impl_->PostEvent(L"stateChanged", L"{}");
+        if (!impl_->pendingTab.empty()) {
+            impl_->PostEvent(L"selectTab", L"{\"tab\":" + JsonEscapeString(impl_->pendingTab) + L"}");
+        }
         return;
     }
     if (impl_->initializing && impl_->cloakedForReveal && impl_->host && IsWindow(impl_->host)) {
@@ -1723,6 +1814,14 @@ void WallpaperControlCenterWebUi::NotifyThemeChanged() {
         L"themeChanged",
         L"{\"themeMode\":" + JsonEscapeString(ui::UiThemeModeKey(mode))
             + L",\"resolvedDark\":" + (dark ? L"true" : L"false") + L"}");
+}
+
+void WallpaperControlCenterWebUi::SelectTab(std::wstring_view tab) {
+    if (!IsValidControlCenterTabKey(tab)) return;
+    impl_->pendingTab.assign(tab);
+    if (impl_->webview) {
+        impl_->PostEvent(L"selectTab", L"{\"tab\":" + JsonEscapeString(impl_->pendingTab) + L"}");
+    }
 }
 
 void WallpaperControlCenterWebUi::NotifyToast(const std::wstring& message, bool ok) {

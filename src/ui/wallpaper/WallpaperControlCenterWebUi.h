@@ -54,6 +54,7 @@ public:
     void SyncBounds();
     void NotifyStateChanged();
     void NotifyThemeChanged();
+    void SelectTab(std::wstring_view tab);
     void NotifyToast(const std::wstring& message, bool ok);
     bool IsOverlayActive() const noexcept;
 

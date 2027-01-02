@@ -75,14 +75,31 @@ int RunSelfTest(HINSTANCE instance) {
     return mediaFoundationOk ? 0 : 28;
 }
 
+whaledesk::wallpaper::ControlCenterTab ExtractTabArg(std::wstring_view args) {
+    constexpr std::wstring_view kPrefix = L"--tab=";
+    const std::size_t pos = args.find(kPrefix);
+    if (pos == std::wstring_view::npos) return whaledesk::wallpaper::ControlCenterTab::Wallpapers;
+    std::size_t start = pos + kPrefix.size();
+    if (start < args.size() && args[start] == L'"') ++start;
+    std::size_t end = start;
+    while (end < args.size() && args[end] != L' ' && args[end] != L'\t' && args[end] != L'"') ++end;
+    return whaledesk::wallpaper::ParseControlCenterTab(args.substr(start, end - start));
+}
+
 void SendExistingCommand(std::wstring_view args) {
     const HWND existing = FindWindowW(kControlClass, nullptr);
     if (!existing) return;
-    if (HasArg(args, L"--settings")) PostMessageW(existing, kShowSettings, 0, 0);
-    else if (HasArg(args, L"--advanced-settings")) PostMessageW(existing, kShowAdvancedSettings, 0, 0);
-    else if (HasArg(args, L"--stop")) PostMessageW(existing, kSetEnabled, FALSE, 0);
-    else if (HasArg(args, L"--resume")) PostMessageW(existing, kSetEnabled, TRUE, 0);
-    else PostMessageW(existing, kShowSettings, 0, 0);
+    if (HasArg(args, L"--settings")) {
+        PostMessageW(existing, kShowSettings, static_cast<WPARAM>(ExtractTabArg(args)), 0);
+    } else if (HasArg(args, L"--advanced-settings")) {
+        PostMessageW(existing, kShowAdvancedSettings, 0, 0);
+    } else if (HasArg(args, L"--stop")) {
+        PostMessageW(existing, kSetEnabled, FALSE, 0);
+    } else if (HasArg(args, L"--resume")) {
+        PostMessageW(existing, kSetEnabled, TRUE, 0);
+    } else {
+        PostMessageW(existing, kShowSettings, static_cast<WPARAM>(ExtractTabArg(args)), 0);
+    }
 }
 
 } // namespace
@@ -126,7 +143,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
 
     if (HasArg(args, L"--stop")) app.SetEnabled(false);
     else if (HasArg(args, L"--resume")) app.SetEnabled(true);
-    if (HasArg(args, L"--settings")) app.ShowSettings();
+    if (HasArg(args, L"--settings")) app.ShowSettings(ExtractTabArg(args));
     if (HasArg(args, L"--advanced-settings")) app.ShowAdvancedSettings();
 
     const int result = app.Run();

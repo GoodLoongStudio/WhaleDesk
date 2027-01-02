@@ -30,8 +30,10 @@ bool ActivateExistingDesktopSettings() {
 
 } // namespace
 
-bool ShowSettingsCenterWindow(HINSTANCE, HWND owner, L3Agent&) {
-    whaledesk::log::Info(L"App.Settings", L"请求打开设置中心");
+bool ShowSettingsCenterWindow(HINSTANCE, HWND owner, L3Agent&, wallpaper::ControlCenterTab initialTab) {
+    const std::wstring tabKey = wallpaper::ControlCenterTabKey(initialTab);
+    whaledesk::log::Info(L"App.Settings", L"请求打开控制与设置中心 tab=" + tabKey);
+    if (wallpaper::NotifyWallpaperShowSettingsTab(initialTab)) return true;
     if (ActivateExistingDesktopSettings()) return true;
 
     const fs::path directory = ModuleDirectory();
@@ -43,9 +45,10 @@ bool ShowSettingsCenterWindow(HINSTANCE, HWND owner, L3Agent&) {
         return false;
     }
 
-    whaledesk::log::Info(L"App.Settings", L"启动 WhaleDesKWallpaper.exe --settings");
+    const std::wstring args = L"--settings --tab=" + tabKey;
+    whaledesk::log::Info(L"App.Settings", L"启动 WhaleDesKWallpaper.exe " + args);
     const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(
-        owner, L"open", executable.c_str(), L"--settings", directory.c_str(), SW_SHOWNORMAL));
+        owner, L"open", executable.c_str(), args.c_str(), directory.c_str(), SW_SHOWNORMAL));
     return result > 32;
 }
 

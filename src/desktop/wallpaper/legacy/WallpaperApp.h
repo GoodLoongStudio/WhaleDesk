@@ -10,7 +10,7 @@ public:
     ~WallpaperApp();
     bool Create();
     int Run();
-    void ShowSettings();
+    void ShowSettings(whaledesk::wallpaper::ControlCenterTab tab = whaledesk::wallpaper::ControlCenterTab::Wallpapers);
     void ShowAdvancedSettings();
     void SetEnabled(bool enabled);
     bool IsIndependent() const noexcept;
