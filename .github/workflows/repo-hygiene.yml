@@ -636,3 +636,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify WE-inspired safe mode, daily config backups, static cover sync, and on-demand helpers
+        shell: bash
+        run: |
+          out=$(node tests/we-reliability-and-lean-helpers.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }

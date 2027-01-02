@@ -98,6 +98,9 @@ private:
     bool trayAdded_{};
     bool mountOk_{};
     bool performanceStopped_{};
+    bool safeModeActive_{false};
+    bool bootConfirmedHealthy_{false};
+    ULONGLONG bootCheckStartMs_{};
     ULONGLONG lastAudioSessionProbeMs_{};
     whaledesk::wallpaper::WallpaperAudioDuckingState audioDuckingState_;
     bool hasAppliedAudioDucking_{};

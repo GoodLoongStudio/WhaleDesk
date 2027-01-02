@@ -37,6 +37,10 @@
 #include "whaledesk/WhaleContentPackageManager.h"
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/WhaleSystemSyncBridge.h"
+#include "whaledesk/WallpaperSafeMode.h"
+#include "whaledesk/ConfigBackupManager.h"
+#include "whaledesk/WindowsWallpaperSync.h"
+#include "whaledesk/WallpaperHelperDemand.h"
 #include "whaledesk/RuntimeLogger.h"
 
 #include <algorithm>
@@ -369,6 +373,7 @@ struct Config {
     whaledesk::wallpaper::OtherAppAudioAction otherAppAudioAction{whaledesk::wallpaper::OtherAppAudioAction::Mute};
     // WE-D5: Strictly opt-in ecosystem hooks (default off -> zero resident overhead).
     bool syncWindowsAccent{false};
+    bool syncWindowsWallpaper{false};
     whaledesk::wallpaper::PeripheralRgbBackend peripheralRgbBackend{whaledesk::wallpaper::PeripheralRgbBackend::None};
     bool videoLoop{true};
     bool videoMuted{true};

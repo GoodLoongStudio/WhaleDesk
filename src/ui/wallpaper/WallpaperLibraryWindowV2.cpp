@@ -1010,6 +1010,7 @@ public:
         out += L"],\"widgets\":" + BuildWidgetsArrayJson()
             + L",\"performance\":" + ControlCenterPerformanceJson()
             + L",\"windowsBackgroundCompat\":" + ControlCenterBackgroundCompatJson()
+            + L",\"safeMode\":" + ControlCenterSafeModeJson()
             + L",\"diagnostics\":" + ControlCenterJsonEscape(ControlCenterDiagnosticsSummary())
             + L"}";
         return out;

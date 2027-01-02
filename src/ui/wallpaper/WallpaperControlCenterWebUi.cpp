@@ -12,6 +12,9 @@
 #include "whaledesk/WallpaperMonitorLayout.h"
 #include "whaledesk/MonitorIdentifyOverlay.h"
 #include "whaledesk/WindowsBackgroundCompat.h"
+#include "whaledesk/WallpaperSafeMode.h"
+#include "whaledesk/ConfigBackupManager.h"
+#include "whaledesk/WindowsWallpaperSync.h"
 #include "whaledesk/WallpaperPerformancePolicy.h"
 #include "whaledesk/WallpaperRuntimeControl.h"
 #include "whaledesk/WallpaperScaling.h"
@@ -383,6 +386,7 @@ std::wstring ReadPerformanceJson() {
     const float focalX = ClampFocal(readFloat(L"FocalX", 0.5f));
     const float focalY = ClampFocal(readFloat(L"FocalY", 0.5f));
     const bool syncAccent = GetPrivateProfileIntW(L"Ecosystem", L"SyncWindowsAccent", 0, path.c_str()) != 0;
+    const bool syncWallpaper = GetPrivateProfileIntW(L"Ecosystem", L"SyncWindowsWallpaper", 0, path.c_str()) != 0;
 
     std::wostringstream ss;
     ss.imbue(std::locale::classic());
@@ -397,6 +401,7 @@ std::wstring ReadPerformanceJson() {
        << L",\"focalX\":" << focalX
        << L",\"focalY\":" << focalY
        << L",\"syncWindowsAccent\":" << (syncAccent ? L"true" : L"false")
+       << L",\"syncWindowsWallpaper\":" << (syncWallpaper ? L"true" : L"false")
        << L",\"layout\":" << JsonEscapeString(LayoutModeKey(ParseLayoutMode(ReadIniText(path, L"Wallpaper", L"Layout", L"span"))))
        << L",\"scale\":" << JsonEscapeString(ScaleModeKey(ParseScaleMode(ReadIniText(path, L"Wallpaper", L"Scale", L"cover"))))
        << L",\"fullscreenAction\":" << JsonEscapeString(PerformanceActionKey(ParsePerformanceAction(ReadIniText(path, L"Wallpaper", L"FullscreenAction", L"pause"))))
@@ -457,6 +462,7 @@ void SavePerformanceFromJson(const JsonValue& msg) {
         if (msg.Find(L"videoVolume")) writeFloat(L"VideoVolume", std::clamp(static_cast<float>(msg.GetNumber(L"videoVolume", 0.0)), 0.0f, 1.0f));
         if (msg.Find(L"videoRate")) writeFloat(L"VideoRate", std::clamp(static_cast<float>(msg.GetNumber(L"videoRate", 1.0)), 0.25f, 4.0f));
         if (msg.Find(L"syncWindowsAccent")) writeStr(L"Ecosystem", L"SyncWindowsAccent", msg.GetBool(L"syncWindowsAccent", false) ? L"1" : L"0");
+        if (msg.Find(L"syncWindowsWallpaper")) writeStr(L"Ecosystem", L"SyncWindowsWallpaper", msg.GetBool(L"syncWindowsWallpaper", false) ? L"1" : L"0");
         text::FlushProfileCache(path);
     }
     NotifyWallpaperRuntimeReload();
@@ -513,6 +519,7 @@ std::wstring BuildAboutInfoJson() {
     const std::size_t crashCount = CountCrashDumps();
     const std::size_t mountCount = external_mounts::ConfiguredMountRoots(
         paths::StateFile(L"content-mounts.ini")).size();
+    const auto backupSummary = backup::QueryBackupSummary();
     std::wostringstream ss;
     ss << L"{\"version\":" << JsonEscapeString(WHALEDESK_VERSION_WSTR)
        << L",\"company\":\"GoodLoongStudio\""
@@ -521,6 +528,9 @@ std::wstring BuildAboutInfoJson() {
        << L",\"crashesDir\":" << JsonEscapeString(crashesDir.wstring())
        << L",\"crashCount\":" << crashCount
        << L",\"externalMountsCount\":" << mountCount
+       << L",\"backupCount\":" << backupSummary.snapshotCount
+       << L",\"latestBackupDate\":" << JsonEscapeString(backupSummary.latestDate)
+       << L",\"backupsDir\":" << JsonEscapeString(backupSummary.backupRoot.wstring())
        << L",\"repoUrl\":" << JsonEscapeString(kRepoUrl)
        << L",\"issuesUrl\":" << JsonEscapeString(kIssuesUrl)
        << L",\"privacyUrl\":" << JsonEscapeString(kPrivacyUrl)
@@ -753,8 +763,26 @@ std::wstring ControlCenterPerformanceJson() {
     return ReadPerformanceJson();
 }
 
+std::wstring BuildSafeModeJson() {
+    const auto sm = safe_mode::ReadSafeModeStatus();
+    std::wstring out = L"{\"active\":";
+    out += sm.active ? L"true" : L"false";
+    out += L",\"consecutiveCrashes\":";
+    out += std::to_wstring(sm.consecutiveCrashes);
+    out += L",\"lastScene\":";
+    out += JsonEscapeString(sm.lastScene);
+    out += L",\"reason\":";
+    out += JsonEscapeString(sm.lastReason);
+    out += L"}";
+    return out;
+}
+
 std::wstring ControlCenterBackgroundCompatJson() {
     return BuildWindowsBackgroundCompatJson();
+}
+
+std::wstring ControlCenterSafeModeJson() {
+    return BuildSafeModeJson();
 }
 
 std::wstring ControlCenterDiagnosticsSummary() {
@@ -1535,6 +1563,31 @@ struct WallpaperControlCenterWebUi::Impl {
         if (action == L"dismissBackgroundCompatWarning") {
             desktop_compat::SetBackgroundCompatWarningDismissed(msg.GetBool(L"dismissed", true));
             replyOk(BuildWindowsBackgroundCompatJson());
+            return;
+        }
+        if (action == L"exitSafeMode") {
+            safe_mode::ExitSafeMode();
+            if (msg.GetBool(L"restore", true)) {
+                NotifyWallpaperRuntimeEnabled(true);
+            }
+            replyOk(BuildSafeModeJson());
+            return;
+        }
+        if (action == L"openConfigBackupsFolder") {
+            const fs::path backupDir = paths::EnsureDirectory(backup::BackupRootDirectory());
+            if (!backupDir.empty()) {
+                ShellExecuteW(parent, L"open", backupDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            replyOk(L"{}");
+            return;
+        }
+        if (action == L"runConfigBackupNow") {
+            backup::EnsureDailyConfigBackup();
+            const auto summary = backup::QueryBackupSummary();
+            std::wstring out = L"{\"count\":" + std::to_wstring(summary.snapshotCount)
+                + L",\"latestDate\":" + JsonEscapeString(summary.latestDate)
+                + L",\"backupsDir\":" + JsonEscapeString(summary.backupRoot.wstring()) + L"}";
+            replyOk(out);
             return;
         }
         if (action == L"setThemeMode") {

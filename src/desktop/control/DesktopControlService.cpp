@@ -1,6 +1,7 @@
 #include "whaledesk/DesktopControlService.h"
 
 #include "whaledesk/WallpaperRuntimeControl.h"
+#include "whaledesk/WallpaperHelperDemand.h"
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WallpaperMonitorAssignments.h"
@@ -59,8 +60,9 @@ bool NamedMutexExists(const wchar_t* name) {
 
 bool RuntimeInfrastructureReady() {
     if (!FindWindowW(kWallpaperControlClass, nullptr)) return false;
-    for (const auto& helper : kRuntimeHelpers)
-        if (!NamedMutexExists(helper.mutexName)) return false;
+    if (!NamedMutexExists(kShellMutex)) return false;
+    if (wallpaper::NeedsWebWallpaperHelper() && !NamedMutexExists(kWebRuntimeMutex)) return false;
+    if (wallpaper::NeedsWidgetHelper() && !NamedMutexExists(kWidgetRuntimeMutex)) return false;
     return true;
 }
 
@@ -81,9 +83,14 @@ bool LaunchRuntime(const fs::path& executable, const wchar_t* arguments) {
 
 bool RepairMissingHelpers(const fs::path& executable) {
     bool launched = false;
-    for (const auto& helper : kRuntimeHelpers) {
-        if (NamedMutexExists(helper.mutexName)) continue;
-        launched = LaunchRuntime(executable, helper.mode) || launched;
+    if (!NamedMutexExists(kShellMutex)) {
+        launched = LaunchRuntime(executable, kShellMode) || launched;
+    }
+    if (wallpaper::NeedsWebWallpaperHelper() && !NamedMutexExists(kWebRuntimeMutex)) {
+        launched = LaunchRuntime(executable, kWebRuntimeMode) || launched;
+    }
+    if (wallpaper::NeedsWidgetHelper() && !NamedMutexExists(kWidgetRuntimeMutex)) {
+        launched = LaunchRuntime(executable, kWidgetRuntimeMode) || launched;
     }
     return launched;
 }

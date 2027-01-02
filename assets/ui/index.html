@@ -119,6 +119,17 @@
           </div>
         </header>
 
+        <div class="safemode-banner" id="safeModeBanner" role="alert" hidden>
+          <div class="safemode-banner-body">
+            <strong id="safeModeTitle">安全模式已启用</strong>
+            <span id="safeModeDesc">检测到上次动态壁纸启动异常中断，已暂停自动加载以防死循环。</span>
+          </div>
+          <div class="compat-banner-actions">
+            <button class="btn btn-primary btn-sm" id="safeModeRestoreBtn" type="button" data-i18n="safemode.restore">恢复上次壁纸</button>
+            <button class="btn btn-secondary btn-sm" id="safeModeDismissBtn" type="button" data-i18n="safemode.dismiss">保持停止并重选壁纸</button>
+          </div>
+        </div>
+
         <div class="compat-banner" id="bgCompatBanner" role="alert" hidden>
           <div class="compat-banner-body">
             <strong id="bgCompatTitle">检测到 Windows 聚焦 / 幻灯片放映</strong>
@@ -479,6 +490,10 @@
                   <div class="form-label"><strong>同步 Windows 主题强调色</strong><span>根据当前壁纸主色更新系统色</span></div>
                   <label class="switch"><input type="checkbox" id="perfSyncAccent" /><span class="slider"></span></label>
                 </div>
+                <div class="form-row">
+                  <div class="form-label"><strong data-i18n="perf.syncWallpaper">同步壁纸封面为 Windows 静态底图</strong><span data-i18n="perf.syncWallpaperDesc">开机秒出图不黑屏，同时自动替换 Windows 聚焦 / 幻灯片</span></div>
+                  <label class="switch"><input type="checkbox" id="perfSyncWallpaper" /><span class="slider"></span></label>
+                </div>
               </div>
             </div>
           </div>
@@ -682,6 +697,7 @@
                   <span class="badge" id="aboutArchBadge">x64</span>
                   <span class="badge" id="aboutCrashBadge">崩溃转储: 0</span>
                   <span class="badge" id="aboutMountBadge">外部挂载: 0</span>
+                  <span class="badge" id="aboutBackupBadge">配置备份: 0 天</span>
                 </div>
               </div>
             </div>
@@ -705,6 +721,7 @@
               </div>
               <div class="inline-pair" style="margin-top: 10px;">
                 <button class="btn btn-secondary btn-sm" id="aboutOpenLogsBtn" type="button" data-i18n="about.openLogs">打开日志目录</button>
+                <button class="btn btn-secondary btn-sm" id="aboutOpenBackupsBtn" type="button" data-i18n="about.openBackups">打开配置备份</button>
                 <button class="btn btn-secondary btn-sm" id="aboutExportSecondaryBtn" type="button" data-i18n="about.exportShort">导出诊断包</button>
               </div>
             </div>

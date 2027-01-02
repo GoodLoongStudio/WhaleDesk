@@ -218,6 +218,8 @@ void SaveConfig(const Config& config) {
                                whaledesk::wallpaper::OtherAppAudioActionKey(config.otherAppAudioAction), path.c_str());
     WritePrivateProfileStringW(L"Ecosystem", L"SyncWindowsAccent",
                                config.syncWindowsAccent ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(L"Ecosystem", L"SyncWindowsWallpaper",
+                               config.syncWindowsWallpaper ? L"1" : L"0", path.c_str());
     WritePrivateProfileStringW(L"Ecosystem", L"PeripheralRgbBackend",
                                whaledesk::wallpaper::PeripheralRgbBackendKey(config.peripheralRgbBackend), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"VideoLoop", config.videoLoop ? L"1" : L"0", path.c_str());
@@ -227,6 +229,7 @@ void SaveConfig(const Config& config) {
     WritePrivateProfileStringW(L"Wallpaper", L"VideoVolume", videoVolume.c_str(), path.c_str());
     WritePrivateProfileStringW(L"Wallpaper", L"VideoRate", videoRate.c_str(), path.c_str());
     whaledesk::text::FlushProfileCache(configPath);
+    whaledesk::backup::EnsureDailyConfigBackup();
 }
 
 Config LoadConfig() {
@@ -261,6 +264,7 @@ Config LoadConfig() {
     config.otherAppAudioAction = whaledesk::wallpaper::ParseOtherAppAudioAction(
         ReadProfileText(path, L"OtherAppAudioAction", L"mute"));
     config.syncWindowsAccent = GetPrivateProfileIntW(L"Ecosystem", L"SyncWindowsAccent", 0, path.c_str()) != 0;
+    config.syncWindowsWallpaper = GetPrivateProfileIntW(L"Ecosystem", L"SyncWindowsWallpaper", 0, path.c_str()) != 0;
     {
         wchar_t rgbBuf[64]{};
         GetPrivateProfileStringW(L"Ecosystem", L"PeripheralRgbBackend", L"none", rgbBuf, 64, path.c_str());

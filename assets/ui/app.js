@@ -56,6 +56,11 @@
       'monitor.topoTitle': '多显示器拓扑与布局',
       'monitor.allBtn': '全局',
       'monitor.identifyBtn': '标识屏幕',
+      'safemode.restore': '恢复上次壁纸',
+      'safemode.dismiss': '保持停止并重选壁纸',
+      'perf.syncWallpaper': '同步壁纸封面为 Windows 静态底图',
+      'perf.syncWallpaperDesc': '开机秒出图不黑屏，同时自动替换 Windows 聚焦 / 幻灯片',
+      'about.openBackups': '打开配置备份',
     },
     'en-US': {
       'nav.wallpapers': 'Wallpapers',
@@ -99,6 +104,11 @@
       'monitor.topoTitle': 'Multi-Monitor Topology & Layout',
       'monitor.allBtn': 'All Displays',
       'monitor.identifyBtn': 'Identify',
+      'safemode.restore': 'Restore Previous Wallpaper',
+      'safemode.dismiss': 'Keep Stopped & Choose Another',
+      'perf.syncWallpaper': 'Sync cover as Windows static wallpaper',
+      'perf.syncWallpaperDesc': 'Prevents black flash on boot and replaces Spotlight / Slideshow',
+      'about.openBackups': 'Open Config Backups',
     },
   };
 
@@ -115,6 +125,7 @@
     themeMode: 'dark',
     resolvedDark: true,
     about: null,
+    safeMode: null,
     bgCompat: null,
     bgCompatSessionClosed: false,
     lastDiagZip: '',
@@ -256,6 +267,7 @@
       const el = $(id);
       if (el) el.placeholder = text;
     });
+    renderSafeModeBanner();
     renderBgCompatBanner();
     renderMonitorSelects();
   }
@@ -328,6 +340,23 @@
       label.textContent = '壁纸已停止';
       hint.textContent = '点击恢复壁纸';
     }
+  }
+
+  function renderSafeModeBanner() {
+    const banner = $('safeModeBanner');
+    if (!banner) return;
+    const sm = state.safeMode;
+    const show = !!(sm && sm.active);
+    banner.hidden = !show;
+    if (!show) return;
+    const isEn = state.lang === 'en-US';
+    const crashes = Number(sm.consecutiveCrashes) || 0;
+    $('safeModeTitle').textContent = isEn
+      ? `Safe Mode Active${crashes > 0 ? ` (${crashes} interrupted boot${crashes > 1 ? 's' : ''})` : ''}`
+      : `安全模式已启用${crashes > 0 ? `（检测到 ${crashes} 次启动异常中断）` : ''}`;
+    $('safeModeDesc').textContent = isEn
+      ? 'Automatic wallpaper loading was paused to prevent a crash loop. Restore your previous wallpaper or pick a different one.'
+      : (sm.reason || '检测到上次动态壁纸启动异常中断，已暂停自动加载以防死循环。你可以恢复上次壁纸，或保持停止后重新选择。');
   }
 
   function renderBgCompatBanner() {
@@ -728,6 +757,7 @@
     $('perfVideoVolume').value = String(volPct);
     $('perfVolumeText').textContent = `${volPct}%`;
     $('perfSyncAccent').checked = !!p.syncWindowsAccent;
+    if ($('perfSyncWallpaper')) $('perfSyncWallpaper').checked = !!p.syncWindowsWallpaper;
 
     const rate = Number(p.videoRate) || 1;
     document.querySelectorAll('#perfRatePills button').forEach((btn) => {
@@ -771,6 +801,7 @@
       videoVolume: (Number($('perfVideoVolume').value) || 0) / 100,
       videoRate: activeRateBtn ? Number(activeRateBtn.dataset.rate) : 1.0,
       syncWindowsAccent: $('perfSyncAccent').checked,
+      syncWindowsWallpaper: $('perfSyncWallpaper') ? $('perfSyncWallpaper').checked : false,
     };
   }
 
@@ -893,12 +924,14 @@
       state.wallpapers = data.wallpapers || [];
       state.widgets = data.widgets || [];
       state.perf = data.performance || state.perf;
+      state.safeMode = data.safeMode || null;
       state.bgCompat = data.windowsBackgroundCompat || null;
       state.diagnostics = data.diagnostics || '';
       if (!state.selectedWallpaperId && state.wallpapers.length > 0) {
         state.selectedWallpaperId = state.wallpapers[0].id;
       }
       renderRuntimePill();
+      renderSafeModeBanner();
       renderBgCompatBanner();
       renderMonitorSelects();
       renderWallpaperChips();
@@ -1058,6 +1091,11 @@
       const isEn = state.lang === 'en-US';
       $('aboutCrashBadge').textContent = isEn ? `Crash dumps: ${info.crashCount || 0}` : `崩溃转储: ${info.crashCount || 0}`;
       $('aboutMountBadge').textContent = isEn ? `External mounts: ${info.externalMountsCount || 0}` : `外部挂载: ${info.externalMountsCount || 0}`;
+      if ($('aboutBackupBadge')) {
+        const days = Number(info.backupCount) || 0;
+        const latest = info.latestBackupDate ? ` · ${info.latestBackupDate}` : '';
+        $('aboutBackupBadge').textContent = isEn ? `Backups: ${days}d${latest}` : `配置备份: ${days} 天${latest}`;
+      }
       $('aboutLogsDir').textContent = info.logsDir || '—';
       $('aboutCrashesDir').textContent = info.crashesDir || '—';
     } catch (err) {
@@ -1234,6 +1272,33 @@
           } catch {}
         }
         renderBgCompatBanner();
+      });
+    }
+    if ($('safeModeRestoreBtn')) {
+      $('safeModeRestoreBtn').addEventListener('click', async () => {
+        try {
+          await rpc('exitSafeMode', { restore: true });
+          toast(state.lang === 'en-US' ? 'Exited safe mode and restored wallpaper' : '已退出安全模式并尝试恢复上次壁纸', 'ok');
+          await loadBootstrap();
+        } catch (err) {
+          toast(err.message || '恢复失败', 'err');
+        }
+      });
+    }
+    if ($('safeModeDismissBtn')) {
+      $('safeModeDismissBtn').addEventListener('click', async () => {
+        try {
+          await rpc('exitSafeMode', { restore: false });
+          toast(state.lang === 'en-US' ? 'Exited safe mode' : '已退出安全模式，可重新选择壁纸', 'ok');
+          await loadBootstrap();
+        } catch (err) {
+          toast(err.message || '操作失败', 'err');
+        }
+      });
+    }
+    if ($('aboutOpenBackupsBtn')) {
+      $('aboutOpenBackupsBtn').addEventListener('click', () => {
+        rpc('openConfigBackupsFolder').catch((e) => toast(e.message, 'err'));
       });
     }
     window.addEventListener('focus', async () => {

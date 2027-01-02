@@ -1,4 +1,5 @@
 #include "whaledesk/WallpaperWebRuntimeCoordinator.h"
+#include "whaledesk/WallpaperHelperDemand.h"
 #include "whaledesk/AppPaths.h"
 
 #include "whaledesk/ContentWidgetHost.h"
@@ -303,6 +304,7 @@ bool PersistGlobalWeb(const WallpaperLibraryItem& item, std::wstring* error) {
     if (ok) {
         WallpaperMonitorAssignments assignments;
         if (assignments.Load()) assignments.ClearAll();
+        EnsureHelperLaunchedOnDemand(kWebWallpaperRuntimeMode, kWebWallpaperRuntimeMutex);
         NotifyWebWallpaperRuntimeWake();
     }
     if (!ok && error) *error = L"无法保存 Web 壁纸全局状态";
@@ -334,6 +336,7 @@ bool PersistMonitorWeb(const WallpaperLibraryItem& item, const std::wstring& tar
             return false;
         }
     }
+    EnsureHelperLaunchedOnDemand(kWebWallpaperRuntimeMode, kWebWallpaperRuntimeMutex);
     NotifyWebWallpaperRuntimeWake();
     return true;
 }
@@ -405,6 +408,8 @@ struct WallpaperWebRuntimeCoordinator::Impl {
         ULONGLONG nextStackRepair = 0;
         ULONGLONG nextRecovery = 0;
         ULONGLONG healthySince = 0;
+        ULONGLONG idleSinceMs = 0;
+        constexpr ULONGLONG kHelperIdleExitMs = 15000;
         unsigned recoveryAttempts = 0;
         bool stoppedByPerformance = false;
         std::wstring lastSteadyDiag;
@@ -690,6 +695,26 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                 if (hasWebWidgets && !stoppedByPerformance) surfaces.SetPaused(policyPause || hiddenWallpaper);
                 if (hasNativeWidgets) nativeSurfaces.SetPaused(widgetPolicyHide);
                 if (hasContentWidgets) contentSurfaces.SetPaused(widgetPolicyHide);
+            }
+
+            const bool trulyIdle = (scope == WallpaperWebRuntimeScope::WebWallpaper)
+                ? (!hasWebWidgets && !stoppedByPerformance)
+                : (!hasWidgetHostItems && activeRequests.empty());
+            if (trulyIdle) {
+                if (idleSinceMs == 0) {
+                    idleSinceMs = now;
+                } else if ((now - idleSinceMs) >= kHelperIdleExitMs) {
+                    const wchar_t* stopName = (scope == WallpaperWebRuntimeScope::Widgets)
+                        ? kWidgetRuntimeStopEvent
+                        : kWebWallpaperRuntimeStopEvent;
+                    if (HANDLE stopHandle = OpenEventW(EVENT_MODIFY_STATE, FALSE, stopName)) {
+                        SetEvent(stopHandle);
+                        CloseHandle(stopHandle);
+                    }
+                    break;
+                }
+            } else {
+                idleSinceMs = 0;
             }
 
             const DWORD waitMs = (hasWebWidgets || hasWidgetHostItems) ? 500u : 1000u;

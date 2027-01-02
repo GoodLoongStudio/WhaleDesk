@@ -13,6 +13,7 @@
 
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/ContentWidgetHost.h"
+#include "whaledesk/WallpaperHelperDemand.h"
 #include "whaledesk/WhaleLockOwnershipHost.h"
 #include "whaledesk/WhaleSceneD2DRenderer.h"
 #include "whaledesk/DesktopShellHost.h"
@@ -322,6 +323,7 @@ int RunDesktopShellSupervisor() {
     if (!singleton.Owner()) return 0;
     HANDLE stopEvent = CreateStopEvent(kShellStopEvent);
     if (!stopEvent) return 45;
+    ResetEvent(stopEvent);
 
     whaledesk::wallpaper::DesktopShellHost shell;
     ULONGLONG lastStackRepair = GetTickCount64();
@@ -364,6 +366,7 @@ int RunScopedWebCoordinator(whaledesk::wallpaper::WallpaperWebRuntimeScope scope
     if (!singleton.Owner()) return 0;
     HANDLE stopEvent = CreateStopEvent(stopEventName);
     if (!stopEvent) return 46;
+    ResetEvent(stopEvent);
 
     whaledesk::wallpaper::WallpaperWebRuntimeCoordinator coordinator(scope);
     if (!coordinator.Start()) {
@@ -425,7 +428,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
     if (FindWindowW(kWallpaperControlClass, nullptr))
         return WhaleDesKWallpaperMain(instance, previous, commandLine, showCommand);
 
-    for (const auto& helper : kHelpers) LaunchHelper(helper);
+    // Run the lightweight desktop-shell supervisor in-process (saves 1 resident OS process
+    // while still owning kShellMutex and honoring kShellStopEvent).
+    std::thread shellSupervisorThread([] { RunDesktopShellSupervisor(); });
+    if (whaledesk::wallpaper::NeedsWebWallpaperHelper()) {
+        LaunchHelper(kHelpers[1]);
+    }
+    if (whaledesk::wallpaper::NeedsWidgetHelper()) {
+        LaunchHelper(kHelpers[2]);
+    }
 
     const HWINEVENTHOOK workAreaHook = InstallWorkAreaGuard();
     const int result = WhaleDesKWallpaperMain(instance, previous, commandLine, showCommand);
@@ -434,6 +445,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR commandLine, i
     // crash never sends these events, so Shell/Web/Widget helpers survive long
     // enough for the next native runtime instance to reconnect to them.
     for (const auto& helper : kHelpers) SignalHelperStop(helper);
+    if (shellSupervisorThread.joinable()) shellSupervisorThread.join();
     if (workAreaHook) UnhookWinEvent(workAreaHook);
     return result;
 }

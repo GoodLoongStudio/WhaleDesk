@@ -11,6 +11,7 @@ constexpr GUID kGuidDevInterfaceMonitor = {
 WallpaperApp::WallpaperApp(HINSTANCE instance) : instance_(instance), config_(LoadConfig()) {}
 
 WallpaperApp::~WallpaperApp() {
+    whaledesk::wallpaper::safe_mode::MarkCleanShutdown();
     if (displayDeviceNotify_) {
         UnregisterDeviceNotification(displayDeviceNotify_);
         displayDeviceNotify_ = nullptr;
@@ -72,6 +73,18 @@ bool WallpaperApp::Create() {
 
     AttachToDesktop();
     AddTray();
+    whaledesk::backup::EnsureDailyConfigBackup();
+    const auto bootStatus = whaledesk::wallpaper::safe_mode::BeginBootCheck(config_.scene);
+    if (bootStatus.active) {
+        safeModeActive_ = true;
+        bootConfirmedHealthy_ = false;
+        config_.enabled = false;
+        whaledesk::log::Warn(L"Wallpaper", L"[SafeMode] 检测到上次启动异常中断，已进入安全模式（暂停自动加载壁纸）");
+    } else {
+        safeModeActive_ = false;
+        bootConfirmedHealthy_ = false;
+        bootCheckStartMs_ = GetTickCount64();
+    }
     ApplyConfig(config_, false);
     if (config_.enabled && mountOk_) {
         ShowWindow(host_, SW_SHOWNOACTIVATE);
@@ -134,6 +147,12 @@ void WallpaperApp::SetEnabled(bool enabled) {
     }
 
     const bool targetEnabled = enabled;
+    if (enabled && safeModeActive_) {
+        safeModeActive_ = false;
+        whaledesk::wallpaper::safe_mode::ExitSafeMode();
+        bootConfirmedHealthy_ = false;
+        bootCheckStartMs_ = GetTickCount64();
+    }
     config_.enabled = enabled;
     SaveConfig(config_);
 
@@ -299,6 +318,23 @@ std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::Wallpape
     }
 
     whaledesk::log::Info(L"Wallpaper", L"ApplyLibraryItem: id=" + item.id + L", title=\"" + item.title + L"\", target=" + (targetMonitorId.empty() ? L"全局" : targetMonitorId));
+    if (safeModeActive_) {
+        safeModeActive_ = false;
+        whaledesk::wallpaper::safe_mode::ExitSafeMode();
+        bootConfirmedHealthy_ = false;
+        bootCheckStartMs_ = GetTickCount64();
+    }
+    auto syncStaticCover = [&]() {
+        if (!config_.syncWindowsWallpaper) return;
+        const fs::path cover = whaledesk::desktop_compat::ResolveCoverImageForItem(item);
+        if (cover.empty()) return;
+        std::wstring syncErr;
+        if (whaledesk::desktop_compat::SyncCoverToWindowsWallpaper(cover, &syncErr)) {
+            whaledesk::log::Info(L"Wallpaper", L"已同步静态封面至 Windows 背景: " + cover.wstring());
+        } else if (!syncErr.empty()) {
+            whaledesk::log::Warn(L"Wallpaper", L"同步 Windows 静态背景失败: " + syncErr);
+        }
+    };
     std::wstring error;
     if (item.kind == Kind::Web) {
         if (!whaledesk::wallpaper::ActivateWebWallpaperItem(item, targetMonitorId, &error)) {
@@ -316,6 +352,7 @@ std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::Wallpape
         libraryWindow_.Refresh();
         automationWindow_.Refresh();
         RefreshSettings();
+        syncStaticCover();
         whaledesk::log::Info(L"Wallpaper", L"Web 壁纸已成功应用");
         return {};
     }
@@ -428,6 +465,7 @@ std::wstring WallpaperApp::ApplyLibraryItem(const whaledesk::wallpaper::Wallpape
     error.clear();
     library_.MarkUsed(item.id, &error);
     if (!error.empty()) libraryError_ = error;
+    syncStaticCover();
     libraryWindow_.Refresh();
     automationWindow_.Refresh();
     return {};
@@ -972,6 +1010,12 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
             return 0;
         }
         if (wParam == kRenderTimer) {
+            if (!safeModeActive_ && !bootConfirmedHealthy_ && bootCheckStartMs_ != 0 &&
+                (GetTickCount64() - bootCheckStartMs_) >= whaledesk::wallpaper::safe_mode::kHealthyBootThresholdMs) {
+                whaledesk::wallpaper::safe_mode::MarkBootHealthy();
+                bootConfirmedHealthy_ = true;
+                whaledesk::log::Info(L"Wallpaper", L"[SafeMode] 启动稳定运行满 8 秒，已清除崩溃哨兵标记");
+            }
             ++healthTicks_;
             if (healthTicks_ >= 150) {
                 healthTicks_ = 0;
@@ -1009,6 +1053,7 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
         }
         return TRUE;
     case WM_CLOSE:
+        whaledesk::wallpaper::safe_mode::MarkCleanShutdown();
         automationWindow_.Close();
         libraryWindow_.Close();
         RemoveTray();
@@ -1277,6 +1322,11 @@ bool WallpaperApp::ApplyConfig(const Config& next, bool persist) {
     if (persist) {
         SaveConfig(config_);
         if (!IsIndependent()) assignments_.ClearAll();
+    }
+    if (config_.enabled && whaledesk::wallpaper::NeedsWebWallpaperHelper()) {
+        whaledesk::wallpaper::EnsureHelperLaunchedOnDemand(
+            whaledesk::wallpaper::kWebWallpaperRuntimeMode,
+            whaledesk::wallpaper::kWebWallpaperRuntimeMutex);
     }
     whaledesk::wallpaper::NotifyWebWallpaperRuntimeWake();
 
