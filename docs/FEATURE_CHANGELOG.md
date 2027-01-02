@@ -21,6 +21,19 @@
 
 ---
 
+## Phase 1：商店合规、免提权文件搜索与缓存/内存瘦身 — 2027-01-02
+
+- **类型**：Improved / Fixed / Changed。界面：Search / Desktop / AI / Packaging。
+- **用户可感知变化**：
+  - **微软商店免提权文件搜索**：MSIX 包移除 `packagedServices`/`localSystemServices` 系统服务受限权限，仅保留 `runFullTrust`；无系统索引服务时自动瞬时回落到本机用户目录文件搜索（桌面/文档/下载/图片/视频/音乐及用户目录顶层）。
+  - **清理 WebView2 磁盘缓存泄漏**：网页壁纸与桌面表面改用稳定逻辑槽位目录（不再按窗口像素坐标重复建目录），并在启动时后台自动清理历史坐标目录、过期目录与遗留 `Harness` 缓存。
+  - **AI 空闲自动释放内存**：对话暂停空闲 5 分钟后自动回收后台 Node 进程（下次提问自动拉起）。
+  - **升级清理与安全修复**：覆盖升级安装会同步清理旧 `AI/`、`UI/` 和 `.fastdev-state.json`，彻底清掉旧版残留依赖；内容创作 skill 读取参数改用严格 JSON 校验（无效参数不再回传索引）；新增中英双语隐私政策 `docs/PRIVACY_POLICY.md`。
+- **验证级别**：本机契约测试、PowerShell AST、XML 与括号平衡检查通过；待 CI 构建与真机确认。
+- **对应提交**：`73bbe25f`。
+
+---
+
 ## Phase 0 商业化安全加固与精简 — 2027-01-02
 
 - **类型**：Changed / Removed / Fixed / Improved。界面：AI / Settings / Packaging。

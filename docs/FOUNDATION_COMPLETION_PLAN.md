@@ -102,7 +102,7 @@ Surface 点击"完成待办"
 
 **失真**：头部 `:5` 写 `991d10f3`（实 `10b47c9a`）；CAP-02 `:1609 🟡` vs `:1623 ⏳`、CAP-05 `:1610 🟡` vs `:1626 ⏳`、WALL-03 `:1629 ⏳` 但 timeline 已实现、WPRO-01 `:1634 ⏳` 但量测已存在、WPRO-05 `:1638 🟡` 叙述已接第二宿主；TODO 证据 SHA 停在 `d02812d6`。
 
-**重要事实冲突**：`RC_KNOWN_LIMITATIONS.md` 称"MSIX 无文件搜索、无服务注册"，但 `packaging/store/msix/AppxManifest.template.xml:53-60` **已声明** `windows.service` / `Name="goz"` / `StartupType=auto`（与 `src/search/GozSearch.cpp:245` 查的 `"goz"` 同名），x64 侧注册在 `packaging/windows/installer.nsi:106-110`。此条必须真机装 MSIX 实测服务状态后再定结论，不能沿用旧文档——两种答案的处置相反。
+**重要事实冲突**：`RC_KNOWN_LIMITATIONS.md` 称"MSIX 无文件搜索、无服务注册"，但 `packaging/store/msix/AppxManifest.template.xml:53-60` **已声明** `windows.service` / `Name="goz"` / `StartupType=auto`（与 `src/search/GozSearch.cpp:248` 查的 `"goz"` 同名），x64 侧注册在 `packaging/windows/installer.nsi:106-110`。此条必须真机装 MSIX 实测服务状态后再定结论，不能沿用旧文档——两种答案的处置相反。
 
 **修复约定**：唯一状态源 = 看板 §14 下表（`:1615,1617` 自述）；`:1602-1613` 首批结论表改为 status 镜像，不再复制状态列；每条证据记录写 `目标SHA / 实现提交 / 本机门 / 真机证据 / 遗留 / 下一步`；新门校验头部 SHA ↔ HEAD、双表同 ID 一致、证据 SHA 可解析、状态枚举只用 §2 的 7 种（`:44-52`）；变异测试"改一处状态不改另一处"必红。
 

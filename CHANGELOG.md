@@ -17,6 +17,13 @@ WhaleDesK 所有显著变更均记录于此文件。
 
 > 当前内容以 `main` 为准。RC 版本号尚未提升;最终 version bump 只在 Issue #60 的真机验收、参考机性能基线和同一 SHA 发布链验证完成后执行。
 
+### 2027-01-02 · Phase 1 商店过审与资源瘦身 + Phase 0 收口修复（`73bbe25f`）
+
+- **Fixed**：`NativeTools.cpp` `LoadContentSkill` 改用严格 RFC-8259 JSON 对象校验，非法/非字符串/空 `name` 均 fail-closed（修复 `ContentSkillLoading` 门禁）；`installer.nsi` 升级前清理旧 `AI/`、`UI/`、`.fastdev-state.json` 防止已移除依赖残留。
+- **Store / Search (`OPT-05`)**：MSIX `AppxManifest.template.xml` 移除 `packagedServices`/`localSystemServices`/`windows.service`（仅保留 `runFullTrust`）并支持 `{{ARCHITECTURE}}`；`pack-msix.ps1` 支持 `-Architecture x64|arm64`；`GozSearch.cpp` 新增免提权用户态文件搜索兜底并在无服务时零等待回落。
+- **Performance (`OPT-06` / `OPT-07`)**：新增 `WhaleWebView2CachePolicy.h`，网页表面改用稳定逻辑槽位目录并在启动时后台 GC 旧坐标目录与遗留 `Harness` 缓存；`PiRuntime` 增加 5 分钟空闲自动回收 Node 子进程；`build-agent-runtime.ps1` 追加裁剪对侧 Windows 架构预编译目录。
+- **Compliance (`OPT-08`)**：新增中英双语 `docs/PRIVACY_POLICY.md` 与 `tests/phase1-store-and-slimming.mjs`，更新 `REL-03` 文档说明。
+
 ### 2027-01-02 · Phase 0 零成本商业化加固（`6ef60600`）
 
 - **Removed (`OPT-00`)**：按微软商店 + Steam 工坊路线决策，彻底移除 DeepSeek Harness（`src/harness/`、`WhaleDesKHarness.exe`、`@deepseek-ai/dsh`），重生成 `runtime/agent/package-lock.json` 并裁剪非 Windows 预编译目录。
