@@ -3,6 +3,7 @@
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackage.h"
+#include "whaledesk/WhaleExternalContentMounts.h"
 
 #include <windows.h>
 
@@ -25,6 +26,7 @@ struct PackageRoots {
     fs::path builtInWidgets;
     fs::path userWallpapers;
     fs::path userWidgets;
+    std::vector<fs::path> externalRoots;
 };
 
 bool Fail(std::wstring* error, std::wstring message) {
@@ -81,6 +83,7 @@ PackageRoots DefaultRoots() {
         paths::BuiltInWidgetPackagesRoot(),
         paths::WallpaperPackagesRoot(),
         paths::WidgetPackagesRoot(),
+        external_mounts::ConfiguredMountRoots(paths::StateFile(L"content-mounts.ini")),
     };
 }
 
@@ -229,6 +232,21 @@ bool ResolveWithRoots(
         *package = std::move(candidate);
         if (error) error->clear();
         return true;
+    }
+
+    if (!roots.externalRoots.empty()) {
+        const auto externalCandidates = external_mounts::DiscoverExternalPackages(roots.externalRoots, expectedKind);
+        for (const auto& candidateEntry : externalCandidates) {
+            WhaleContentPackageManifest manifest;
+            std::wstring validationError;
+            if (!WhaleContentPackage::Validate(candidateEntry.packagePath, &manifest, &validationError)) continue;
+            if (manifest.kind != expectedKind || manifest.id != id) continue;
+            ManagedContentPackageInfo inspected;
+            if (!InspectWithOrigin(candidateEntry.packagePath, ManagedContentPackageOrigin::External, &inspected, &validationError)) continue;
+            *package = std::move(inspected);
+            if (error) error->clear();
+            return true;
+        }
     }
     return Fail(error, L"Content package was not found: " + AsciiToWide(id));
 }

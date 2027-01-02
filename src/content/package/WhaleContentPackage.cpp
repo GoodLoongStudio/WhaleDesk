@@ -362,6 +362,11 @@ bool WhaleContentPackage::Validate(
     const std::string capabilitiesKey =
         std::string(whaledesk::kJsonQuote) + "capabilities" + whaledesk::kJsonQuote;
     const auto capabilities = ExtractJsonStringArray(json, capabilitiesKey);
+    const std::string tagsKey =
+        std::string(whaledesk::kJsonQuote) + "tags" + whaledesk::kJsonQuote;
+    const auto tags = ExtractJsonStringArray(json, tagsKey);
+    const auto contentRating = ExtractJsonString(json, "contentRating");
+    const auto workshopId = ExtractJsonString(json, "workshopId");
 
     if (!schema || *schema != static_cast<int>(kSchemaVersion))
         return Fail(error, L"Unsupported Whale content package schema version.");
@@ -393,6 +398,22 @@ bool WhaleContentPackage::Validate(
     if (parametersText && !parametersText->empty()) parsed.parameters = fs::u8path(*parametersText);
     if (previewText && !previewText->empty()) parsed.preview = fs::u8path(*previewText);
     if (capabilities) parsed.capabilities = *capabilities;
+    if (tags) {
+        for (const auto& tag : *tags) {
+            if (!tag.empty() && tag.size() <= 64 && parsed.tags.size() < 32) {
+                parsed.tags.push_back(tag);
+            }
+        }
+    }
+    if (contentRating && !contentRating->empty()) {
+        const std::string lowerRating = LowerAscii(*contentRating);
+        if (lowerRating == "everyone" || lowerRating == "questionable" || lowerRating == "mature") {
+            parsed.contentRating = lowerRating;
+        }
+    }
+    if (workshopId && !workshopId->empty() && workshopId->size() <= 64 && IsAsciiStableId(*workshopId)) {
+        parsed.workshopId = *workshopId;
+    }
 
     if (!IsSafeRelativePath(parsed.entry))
         return Fail(error, L"Package entry must be a safe relative path.");

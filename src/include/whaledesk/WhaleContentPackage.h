@@ -23,6 +23,10 @@ struct WhaleContentPackageManifest {
     std::filesystem::path parameters;
     std::filesystem::path preview;
     std::vector<std::string> capabilities;
+    // Optional Steam Workshop / external catalog metadata (all optional in schema v1).
+    std::vector<std::string> tags;
+    std::string contentRating;
+    std::string workshopId;
 };
 
 struct LoadedWhaleContentPackage {

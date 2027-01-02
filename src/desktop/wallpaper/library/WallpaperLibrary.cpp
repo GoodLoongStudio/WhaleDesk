@@ -6,6 +6,7 @@
 #include "whaledesk/WhaleContentPackage.h"
 #include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackageManager.h"
+#include "whaledesk/WhaleExternalContentMounts.h"
 #include "whaledesk/WhaleSceneSerializer.h"
 #include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WallpaperPackage.h"
@@ -480,6 +481,10 @@ bool WallpaperLibrary::Remove(std::wstring_view id, bool deleteManagedCopy, std:
     const auto index = FindIndex(id);
     if (!index) { SetError(error, L"壁纸库中不存在该项目"); return false; }
     const WallpaperLibraryItem item = items_[*index];
+    if (item.externalMount) {
+        SetError(error, L"外部挂载或创意工坊内容为只读，请在对应平台取消订阅或移除挂载目录。");
+        return false;
+    }
     const std::wstring section = SectionName(item.id);
     if (!WritePrivateProfileStringW(section.c_str(), nullptr, nullptr, ManifestPath().c_str())) {
         SetError(error, L"删除壁纸库记录失败"); return false;
@@ -690,6 +695,104 @@ bool WallpaperLibrary::DiscoverPackages(std::wstring* error) {
         item.importedUnixSeconds = NowUnixSeconds();
         if (!SaveItem(item, error)) return false;
         items_.push_back(std::move(item));
+    }
+
+    // Read-only external / Steam Workshop UGC mount discovery (zero Steam SDK).
+    const auto mountRoots = external_mounts::ConfiguredMountRoots(paths::StateFile(L"content-mounts.ini"));
+    if (!mountRoots.empty()) {
+        const auto externalCandidates = external_mounts::DiscoverExternalPackages(
+            mountRoots, content::ContentKind::Wallpaper);
+        for (const auto& candidate : externalCandidates) {
+            content::LoadedWhaleContentPackage canonical;
+            std::wstring canonicalError;
+            if (!content::WhaleContentPackage::Load(candidate.packagePath, &canonical, &canonicalError) ||
+                canonical.manifest.kind != content::ContentKind::Wallpaper) {
+                continue;
+            }
+            LibraryWallpaperKind canonicalKind = LibraryWallpaperKind::Unknown;
+            fs::path source;
+            std::optional<content::SceneRuntimeDefinition> sceneRuntime;
+            if (canonical.manifest.runtime == content::ContentRuntimeKind::Scene) {
+                content::SceneRuntimeDefinition runtime;
+                if (!content::WhaleSceneSerializer::DeserializePackage(canonical, &runtime, &canonicalError)) continue;
+                sceneRuntime = std::move(runtime);
+                canonicalKind = LibraryWallpaperKind::Scene;
+                source = NormalizedAbsolute(candidate.packagePath);
+            } else if (canonical.manifest.runtime == content::ContentRuntimeKind::Web) {
+                if (fs::is_directory(candidate.packagePath, ec)) {
+                    if (!content::WhaleContentPackage::ResolvePackagePath(
+                            canonical.root, canonical.manifest.entry, &source, &canonicalError) ||
+                        !fs::is_regular_file(source, ec)) {
+                        ec.clear();
+                        continue;
+                    }
+                    ec.clear();
+                    source = NormalizedAbsolute(source);
+                } else {
+                    source = NormalizedAbsolute(candidate.packagePath);
+                }
+                canonicalKind = LibraryWallpaperKind::Web;
+            } else {
+                continue;
+            }
+
+            const std::wstring stableId = content::WhaleContentPackageManager::MakeSource(canonical.manifest.id);
+            if (stableId.empty()) continue;
+            const std::wstring resolvedWorkshopId = !canonical.manifest.workshopId.empty()
+                ? Utf8ToWide(canonical.manifest.workshopId)
+                : candidate.workshopIdHint;
+            if (const auto existingIdx = FindIndex(stableId)) {
+                auto& existing = items_[*existingIdx];
+                if (!existing.managedCopy && SamePath(existing.source, source)) {
+                    existing.externalMount = true;
+                    existing.workshopId = resolvedWorkshopId;
+                }
+                continue;
+            }
+
+            WallpaperLibraryItem item;
+            item.id = stableId;
+            item.kind = canonicalKind;
+            const std::wstring packageName = Utf8ToWide(canonical.manifest.name);
+            item.title = SanitizeText(packageName.empty() ? DefaultTitle(candidate.packagePath) : packageName);
+            item.source = source;
+            item.managedCopy = false;
+            item.externalMount = true;
+            item.workshopId = resolvedWorkshopId;
+            if (fs::is_directory(candidate.packagePath, ec)) {
+                auto trySetThumbnail = [&](const fs::path& relative) {
+                    if (relative.empty() || !item.thumbnail.empty()) return;
+                    fs::path preview;
+                    std::wstring previewError;
+                    if (content::WhaleContentPackage::ResolvePackagePath(
+                            canonical.root, relative, &preview, &previewError) &&
+                        fs::is_regular_file(preview, ec)) {
+                        item.thumbnail = preview;
+                    }
+                    ec.clear();
+                };
+                trySetThumbnail(canonical.manifest.preview);
+                if (item.thumbnail.empty()) {
+                    for (const wchar_t* probe : {
+                             L"preview.png", L"preview.jpg", L"preview.jpeg", L"preview.webp",
+                             L"cover.png", L"cover.jpg",
+                             L"assets/background.jpg", L"assets/background.png", L"assets/background.webp"}) {
+                        trySetThumbnail(probe);
+                        if (!item.thumbnail.empty()) break;
+                    }
+                }
+                if (item.thumbnail.empty() && sceneRuntime) {
+                    for (const auto& asset : sceneRuntime->scene.assets) {
+                        if (asset.type != content::AssetType::Image || asset.source.empty()) continue;
+                        trySetThumbnail(asset.source);
+                        if (!item.thumbnail.empty()) break;
+                    }
+                }
+            }
+            ec.clear();
+            // Intentionally kept in-memory only so unmounting/unsubscribing cleanly removes it.
+            items_.push_back(std::move(item));
+        }
     }
     return true;
 }

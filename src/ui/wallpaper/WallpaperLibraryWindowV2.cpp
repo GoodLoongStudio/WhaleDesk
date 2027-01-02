@@ -980,6 +980,8 @@ public:
                     + L",\"favorite\":" + (item.favorite ? L"true" : L"false")
                     + L",\"missing\":" + (missing ? L"true" : L"false")
                     + L",\"active\":" + (active ? L"true" : L"false")
+                    + L",\"externalMount\":" + (item.externalMount ? L"true" : L"false")
+                    + L",\"workshopId\":" + ControlCenterJsonEscape(item.workshopId)
                     + L",\"lastUsed\":" + std::to_wstring(item.lastUsedUnixSeconds) + L"}";
             }
         }

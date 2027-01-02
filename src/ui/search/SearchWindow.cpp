@@ -2511,8 +2511,22 @@ bool SearchWindow::EnsureLayerSurface(UINT width, UINT height) {
 }
 
 void SearchWindow::ReleaseLayerSurface() {
-    // 延迟销毁的 device context 会卡住下一次重建:先 Flush 再逆序释放。
-    if (renderMode_ == 1 && deviceContext_) deviceContext_->Flush();
+    // 延迟销毁的 device context 会卡住下一次重建:先解除 target、Flush D2D 与 D3D11 再逆序释放。
+    if (renderMode_ == 1) {
+        if (deviceContext_) {
+            deviceContext_->SetTarget(nullptr);
+            targetBitmap_.Reset();
+            deviceContext_->Flush();
+        }
+        if (d3dDevice_) {
+            Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3dContext;
+            d3dDevice_->GetImmediateContext(d3dContext.GetAddressOf());
+            if (d3dContext) {
+                d3dContext->ClearState();
+                d3dContext->Flush();
+            }
+        }
+    }
     targetBitmap_.Reset();
     // 壁纸采样 bitmap 绑定在旧 device 上,device 重建必须一并释放,
     // 下一帧 EnsureWallpaperGlassBrush 会用新 target 重新加载。
@@ -2549,6 +2563,15 @@ bool SearchWindow::PresentLayerSurface(UINT width, UINT height) {
         // DComp Commit 只在初始化/尺寸变化时做,不在每帧重复提交。
         if (!swapChain_) return false;
         const HRESULT present = swapChain_->Present(1, 0);
+        if (present == DXGI_ERROR_DEVICE_REMOVED ||
+            present == DXGI_ERROR_DEVICE_RESET ||
+            present == DXGI_ERROR_INVALID_CALL) {
+            log::Warn(L"SearchWindow", L"Swapchain Present 需重建设备/交换链, HRESULT=" +
+                                           std::to_wstring(static_cast<long>(present)));
+            ReleaseLayerSurface();
+            if (hwnd_ && IsWindow(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
+            return false;
+        }
         if (FAILED(present) && present != DXGI_STATUS_OCCLUDED) {
             log::Warn(L"SearchWindow", L"Swapchain Present 失败, HRESULT=" +
                                            std::to_wstring(static_cast<long>(present)));
@@ -2585,22 +2608,40 @@ void SearchWindow::ResizeRenderTarget(UINT width, UINT height) {
     if (renderMode_ == 1) {
         if (!swapChain_ || !deviceContext_) return;
         if (layerWidth_ == width && layerHeight_ == height) return;
-        // DXGI requires all backbuffer references (including the active D2D target)
-        // to be released before ResizeBuffers, otherwise it fails with DXGI_ERROR_INVALID_CALL.
+        // DXGI requires all backbuffer references (D2D target, aliases, and D3D11
+        // immediate-context bindings) to be released and flushed before ResizeBuffers,
+        // otherwise it fails with DXGI_ERROR_INVALID_CALL (0x887A0001).
         deviceContext_->SetTarget(nullptr);
         targetBitmap_.Reset();
+        renderTarget_.Reset();
         deviceContext_->Flush();
+        if (d3dDevice_) {
+            Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3dContext;
+            d3dDevice_->GetImmediateContext(d3dContext.GetAddressOf());
+            if (d3dContext) {
+                d3dContext->ClearState();
+                d3dContext->Flush();
+            }
+        }
         const HRESULT resized = swapChain_->ResizeBuffers(
             0, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
         if (FAILED(resized)) {
-            log::Warn(L"SearchWindow", L"ResizeBuffers 失败, HRESULT=" +
-                                           std::to_wstring(static_cast<long>(resized)));
+            if (resized == DXGI_ERROR_DEVICE_REMOVED ||
+                resized == DXGI_ERROR_DEVICE_RESET) {
+                log::Info(L"SearchWindow", L"ResizeBuffers 检测到设备丢失，准备重建, HRESULT=" +
+                                               std::to_wstring(static_cast<long>(resized)));
+            } else {
+                log::Warn(L"SearchWindow", L"ResizeBuffers 失败, HRESULT=" +
+                                               std::to_wstring(static_cast<long>(resized)));
+            }
             ReleaseLayerSurface();
+            if (hwnd_ && IsWindow(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
         if (!BindSwapChainTargetBitmap(width, height)) {
             log::Warn(L"SearchWindow", L"重建 D2D target bitmap 失败");
             ReleaseLayerSurface();
+            if (hwnd_ && IsWindow(hwnd_)) InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
         return;

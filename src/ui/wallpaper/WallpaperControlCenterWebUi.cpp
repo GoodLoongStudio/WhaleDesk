@@ -14,9 +14,19 @@
 #include "whaledesk/WallpaperRuntimeControl.h"
 #include "whaledesk/WallpaperScaling.h"
 #include "whaledesk/WhaleAudioDuckingPolicy.h"
+#include "whaledesk/WhaleContentArchive.h"
+#include "whaledesk/WhaleExternalContentMounts.h"
+#include "whaledesk/WhaleLogPolicy.h"
+#ifdef WHALEDESK_HAS_GENERATED_VERSION
+#include "WhaleDesKVersionGenerated.h"
+#endif
+#ifndef WHALEDESK_VERSION_WSTR
+#define WHALEDESK_VERSION_WSTR L"0.1.3"
+#endif
 
 #include <WebView2.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <wrl.h>
 
 #include <algorithm>
@@ -465,6 +475,202 @@ std::wstring BuildDiagnosticsSummary() {
         if (!lastErr.empty()) text += L"\n最近诊断：" + lastErr;
     }
     return text;
+}
+
+constexpr wchar_t kRepoUrl[] = L"https://github.com/GoodLoongStudio/WhaleDesk";
+constexpr wchar_t kIssuesUrl[] = L"https://github.com/GoodLoongStudio/WhaleDesk/issues";
+constexpr wchar_t kPrivacyUrl[] = L"https://github.com/GoodLoongStudio/WhaleDesk/blob/main/docs/PRIVACY_POLICY.md";
+constexpr wchar_t kNoticesUrl[] = L"https://github.com/GoodLoongStudio/WhaleDesk/blob/main/THIRD-PARTY-NOTICES.md";
+
+#if defined(_M_ARM64) || defined(__aarch64__)
+constexpr wchar_t kRuntimeArch[] = L"ARM64";
+#else
+constexpr wchar_t kRuntimeArch[] = L"x64";
+#endif
+
+fs::path CrashesDirectory() {
+    const fs::path root = paths::StateRoot();
+    return root.empty() ? fs::path{} : root / L"Crashes";
+}
+
+std::size_t CountCrashDumps() {
+    const fs::path dir = CrashesDirectory();
+    if (dir.empty()) return 0;
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec) || ec) return 0;
+    std::size_t count = 0;
+    for (const auto& entry : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+        if (ec) break;
+        if (entry.is_regular_file(ec) && _wcsicmp(entry.path().extension().c_str(), L".dmp") == 0) {
+            ++count;
+        }
+        ec.clear();
+    }
+    return count;
+}
+
+std::wstring BuildAboutInfoJson() {
+    const fs::path logsDir = whaledesk::RuntimeLogDirectory();
+    const fs::path crashesDir = CrashesDirectory();
+    const std::size_t crashCount = CountCrashDumps();
+    const std::size_t mountCount = external_mounts::ConfiguredMountRoots(
+        paths::StateFile(L"content-mounts.ini")).size();
+    std::wostringstream ss;
+    ss << L"{\"version\":" << JsonEscapeString(WHALEDESK_VERSION_WSTR)
+       << L",\"company\":\"GoodLoongStudio\""
+       << L",\"arch\":" << JsonEscapeString(kRuntimeArch)
+       << L",\"logsDir\":" << JsonEscapeString(logsDir.wstring())
+       << L",\"crashesDir\":" << JsonEscapeString(crashesDir.wstring())
+       << L",\"crashCount\":" << crashCount
+       << L",\"externalMountsCount\":" << mountCount
+       << L",\"repoUrl\":" << JsonEscapeString(kRepoUrl)
+       << L",\"issuesUrl\":" << JsonEscapeString(kIssuesUrl)
+       << L",\"privacyUrl\":" << JsonEscapeString(kPrivacyUrl)
+       << L",\"noticesUrl\":" << JsonEscapeString(kNoticesUrl)
+       << L"}";
+    return ss.str();
+}
+
+bool WriteUtf8FileRedacted(const fs::path& src, const fs::path& dst, std::size_t maxBytes) {
+    std::error_code ec;
+    if (src.empty() || !fs::is_regular_file(src, ec) || ec) return false;
+    const std::uintmax_t fileSize = fs::file_size(src, ec);
+    if (ec) return false;
+    std::ifstream in(src, std::ios::binary);
+    if (!in) return false;
+    std::string raw;
+    if (fileSize > maxBytes) {
+        in.seekg(static_cast<std::streamoff>(fileSize - maxBytes));
+        raw.resize(maxBytes);
+    } else {
+        raw.resize(static_cast<std::size_t>(fileSize));
+    }
+    if (!raw.empty()) in.read(raw.data(), static_cast<std::streamsize>(raw.size()));
+    const std::string redacted = whaledesk::log_policy::RedactSecretsUtf8(raw);
+    fs::create_directories(dst.parent_path(), ec);
+    std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out.write(redacted.data(), static_cast<std::streamsize>(redacted.size()));
+    return out.good();
+}
+
+bool ExportDiagnosticsZip(
+    std::wstring* outPath,
+    std::uintmax_t* outSize,
+    std::size_t* outFiles,
+    std::wstring* error) {
+    if (outPath) outPath->clear();
+    if (outSize) *outSize = 0;
+    if (outFiles) *outFiles = 0;
+    if (error) error->clear();
+
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    wchar_t stamp[64]{};
+    swprintf_s(stamp, L"%04u%02u%02u-%02u%02u%02u",
+               now.wYear, now.wMonth, now.wDay,
+               now.wHour, now.wMinute, now.wSecond);
+
+    std::error_code ec;
+    const fs::path stagingDir = fs::temp_directory_path(ec) /
+        (L"WhaleDesK-Diag-" + std::wstring(stamp) + L"-" + std::to_wstring(GetCurrentProcessId()));
+    fs::remove_all(stagingDir, ec);
+    fs::create_directories(stagingDir, ec);
+    if (ec) {
+        if (error) *error = L"无法创建临时诊断目录。";
+        return false;
+    }
+
+    auto cleanup = [&]() {
+        std::error_code rmEc;
+        fs::remove_all(stagingDir, rmEc);
+    };
+
+    const fs::path logsDir = whaledesk::RuntimeLogDirectory();
+    const fs::path crashesDir = CrashesDirectory();
+    const auto mountRoots = external_mounts::ConfiguredMountRoots(paths::StateFile(L"content-mounts.ini"));
+
+    std::ostringstream summary;
+    summary << "WhaleDesK Diagnostic Bundle\r\n"
+            << "Timestamp: " << log::WideToUtf8(stamp) << "\r\n"
+            << "Version: " << log::WideToUtf8(WHALEDESK_VERSION_WSTR) << "\r\n"
+            << "Architecture: " << log::WideToUtf8(kRuntimeArch) << "\r\n"
+            << "Company: GoodLoongStudio\r\n"
+            << "LogsDir: " << log::WideToUtf8(logsDir.wstring()) << "\r\n"
+            << "CrashesDir: " << log::WideToUtf8(crashesDir.wstring()) << "\r\n"
+            << "ExternalMountsCount: " << mountRoots.size() << "\r\n\r\n"
+            << "--- Display & Runtime ---\r\n"
+            << log::WideToUtf8(BuildDiagnosticsSummary()) << "\r\n\r\n"
+            << "--- Crash Dumps (metadata only) ---\r\n";
+
+    std::size_t includedFiles = 0;
+    if (!crashesDir.empty() && fs::is_directory(crashesDir, ec) && !ec) {
+        for (const auto& entry : fs::directory_iterator(crashesDir, fs::directory_options::skip_permission_denied, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file(ec)) { ec.clear(); continue; }
+            if (_wcsicmp(entry.path().extension().c_str(), L".dmp") == 0) {
+                const auto bytes = entry.file_size(ec);
+                summary << log::WideToUtf8(entry.path().filename().wstring())
+                        << " (" << (ec ? 0 : bytes) << " bytes)\r\n";
+            }
+            ec.clear();
+        }
+        const fs::path crashSummary = crashesDir / L"crash-summary.log";
+        if (WriteUtf8FileRedacted(crashSummary, stagingDir / L"crashes" / L"crash-summary.log", 2 * 1024 * 1024)) {
+            ++includedFiles;
+        }
+    }
+    ec.clear();
+
+    {
+        const std::string redactedSummary = whaledesk::log_policy::RedactSecretsUtf8(summary.str());
+        std::ofstream out(stagingDir / L"diagnostics-summary.txt", std::ios::binary | std::ios::trunc);
+        if (!out) {
+            cleanup();
+            if (error) *error = L"无法写入诊断摘要文件。";
+            return false;
+        }
+        out.write(redactedSummary.data(), static_cast<std::streamsize>(redactedSummary.size()));
+        if (out.good()) ++includedFiles;
+    }
+
+    if (!logsDir.empty() && fs::is_directory(logsDir, ec) && !ec) {
+        constexpr std::size_t kMaxSingleLogBytes = 4 * 1024 * 1024;
+        for (const auto& entry : fs::directory_iterator(logsDir, fs::directory_options::skip_permission_denied, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file(ec)) { ec.clear(); continue; }
+            if (_wcsicmp(entry.path().extension().c_str(), L".log") == 0) {
+                if (WriteUtf8FileRedacted(entry.path(), stagingDir / L"logs" / entry.path().filename(), kMaxSingleLogBytes)) {
+                    ++includedFiles;
+                }
+            }
+            ec.clear();
+        }
+    }
+
+    fs::path destDir;
+    PWSTR downloadsRaw = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, KF_FLAG_DEFAULT, nullptr, &downloadsRaw)) && downloadsRaw) {
+        destDir = downloadsRaw;
+        CoTaskMemFree(downloadsRaw);
+    }
+    if (destDir.empty() || !fs::is_directory(destDir, ec)) {
+        destDir = logsDir.empty() ? fs::temp_directory_path(ec) : logsDir;
+    }
+    ec.clear();
+    const fs::path zipPath = destDir / (L"WhaleDesK-Diagnostics-" + std::wstring(stamp) + L".zip");
+    if (!content::WhaleContentArchive::PackDirectory(stagingDir, zipPath, error)) {
+        cleanup();
+        return false;
+    }
+    cleanup();
+
+    const std::uintmax_t zipBytes = fs::file_size(zipPath, ec);
+    if (outPath) *outPath = zipPath.wstring();
+    if (outSize) *outSize = ec ? 0 : zipBytes;
+    if (outFiles) *outFiles = includedFiles;
+    log::Info(L"UI.ControlCenter", L"已导出脱敏诊断包: " + zipPath.wstring());
+    return true;
 }
 
 bool ProfileConfigured(const settings_detail::ApiProfileStore& store, const settings_detail::ApiProfile& p) {
@@ -1197,6 +1403,77 @@ struct WallpaperControlCenterWebUi::Impl {
         }
         if (action == L"openLiveLogWindow") {
             PostDeferred(DeferredAction::Kind::OpenLiveLog);
+            replyOk(L"{}");
+            return;
+        }
+        if (action == L"getAboutInfo") {
+            replyOk(BuildAboutInfoJson());
+            return;
+        }
+        if (action == L"exportDiagnostics") {
+            std::wstring zipPath;
+            std::uintmax_t zipSize = 0;
+            std::size_t fileCount = 0;
+            std::wstring err;
+            if (ExportDiagnosticsZip(&zipPath, &zipSize, &fileCount, &err)) {
+                replyOk(L"{\"path\":" + JsonEscapeString(zipPath)
+                        + L",\"sizeBytes\":" + std::to_wstring(zipSize)
+                        + L",\"fileCount\":" + std::to_wstring(fileCount) + L"}");
+            } else {
+                replyErr(err.empty() ? L"导出诊断包失败。" : err);
+            }
+            return;
+        }
+        if (action == L"openExternalUrl") {
+            const std::wstring url = msg.GetString(L"url");
+            if (url.rfind(L"https://github.com/GoodLoongStudio/WhaleDesk", 0) != 0) {
+                replyErr(L"仅允许打开官方 GitHub 页面。");
+                return;
+            }
+            ShellExecuteW(parent, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            replyOk(L"{}");
+            return;
+        }
+        if (action == L"openDiagnosticFile") {
+            const fs::path target(msg.GetString(L"path"));
+            const std::wstring name = target.filename().wstring();
+            std::error_code ec;
+            if (name.rfind(L"WhaleDesK-Diagnostics-", 0) != 0 ||
+                _wcsicmp(target.extension().c_str(), L".zip") != 0 ||
+                target.wstring().find(L"..") != std::wstring::npos ||
+                !fs::is_regular_file(target, ec)) {
+                replyErr(L"无效的诊断包文件路径。");
+                return;
+            }
+            const std::wstring arg = L"/select,\"" + target.wstring() + L"\"";
+            ShellExecuteW(parent, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+            replyOk(L"{}");
+            return;
+        }
+        if (action == L"openLocalDoc") {
+            const std::wstring doc = msg.GetString(L"doc");
+            const fs::path exeDir = paths::ExecutableDirectory();
+            std::error_code ec;
+            fs::path localCandidate;
+            const wchar_t* fallbackUrl = nullptr;
+            if (doc == L"privacy") {
+                const fs::path p1 = exeDir / L"docs" / L"PRIVACY_POLICY.md";
+                const fs::path p2 = exeDir / L"PRIVACY_POLICY.md";
+                localCandidate = fs::is_regular_file(p1, ec) ? p1 : (fs::is_regular_file(p2, ec) ? p2 : fs::path{});
+                fallbackUrl = kPrivacyUrl;
+            } else if (doc == L"notices") {
+                const fs::path p1 = exeDir / L"THIRD-PARTY-NOTICES.md";
+                localCandidate = fs::is_regular_file(p1, ec) ? p1 : fs::path{};
+                fallbackUrl = kNoticesUrl;
+            } else {
+                replyErr(L"未知文档类型。");
+                return;
+            }
+            if (!localCandidate.empty()) {
+                ShellExecuteW(parent, L"open", localCandidate.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (fallbackUrl) {
+                ShellExecuteW(parent, L"open", fallbackUrl, nullptr, nullptr, SW_SHOWNORMAL);
+            }
             replyOk(L"{}");
             return;
         }

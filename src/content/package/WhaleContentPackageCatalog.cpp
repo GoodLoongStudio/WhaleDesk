@@ -1,5 +1,7 @@
 #include "whaledesk/WhaleContentPackageManager.h"
+#include "whaledesk/AppPaths.h"
 #include "whaledesk/WhaleContentArchive.h"
+#include "whaledesk/WhaleExternalContentMounts.h"
 
 #include <algorithm>
 #include <chrono>
@@ -110,6 +112,28 @@ bool WhaleContentPackageManager::List(
     for (const auto kind : {ContentKind::Wallpaper, ContentKind::Widget}) {
         if (!AppendRoot(kind, ManagedContentPackageOrigin::BuiltIn, packages, error)) return false;
         if (!AppendRoot(kind, ManagedContentPackageOrigin::UserManaged, packages, error)) return false;
+    }
+
+    const auto externalRoots = external_mounts::ConfiguredMountRoots(
+        paths::StateFile(L"content-mounts.ini"));
+    if (!externalRoots.empty()) {
+        for (const auto kind : {ContentKind::Wallpaper, ContentKind::Widget}) {
+            const auto candidates = external_mounts::DiscoverExternalPackages(externalRoots, kind);
+            for (const auto& candidate : candidates) {
+                ManagedContentPackageInfo package;
+                std::wstring inspectError;
+                if (!WhaleContentPackageManager::Inspect(candidate.packagePath, &package, &inspectError)) {
+                    continue;
+                }
+                if (package.kind != kind) continue;
+                const bool duplicate = std::any_of(packages->begin(), packages->end(), [&](const auto& existing) {
+                    return existing.kind == package.kind && existing.id == package.id;
+                });
+                if (duplicate) continue;
+                package.origin = ManagedContentPackageOrigin::External;
+                packages->push_back(std::move(package));
+            }
+        }
     }
 
     std::sort(packages->begin(), packages->end(), [](const auto& left, const auto& right) {

@@ -576,3 +576,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify Phase 2 DXGI recovery, about/diagnostics/i18n, and workshop external mounts
+        shell: bash
+        run: |
+          out=$(node tests/phase2-stability-ux-workshop.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }

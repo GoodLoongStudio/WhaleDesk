@@ -13,10 +13,93 @@
     { id: 'auto', title: '自动轮换下一个', desc: '快速添加下一个可用预设' },
   ];
 
+  const I18N = {
+    'zh-CN': {
+      'nav.wallpapers': '壁纸库',
+      'nav.widgets': '桌面小组件',
+      'nav.performance': '性能与显示',
+      'nav.ai': 'AI 模型配置',
+      'nav.skills': '外部创作 Skill',
+      'nav.logs': '运行日志',
+      'nav.about': '关于与诊断',
+      'sidebar.automation': '自动化与播放列表',
+      'theme.dark': '暗',
+      'theme.light': '亮',
+      'theme.system': '自动',
+      'wp.title': '壁纸库',
+      'wg.title': '桌面小组件',
+      'perf.title': '性能与显示',
+      'ai.title': 'AI 模型配置',
+      'skills.title': '外部 AI 创作 Skill',
+      'logs.title': '运行日志',
+      'about.title': '关于与诊断',
+      'about.subtitle': '版本信息、隐私声明、外部内容挂载状态与一键脱敏诊断导出',
+      'about.exportBtn': '导出脱敏诊断包 (.zip)',
+      'about.diagTitle': '诊断与日志导出',
+      'about.diagDesc': '导出前会自动脱敏 API Key / Bearer Token 等敏感字段，不包含原始崩溃转储二进制。',
+      'about.logsDirLabel': '日志目录',
+      'about.crashesDirLabel': '崩溃目录',
+      'about.revealBtn': '定位文件',
+      'about.openLogs': '打开日志目录',
+      'about.exportShort': '导出诊断包',
+      'about.linksTitle': '隐私、许可与反馈',
+      'about.linksDesc': 'WhaleDesK 默认本地运行、零额外云端遥测，仅在你主动配置 AI 接口时发起请求。',
+      'about.privacyBtn': '隐私政策',
+      'about.noticesBtn': '第三方开源许可',
+      'about.issuesBtn': '问题反馈 (GitHub Issues)',
+      'about.repoBtn': '项目仓库',
+    },
+    'en-US': {
+      'nav.wallpapers': 'Wallpapers',
+      'nav.widgets': 'Widgets',
+      'nav.performance': 'Performance',
+      'nav.ai': 'AI Models',
+      'nav.skills': 'Creator Skill',
+      'nav.logs': 'Logs',
+      'nav.about': 'About & Diag',
+      'sidebar.automation': 'Automation & Playlists',
+      'theme.dark': 'Dark',
+      'theme.light': 'Light',
+      'theme.system': 'Auto',
+      'wp.title': 'Wallpaper Library',
+      'wg.title': 'Desktop Widgets',
+      'perf.title': 'Performance & Display',
+      'ai.title': 'AI Model Profiles',
+      'skills.title': 'External Creator Skill',
+      'logs.title': 'Runtime Logs',
+      'about.title': 'About & Diagnostics',
+      'about.subtitle': 'Version info, privacy policy, external mounts, and one-click redacted diagnostic export',
+      'about.exportBtn': 'Export Redacted Diagnostics (.zip)',
+      'about.diagTitle': 'Diagnostics Export',
+      'about.diagDesc': 'Secrets such as API keys and Bearer tokens are redacted automatically; raw crash dump binaries are excluded.',
+      'about.logsDirLabel': 'Logs Folder',
+      'about.crashesDirLabel': 'Crashes Folder',
+      'about.revealBtn': 'Show in Folder',
+      'about.openLogs': 'Open Logs Folder',
+      'about.exportShort': 'Export Bundle',
+      'about.linksTitle': 'Privacy, Licenses & Feedback',
+      'about.linksDesc': 'WhaleDesK runs locally with zero telemetry. Network calls occur only when you configure an AI provider.',
+      'about.privacyBtn': 'Privacy Policy',
+      'about.noticesBtn': 'Third-Party Notices',
+      'about.issuesBtn': 'Report Issue (GitHub)',
+      'about.repoBtn': 'Repository',
+    },
+  };
+
+  function readSavedLang() {
+    try {
+      const saved = window.localStorage && window.localStorage.getItem('whaledesk.lang');
+      return saved === 'en-US' ? 'en-US' : 'zh-CN';
+    } catch { return 'zh-CN'; }
+  }
+
   const state = {
     tab: 'wallpapers',
+    lang: readSavedLang(),
     themeMode: 'dark',
     resolvedDark: true,
+    about: null,
+    lastDiagZip: '',
     wallpaperEnabled: true,
     monitors: [],
     wallpapers: [],
@@ -135,10 +218,34 @@
     });
   }
 
+  function applyLanguage(lang) {
+    const target = lang === 'en-US' ? 'en-US' : 'zh-CN';
+    state.lang = target;
+    document.documentElement.lang = target;
+    try { window.localStorage && window.localStorage.setItem('whaledesk.lang', target); } catch {}
+    const dict = I18N[target] || I18N['zh-CN'];
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const key = el.getAttribute('data-i18n');
+      if (key && dict[key]) el.textContent = dict[key];
+    });
+    document.querySelectorAll('.lang-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.langChoice === target);
+    });
+    const placeholders = target === 'en-US'
+      ? { wallpaperSearch: 'Search wallpapers… (Press /)', widgetSearch: 'Search widgets…', logSearchInput: 'Filter logs by module or keyword…' }
+      : { wallpaperSearch: '搜索壁纸… (按 / 聚焦)', widgetSearch: '搜索小组件…', logSearchInput: '按模块或关键字过滤日志…' };
+    Object.entries(placeholders).forEach(([id, text]) => {
+      const el = $(id);
+      if (el) el.placeholder = text;
+    });
+  }
+
   function switchTab(tab) {
     state.tab = tab;
     document.querySelectorAll('.nav-item').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === tab);
+      const active = btn.dataset.tab === tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     document.querySelectorAll('.view').forEach((view) => {
       view.classList.toggle('active', view.id === 'view-' + tab);
@@ -149,6 +256,7 @@
     else if (tab === 'ai') loadAiProfiles();
     else if (tab === 'skills') loadSkills();
     else if (tab === 'logs') loadLogs();
+    else if (tab === 'about') loadAbout();
   }
 
   function matchesWallpaperFilter(item, filterIndex) {
@@ -294,6 +402,7 @@
             <span class="badge">${esc(kindBadgeLabel(item.kind))}</span>
             <span>
               ${item.active ? '<span class="badge badge-active">使用中</span> ' : ''}
+              ${item.externalMount ? '<span class="badge badge-workshop">Workshop</span> ' : ''}
               ${item.missing ? '<span class="badge badge-warn">不可用</span> ' : ''}
               ${item.favorite ? '<span class="badge badge-fav">★</span>' : ''}
             </span>
@@ -353,6 +462,7 @@
     const badges = $('inspectorBadges');
     badges.innerHTML = `<span class="inspector-badge-light">${esc(kindBadgeLabel(item.kind))}</span>`;
     if (item.active) badges.innerHTML += `<span class="badge badge-active">当前使用中</span>`;
+    if (item.externalMount) badges.innerHTML += `<span class="badge badge-workshop">${item.workshopId ? 'Workshop #' + esc(item.workshopId) : '外部挂载'}</span>`;
     if (item.favorite) badges.innerHTML += `<span class="badge badge-fav">已收藏</span>`;
 
     const warn = $('inspectorWarning');
@@ -366,6 +476,8 @@
     $('inspectorApplyBtn').disabled = !!item.missing;
     $('inspectorParamsBtn').hidden = item.kind !== 'web';
     $('inspectorOpenFolderBtn').disabled = !item.source || item.kind === 'scene';
+    $('inspectorRemoveBtn').disabled = !!item.externalMount;
+    $('inspectorRemoveBtn').title = item.externalMount ? '外部挂载或创意工坊内容为只读，请在对应平台管理' : '';
 
     if (state.perf) {
       $('quickLayoutSelect').value = state.perf.layout || 'span';
@@ -782,6 +894,39 @@
     }
   }
 
+  async function loadAbout() {
+    try {
+      const info = await rpc('getAboutInfo');
+      state.about = info;
+      $('aboutVersionLine').textContent = `v${info.version || '0.1.3'} · ${info.company || 'GoodLoongStudio'}`;
+      $('aboutArchBadge').textContent = info.arch || 'x64';
+      const isEn = state.lang === 'en-US';
+      $('aboutCrashBadge').textContent = isEn ? `Crash dumps: ${info.crashCount || 0}` : `崩溃转储: ${info.crashCount || 0}`;
+      $('aboutMountBadge').textContent = isEn ? `External mounts: ${info.externalMountsCount || 0}` : `外部挂载: ${info.externalMountsCount || 0}`;
+      $('aboutLogsDir').textContent = info.logsDir || '—';
+      $('aboutCrashesDir').textContent = info.crashesDir || '—';
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
+
+  async function exportDiagnostics() {
+    const btns = [$('exportDiagBtn'), $('aboutExportSecondaryBtn')].filter(Boolean);
+    btns.forEach((b) => { b.disabled = true; });
+    try {
+      const res = await rpc('exportDiagnostics');
+      state.lastDiagZip = res.path || '';
+      const kb = Math.max(1, Math.round((res.sizeBytes || 0) / 1024));
+      $('diagExportText').textContent = `${res.path} (${kb} KB · ${res.fileCount || 0} files)`;
+      $('diagExportResult').hidden = false;
+      toast(state.lang === 'en-US' ? 'Redacted diagnostics exported' : '已导出脱敏诊断包', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally {
+      btns.forEach((b) => { b.disabled = false; });
+    }
+  }
+
   async function copyText(text, label) {
     try {
       await rpc('copyText', { text });
@@ -830,6 +975,13 @@
         } catch (err) {
           toast(err.message, 'err');
         }
+      });
+    });
+
+    document.querySelectorAll('.lang-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyLanguage(btn.dataset.langChoice);
+        if (state.tab === 'about' && state.about) loadAbout();
       });
     });
 
@@ -1096,6 +1248,18 @@
     $('openLogsFolderBtn').addEventListener('click', () => rpc('openLogsFolder').catch((e) => toast(e.message, 'err')));
     $('openLiveLogBtn').addEventListener('click', () => rpc('openLiveLogWindow').catch((e) => toast(e.message, 'err')));
 
+    // About & Diagnostics
+    $('exportDiagBtn').addEventListener('click', exportDiagnostics);
+    $('aboutExportSecondaryBtn').addEventListener('click', exportDiagnostics);
+    $('aboutOpenLogsBtn').addEventListener('click', () => rpc('openLogsFolder').catch((e) => toast(e.message, 'err')));
+    $('diagRevealBtn').addEventListener('click', () => {
+      if (state.lastDiagZip) rpc('openDiagnosticFile', { path: state.lastDiagZip }).catch((e) => toast(e.message, 'err'));
+    });
+    $('aboutPrivacyBtn').addEventListener('click', () => rpc('openLocalDoc', { doc: 'privacy' }).catch((e) => toast(e.message, 'err')));
+    $('aboutNoticesBtn').addEventListener('click', () => rpc('openLocalDoc', { doc: 'notices' }).catch((e) => toast(e.message, 'err')));
+    $('aboutIssuesBtn').addEventListener('click', () => rpc('openExternalUrl', { url: 'https://github.com/GoodLoongStudio/WhaleDesk/issues' }).catch((e) => toast(e.message, 'err')));
+    $('aboutRepoBtn').addEventListener('click', () => rpc('openExternalUrl', { url: 'https://github.com/GoodLoongStudio/WhaleDesk' }).catch((e) => toast(e.message, 'err')));
+
     // Modals
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
@@ -1161,6 +1325,7 @@
   }
 
   initPresets();
+  applyLanguage(state.lang);
   wireEvents();
   if (hasHost()) {
     loadBootstrap();

@@ -24,6 +24,8 @@ struct WallpaperLibraryItem {
     std::filesystem::path thumbnail;
     bool favorite{};
     bool managedCopy{};
+    bool externalMount{};
+    std::wstring workshopId;
     // INI 里读出来的 Kind 原文(未归一化)。留着是为了"为什么跳过这一行"
     // 能分清"字段缺失"与"写了本版本不认识的词"—— 一个是损坏,一个是版本差异。
     std::wstring kindText;

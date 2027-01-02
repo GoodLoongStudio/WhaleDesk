@@ -27,46 +27,55 @@
         <svg class="icon icon-sm runtime-chevron" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
       </button>
 
-      <nav class="nav-list" aria-label="主导航">
-        <button class="nav-item active" data-tab="wallpapers" type="button">
+      <nav class="nav-list" role="tablist" aria-label="主导航">
+        <button class="nav-item active" data-tab="wallpapers" role="tab" aria-selected="true" type="button">
           <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></svg>
-          <span>壁纸库</span>
+          <span data-i18n="nav.wallpapers">壁纸库</span>
           <span class="nav-count" id="navWallpaperCount">0</span>
         </button>
-        <button class="nav-item" data-tab="widgets" type="button">
+        <button class="nav-item" data-tab="widgets" role="tab" aria-selected="false" type="button">
           <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
-          <span>桌面小组件</span>
+          <span data-i18n="nav.widgets">桌面小组件</span>
           <span class="nav-count" id="navWidgetCount">0</span>
         </button>
-        <button class="nav-item" data-tab="performance" type="button">
+        <button class="nav-item" data-tab="performance" role="tab" aria-selected="false" type="button">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
-          <span>性能与显示</span>
+          <span data-i18n="nav.performance">性能与显示</span>
         </button>
-        <button class="nav-item" data-tab="ai" type="button">
+        <button class="nav-item" data-tab="ai" role="tab" aria-selected="false" type="button">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
-          <span>AI 模型配置</span>
+          <span data-i18n="nav.ai">AI 模型配置</span>
         </button>
-        <button class="nav-item" data-tab="skills" type="button">
+        <button class="nav-item" data-tab="skills" role="tab" aria-selected="false" type="button">
           <svg class="icon" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="m10 13-2 2 2 2"/><path d="m14 13 2 2-2 2"/></svg>
-          <span>外部创作 Skill</span>
+          <span data-i18n="nav.skills">外部创作 Skill</span>
         </button>
-        <button class="nav-item" data-tab="logs" type="button">
+        <button class="nav-item" data-tab="logs" role="tab" aria-selected="false" type="button">
           <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-          <span>运行日志</span>
+          <span data-i18n="nav.logs">运行日志</span>
+        </button>
+        <button class="nav-item" data-tab="about" role="tab" aria-selected="false" type="button">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          <span data-i18n="nav.about">关于与诊断</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
         <button class="sidebar-link" id="openAutomationBtn" type="button">
           <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08 4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08 4.24-4.24"/></svg>
-          <span>自动化与播放列表</span>
+          <span data-i18n="sidebar.automation">自动化与播放列表</span>
           <svg class="icon icon-xs ml-auto" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
         </button>
 
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button class="lang-btn active" data-lang-choice="zh-CN" type="button">中文</button>
+          <button class="lang-btn" data-lang-choice="en-US" type="button">EN</button>
+        </div>
+
         <div class="theme-switch" role="group" aria-label="外观主题">
-          <button class="theme-btn" data-theme-choice="dark" type="button" title="深色模式">暗</button>
-          <button class="theme-btn" data-theme-choice="light" type="button" title="浅色模式">亮</button>
-          <button class="theme-btn" data-theme-choice="system" type="button" title="跟随系统">自动</button>
+          <button class="theme-btn" data-theme-choice="dark" type="button" title="深色模式" data-i18n="theme.dark">暗</button>
+          <button class="theme-btn" data-theme-choice="light" type="button" title="浅色模式" data-i18n="theme.light">亮</button>
+          <button class="theme-btn" data-theme-choice="system" type="button" title="跟随系统" data-i18n="theme.system">自动</button>
         </div>
       </div>
     </aside>
@@ -77,7 +86,7 @@
       <section class="view active" id="view-wallpapers">
         <header class="view-header">
           <div class="header-title-group">
-            <h1>壁纸库</h1>
+            <h1 data-i18n="wp.title">壁纸库</h1>
             <span class="header-subtitle" id="wallpaperSubtitle">共 0 项 · 支持直接拖入图片、视频或 .wdwall 包</span>
           </div>
           <div class="header-actions">
@@ -205,7 +214,7 @@
       <section class="view" id="view-widgets">
         <header class="view-header">
           <div class="header-title-group">
-            <h1>桌面小组件</h1>
+            <h1 data-i18n="wg.title">桌面小组件</h1>
             <span class="header-subtitle">在桌面按住拖动（按住 Alt 关闭磁吸）· 支持拖入 .wdwidget 包</span>
           </div>
           <div class="header-actions">
@@ -249,7 +258,7 @@
       <section class="view" id="view-performance">
         <header class="view-header">
           <div class="header-title-group">
-            <h1>性能与显示</h1>
+            <h1 data-i18n="perf.title">性能与显示</h1>
             <span class="header-subtitle">对标 Wallpaper Engine 的自动暂停 / 降频规则、多屏布局与音频控制</span>
           </div>
           <div class="header-actions">
@@ -442,7 +451,7 @@
       <section class="view" id="view-ai">
         <header class="view-header">
           <div class="header-title-group">
-            <h1>AI 模型配置</h1>
+            <h1 data-i18n="ai.title">AI 模型配置</h1>
             <span class="header-subtitle">密钥加密存储于 Windows 凭据管理器 · 列表首个已配置项为默认</span>
           </div>
           <div class="header-actions">
@@ -527,7 +536,7 @@
       <section class="view" id="view-skills">
         <header class="view-header">
           <div class="header-title-group">
-            <h1>外部 AI 创作 Skill</h1>
+            <h1 data-i18n="skills.title">外部 AI 创作 Skill</h1>
             <span class="header-subtitle">搭配 Claude Code / Codex / Cursor / Antigravity / Cindy，做出堪比甚至超越 Wallpaper Engine 的壁纸与组件</span>
           </div>
           <div class="header-actions">
@@ -582,7 +591,7 @@
       <section class="view" id="view-logs">
         <header class="view-header">
           <div class="header-title-group">
-            <h1>运行日志</h1>
+            <h1 data-i18n="logs.title">运行日志</h1>
             <span class="header-subtitle" id="logsPathText">desktop-debug.log</span>
           </div>
           <div class="header-actions">
@@ -601,6 +610,72 @@
           <input id="logSearchInput" class="input" type="text" placeholder="按模块或关键字过滤日志…" autocomplete="off" />
         </div>
         <div class="logs-viewer mono" id="logsViewer"></div>
+      </section>
+
+      <!-- About & Diagnostics View -->
+      <section class="view" id="view-about">
+        <header class="view-header">
+          <div class="header-title-group">
+            <h1 data-i18n="about.title">关于与诊断</h1>
+            <span class="header-subtitle" data-i18n="about.subtitle">版本信息、隐私声明、外部内容挂载状态与一键脱敏诊断导出</span>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="exportDiagBtn" type="button" data-i18n="about.exportBtn">导出脱敏诊断包 (.zip)</button>
+          </div>
+        </header>
+
+        <div class="settings-scroll">
+          <div class="about-grid">
+            <div class="settings-card about-hero">
+              <img class="brand-logo" src="https://whaledesk.assets/WhaleWhale.png" alt="WhaleDesK" />
+              <div class="about-meta">
+                <h2>鲸鱼 · WhaleDesK</h2>
+                <p id="aboutVersionLine">v0.1.3 · GoodLoongStudio</p>
+                <div class="about-stats">
+                  <span class="badge" id="aboutArchBadge">x64</span>
+                  <span class="badge" id="aboutCrashBadge">崩溃转储: 0</span>
+                  <span class="badge" id="aboutMountBadge">外部挂载: 0</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="card-head">
+                <h3 data-i18n="about.diagTitle">诊断与日志导出</h3>
+                <p data-i18n="about.diagDesc">导出前会自动脱敏 API Key / Bearer Token 等敏感字段，不包含原始崩溃转储二进制。</p>
+              </div>
+              <div class="about-kv">
+                <span data-i18n="about.logsDirLabel">日志目录</span>
+                <code class="mono selectable" id="aboutLogsDir">—</code>
+              </div>
+              <div class="about-kv">
+                <span data-i18n="about.crashesDirLabel">崩溃目录</span>
+                <code class="mono selectable" id="aboutCrashesDir">—</code>
+              </div>
+              <div class="diag-export-result" id="diagExportResult" hidden>
+                <span id="diagExportText" class="mono selectable"></span>
+                <button class="btn btn-secondary btn-sm" id="diagRevealBtn" type="button" data-i18n="about.revealBtn">定位文件</button>
+              </div>
+              <div class="inline-pair" style="margin-top: 10px;">
+                <button class="btn btn-secondary btn-sm" id="aboutOpenLogsBtn" type="button" data-i18n="about.openLogs">打开日志目录</button>
+                <button class="btn btn-secondary btn-sm" id="aboutExportSecondaryBtn" type="button" data-i18n="about.exportShort">导出诊断包</button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="card-head">
+                <h3 data-i18n="about.linksTitle">隐私、许可与反馈</h3>
+                <p data-i18n="about.linksDesc">WhaleDesK 默认本地运行、零额外云端遥测，仅在你主动配置 AI 接口时发起请求。</p>
+              </div>
+              <div class="about-links">
+                <button class="btn btn-secondary btn-sm" id="aboutPrivacyBtn" type="button" data-i18n="about.privacyBtn">隐私政策</button>
+                <button class="btn btn-secondary btn-sm" id="aboutNoticesBtn" type="button" data-i18n="about.noticesBtn">第三方开源许可</button>
+                <button class="btn btn-secondary btn-sm" id="aboutIssuesBtn" type="button" data-i18n="about.issuesBtn">问题反馈 (GitHub Issues)</button>
+                <button class="btn btn-secondary btn-sm" id="aboutRepoBtn" type="button" data-i18n="about.repoBtn">项目仓库</button>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
   </div>
