@@ -13,7 +13,7 @@ Three surfaces are easy to confuse and must not be merged:
 
 | Surface | What it does | Can the AI create a widget here? |
 | --- | --- | --- |
-| Pi tool surface (§2) | `desktop_preview_wallpaper` sandboxes wallpapers; `desktop_widget_list` lists installed widgets | No — read-only (`DesktopWidgetTools.cpp:415`) |
+| Pi tool surface (§2) | `desktop_preview_wallpaper` sandboxes wallpapers; `desktop_widget_list` lists installed widgets | No — read-only (`DesktopWidgetTools.cpp:426`) |
 | AI Content Creator | user-initiated conversation that produces a previewable `.mdwidget` / `.mdwall` content package | Yes — as a structured package, never raw markup (`ContentCreatorBridge.cpp:52`) |
 | Formal widget APIs | runtime mutation of installed widgets | No tool maps to it (`WidgetService::Update`) |
 
