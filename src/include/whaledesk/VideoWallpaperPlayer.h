@@ -30,6 +30,7 @@ public:
 
     SIZE NativeVideoSize() const;
     bool Active() const;
+    bool FirstFrameReady() const;
     bool Looping() const;
     bool Muted() const;
     float Volume() const;

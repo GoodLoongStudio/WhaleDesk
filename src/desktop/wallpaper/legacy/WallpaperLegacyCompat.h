@@ -41,6 +41,7 @@
 #include "whaledesk/ConfigBackupManager.h"
 #include "whaledesk/WindowsWallpaperSync.h"
 #include "whaledesk/WallpaperHelperDemand.h"
+#include "whaledesk/WallpaperSurfaceReveal.h"
 #include "whaledesk/RuntimeLogger.h"
 
 #include <algorithm>
@@ -303,6 +304,7 @@ constexpr UINT kReloadConfig = whaledesk::wallpaper::kWallpaperReloadMessage;
 constexpr UINT kShowAdvancedSettings = whaledesk::wallpaper::kWallpaperShowAdvancedSettingsMessage;
 constexpr UINT_PTR kRenderTimer = 1;
 constexpr UINT_PTR kTopologyDebounceTimer = 2;
+constexpr UINT_PTR kHostFadeTimer = 3;
 constexpr UINT kTopologyDebounceMs = 400;
 constexpr UINT kTrayId = 1;
 constexpr int kSceneComboId = 4101;

@@ -1,5 +1,6 @@
 #include "whaledesk/VideoWallpaperSet.h"
 #include "whaledesk/VideoWallpaperPlayer.h"
+#include "whaledesk/WallpaperSurfaceReveal.h"
 
 #include <algorithm>
 #include <sstream>
@@ -8,10 +9,6 @@ namespace whaledesk {
 namespace {
 
 constexpr wchar_t kVideoSurfaceClass[] = L"WhaleDesK.Native.VideoWallpaperSurface";
-
-bool SameRect(const RECT& a, const RECT& b) noexcept {
-    return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
-}
 
 } // namespace
 
@@ -86,39 +83,36 @@ bool VideoWallpaperSet::StartMixed(HWND parentWindow, const std::vector<VideoWal
     }
 
     parent_ = parentWindow;
-    const bool directParent = requests.size() == 1 && SameRect(requests.front().region, parentRect);
-    if (!directParent && !EnsureSurfaceClass()) {
+    if (!EnsureSurfaceClass()) {
         lastError_ = L"无法注册多显示器视频 Surface";
         parent_ = nullptr;
         return false;
     }
 
+    const ULONGLONG nowMs = GetTickCount64();
     for (const auto& request : requests) {
         Slot slot;
         slot.path = request.path;
-        if (directParent) {
-            slot.surface = parentWindow;
-            slot.ownsSurface = false;
-        } else {
-            slot.surface = CreateWindowExW(
-                WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-                kVideoSurfaceClass,
-                L"",
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-                request.region.left,
-                request.region.top,
-                request.region.right - request.region.left,
-                request.region.bottom - request.region.top,
-                parentWindow,
-                nullptr,
-                GetModuleHandleW(nullptr),
-                nullptr);
-            slot.ownsSurface = slot.surface != nullptr;
-            if (!slot.surface) {
-                lastError_ = L"创建显示器视频 Surface 失败，Win32=" + std::to_wstring(GetLastError());
-                Stop();
-                return false;
-            }
+        slot.startMs = nowMs;
+        slot.revealed = false;
+        slot.surface = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            kVideoSurfaceClass,
+            L"",
+            WS_CHILD | WS_CLIPSIBLINGS,
+            request.region.left,
+            request.region.top,
+            request.region.right - request.region.left,
+            request.region.bottom - request.region.top,
+            parentWindow,
+            nullptr,
+            GetModuleHandleW(nullptr),
+            nullptr);
+        slot.ownsSurface = slot.surface != nullptr;
+        if (!slot.surface) {
+            lastError_ = L"创建显示器视频 Surface 失败，Win32=" + std::to_wstring(GetLastError());
+            Stop();
+            return false;
         }
 
         slot.player = std::make_unique<VideoWallpaperPlayer>();
@@ -138,13 +132,6 @@ bool VideoWallpaperSet::StartMixed(HWND parentWindow, const std::vector<VideoWal
         slots_.push_back(std::move(slot));
     }
 
-    for (auto& slot : slots_) {
-        if (slot.ownsSurface && IsWindow(slot.surface)) {
-            ShowWindow(slot.surface, SW_SHOWNOACTIVATE);
-            SetWindowPos(slot.surface, HWND_BOTTOM, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        }
-    }
     return !slots_.empty();
 }
 
@@ -158,7 +145,22 @@ void VideoWallpaperSet::Stop() {
 }
 
 void VideoWallpaperSet::Tick() {
-    for (auto& slot : slots_) if (slot.player) slot.player->Tick();
+    const ULONGLONG nowMs = GetTickCount64();
+    for (auto& slot : slots_) {
+        if (!slot.player) continue;
+        slot.player->Tick();
+        if (!slot.revealed &&
+            (slot.player->FirstFrameReady() ||
+             (nowMs - slot.startMs) >= wallpaper::reveal::kVideoRevealFallbackMs)) {
+            slot.revealed = true;
+            if (slot.ownsSurface && slot.surface && IsWindow(slot.surface)) {
+                ShowWindow(slot.surface, SW_SHOWNOACTIVATE);
+                SetWindowPos(slot.surface, HWND_BOTTOM, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+            slot.player->UpdateVideo();
+        }
+    }
 }
 
 void VideoWallpaperSet::SetPaused(bool paused) {
@@ -218,6 +220,12 @@ bool VideoWallpaperSet::Active() const {
     if (slots_.empty()) return false;
     return std::all_of(slots_.begin(), slots_.end(), [](const Slot& slot) {
         return slot.player && slot.player->Active();
+    });
+}
+
+bool VideoWallpaperSet::AnyFrameReady() const {
+    return std::any_of(slots_.begin(), slots_.end(), [](const Slot& slot) {
+        return slot.revealed || (slot.player && slot.player->FirstFrameReady());
     });
 }
 

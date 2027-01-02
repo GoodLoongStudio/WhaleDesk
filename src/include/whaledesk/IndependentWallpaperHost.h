@@ -47,6 +47,8 @@ public:
     bool SeekVideosRelativeSeconds(double seconds);
 
     bool Active() const;
+    bool WebOnly() const;
+    bool AnySlotReady() const;
     bool HasVideo() const;
     std::wstring LastErrorText() const;
     std::wstring DiagnosticsText() const;

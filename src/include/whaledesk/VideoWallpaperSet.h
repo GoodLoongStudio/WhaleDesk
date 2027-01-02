@@ -43,6 +43,7 @@ public:
     double PositionSeconds() const;
     double DurationSeconds() const;
     bool Active() const;
+    bool AnyFrameReady() const;
     std::wstring LastErrorText() const;
     std::wstring DiagnosticsText() const;
 
@@ -50,6 +51,8 @@ private:
     struct Slot {
         HWND surface{};
         bool ownsSurface{};
+        bool revealed{false};
+        ULONGLONG startMs{0};
         std::wstring path;
         std::unique_ptr<VideoWallpaperPlayer> player;
     };

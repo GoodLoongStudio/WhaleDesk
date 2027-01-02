@@ -518,6 +518,7 @@ struct WallpaperWebRuntimeCoordinator::Impl {
             ? CreateEventW(nullptr, FALSE, FALSE, kWebWallpaperRuntimeWakeEvent)
             : nullptr;
 
+        const ULONGLONG coordinatorStartMs = GetTickCount64();
         while (!stopToken.stop_requested()) {
             const HWND currentHost =
                 scope == WallpaperWebRuntimeScope::WebWallpaper ? FindWallpaperHostWindow(shellHost) : nullptr;
@@ -717,7 +718,11 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                 idleSinceMs = 0;
             }
 
-            const DWORD waitMs = (hasWebWidgets || hasWidgetHostItems) ? 500u : 1000u;
+            const bool fastStartupProbe = (scope == WallpaperWebRuntimeScope::WebWallpaper) &&
+                                          (!host || !IsWindow(host)) &&
+                                          ((now - coordinatorStartMs) < 5000);
+            const DWORD waitMs = fastStartupProbe ? 50u
+                               : ((hasWebWidgets || hasWidgetHostItems) ? 500u : 1000u);
             if (wakeEvent) {
                 if (WaitForSingleObject(wakeEvent, waitMs) == WAIT_OBJECT_0) {
                     nextRefresh = 0;

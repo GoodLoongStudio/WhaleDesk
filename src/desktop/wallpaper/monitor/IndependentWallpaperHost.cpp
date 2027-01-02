@@ -18,6 +18,7 @@
 #include "whaledesk/WhaleSceneTimelinePolicy.h"
 #include "whaledesk/WhaleWallpaperAudioTap.h"
 #include "whaledesk/VideoWallpaperPlayer.h"
+#include "whaledesk/WallpaperSurfaceReveal.h"
 
 #include <d2d1.h>
 #include <wincodec.h>
@@ -161,6 +162,8 @@ struct IndependentWallpaperHost::Impl {
         int slotTargetFps{30};
         ULONGLONG lastTickMs{};
         bool stoppedByPolicy{};
+        bool revealed{false};
+        ULONGLONG startMs{0};
         std::wstring error;
     };
 
@@ -200,7 +203,7 @@ struct IndependentWallpaperHost::Impl {
         wc.lpfnWndProc = &Impl::SurfaceProc;
         wc.lpszClassName = kIndependentSurfaceClass;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        wc.hbrBackground = nullptr;
         if (RegisterClassExW(&wc)) return true;
         return GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
     }
@@ -587,12 +590,20 @@ struct IndependentWallpaperHost::Impl {
 
         if (slot.stoppedByPolicy) {
             slot.stoppedByPolicy = false;
-            if (slot.window && IsWindow(slot.window)) {
-                ShowWindow(slot.window, SW_SHOWNOACTIVATE);
-                SetWindowPos(slot.window, HWND_BOTTOM, 0, 0, 0, 0,
-                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            }
+            slot.revealed = false;
+            slot.startMs = GetTickCount64();
             PrepareSlot(slot);
+            const bool waitingForVideo =
+                slot.wallpaper.kind == wallpaper::ResolvedWallpaperKind::Video && slot.video != nullptr;
+            if (!waitingForVideo) {
+                if (!slot.appHost) DrawSlot(slot);
+                slot.revealed = true;
+                if (slot.window && IsWindow(slot.window)) {
+                    ShowWindow(slot.window, SW_SHOWNOACTIVATE);
+                    SetWindowPos(slot.window, HWND_BOTTOM, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+            }
         }
 
         if (slot.appHost) slot.appHost->SetPaused(pause);
@@ -787,7 +798,7 @@ struct IndependentWallpaperHost::Impl {
                 WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
                 kIndependentSurfaceClass,
                 L"",
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                WS_CHILD | WS_CLIPSIBLINGS,
                 entry.clipped.left,
                 entry.clipped.top,
                 entry.clipped.right - entry.clipped.left,
@@ -807,11 +818,19 @@ struct IndependentWallpaperHost::Impl {
             // at t=0 — a jump the user would see as "the wallpaper blinked".
             slot->sceneClock.Start(0.0);
             if (paused) slot->sceneClock.Pause();
+            slot->startMs = GetTickCount64();
+            slot->revealed = false;
             PrepareSlot(*slot);
-            ShowWindow(slot->window, SW_SHOWNOACTIVATE);
-            // 沉到图标层下面。盖在快捷方式上时，双击不会执行。
-            SetWindowPos(slot->window, HWND_BOTTOM, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            const bool waitingForVideo =
+                slot->wallpaper.kind == wallpaper::ResolvedWallpaperKind::Video && slot->video != nullptr;
+            if (!waitingForVideo) {
+                if (!slot->appHost) DrawSlot(*slot);
+                slot->revealed = true;
+                ShowWindow(slot->window, SW_SHOWNOACTIVATE);
+                // 沉到图标层下面。盖在快捷方式上时，双击不会执行。
+                SetWindowPos(slot->window, HWND_BOTTOM, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
             nextSlots.push_back(std::move(slot));
         }
 
@@ -871,6 +890,17 @@ void IndependentWallpaperHost::Tick(int targetFps) {
             }
         } else if (slot->video) {
             slot->video->Tick();
+            if (!slot->revealed &&
+                (slot->video->FirstFrameReady() ||
+                 (nowMs - slot->startMs) >= wallpaper::reveal::kVideoRevealFallbackMs)) {
+                slot->revealed = true;
+                if (slot->window && IsWindow(slot->window)) {
+                    ShowWindow(slot->window, SW_SHOWNOACTIVATE);
+                    SetWindowPos(slot->window, HWND_BOTTOM, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+                slot->video->UpdateVideo();
+            }
             const auto error = slot->video->LastErrorText();
             if (!error.empty()) slot->error = error;
         } else if (slot->window) {
@@ -945,6 +975,17 @@ bool IndependentWallpaperHost::Active() const {
     if (impl_->slots.empty()) return false;
     return std::all_of(impl_->slots.begin(), impl_->slots.end(), [](const auto& slot) {
         return slot && slot->window && IsWindow(slot->window);
+    });
+}
+
+bool IndependentWallpaperHost::WebOnly() const {
+    return impl_ && impl_->webOnly;
+}
+
+bool IndependentWallpaperHost::AnySlotReady() const {
+    if (!impl_ || impl_->slots.empty()) return true;
+    return std::any_of(impl_->slots.begin(), impl_->slots.end(), [](const auto& slot) {
+        return slot && slot->revealed;
     });
 }
 

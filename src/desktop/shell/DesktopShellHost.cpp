@@ -256,9 +256,19 @@ bool DesktopShellHost::PrepareSurface(HWND surface, bool clickThrough, std::wstr
         if (error) *error = L"DesktopShellHost: failed to set extended style, Win32=" + std::to_wstring(GetLastError());
         return false;
     }
-    if (!(nativeWidget && directNativeSurface) && !SetLayeredWindowAttributes(surface, 0, 255, LWA_ALPHA)) {
-        if (error) *error = L"DesktopShellHost: SetLayeredWindowAttributes failed, Win32=" + std::to_wstring(GetLastError());
-        return false;
+    if (!(nativeWidget && directNativeSurface)) {
+        BYTE targetAlpha = 255;
+        COLORREF existingKey = 0;
+        BYTE existingAlpha = 255;
+        DWORD existingFlags = 0;
+        if (GetLayeredWindowAttributes(surface, &existingKey, &existingAlpha, &existingFlags) &&
+            (existingFlags & LWA_ALPHA) != 0) {
+            targetAlpha = existingAlpha;
+        }
+        if (!SetLayeredWindowAttributes(surface, 0, targetAlpha, LWA_ALPHA)) {
+            if (error) *error = L"DesktopShellHost: SetLayeredWindowAttributes failed, Win32=" + std::to_wstring(GetLastError());
+            return false;
+        }
     }
     if (error) error->clear();
     return true;

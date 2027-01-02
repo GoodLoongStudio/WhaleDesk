@@ -53,10 +53,16 @@ public:
     void RemoveTray();
     void HandleTray(UINT mouseMessage);
     void EnsureRenderTarget();
+    ComPtr<ID2D1Bitmap> DecodeBitmapFromPath(const std::wstring& path);
+    void LoadCoverOverlays();
     void LoadImage();
     void Draw();
     void FillRegionBackground(const D2D1_SIZE_F& size, const D2D1_COLOR_F& color);
+    void DrawBitmapScaled(ID2D1Bitmap* bitmap, const D2D1_SIZE_F& target);
     void DrawImage(const D2D1_SIZE_F& target);
+    void BeginHostFadeIn();
+    void ResetHostHidden();
+    void UpdateHostRevealForRuntime();
     void DrawWhaleCloud(const D2D1_SIZE_F& size);
     void DrawNeonCity(const D2D1_SIZE_F& size);
     void DrawMysticMoon(const D2D1_SIZE_F& size);
@@ -98,6 +104,16 @@ private:
     bool trayAdded_{};
     bool mountOk_{};
     bool performanceStopped_{};
+    bool pendingVideoHostReveal_{false};
+    ULONGLONG videoRevealStartMs_{0};
+    bool allWebMonitorsHaveCover_{false};
+    whaledesk::wallpaper::reveal::SurfaceFadeState hostFade_;
+    struct CoverSlot {
+        RECT region{};
+        std::wstring coverPath;
+        ComPtr<ID2D1Bitmap> bitmap;
+    };
+    std::vector<CoverSlot> coverSlots_;
     bool safeModeActive_{false};
     bool bootConfirmedHealthy_{false};
     ULONGLONG bootCheckStartMs_{};

@@ -120,6 +120,7 @@ std::wstring FormatTimeline(double position, double duration) {
 struct VideoWallpaperPlayer::Impl {
     bool mfStarted{};
     bool paused{};
+    bool firstFrameReady{false};
     bool placementDirty{true};
     bool controlsDirty{true};
     bool looping{true};
@@ -235,6 +236,7 @@ struct VideoWallpaperPlayer::Impl {
         mediaReady.store(false, std::memory_order_relaxed);
         asyncError.store(S_OK, std::memory_order_relaxed);
         paused = false;
+        firstFrameReady = false;
         placementDirty = true;
         controlsDirty = true;
     }
@@ -313,7 +315,14 @@ void VideoWallpaperPlayer::Tick() {
     if (becameReady && !impl_->paused) {
         const HRESULT hr = impl_->player->Play();
         if (FAILED(hr)) impl_->lastError = hr;
-        else UpdateVideo();
+        else {
+            UpdateVideo();
+            impl_->firstFrameReady = true;
+        }
+    }
+    if (!impl_->firstFrameReady && impl_->nativeSize.cx > 0 && impl_->nativeSize.cy > 0 &&
+        PositionSeconds() > 0.0) {
+        impl_->firstFrameReady = true;
     }
 
     // WE-C4: Seamless pre-emptive loop lookahead — seek back to 0 right before
@@ -444,6 +453,10 @@ SIZE VideoWallpaperPlayer::NativeVideoSize() const {
 
 bool VideoWallpaperPlayer::Active() const {
     return impl_ && impl_->player != nullptr;
+}
+
+bool VideoWallpaperPlayer::FirstFrameReady() const {
+    return impl_ && impl_->firstFrameReady;
 }
 
 bool VideoWallpaperPlayer::Looping() const {

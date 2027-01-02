@@ -8,6 +8,7 @@
 #include "whaledesk/WallpaperWebAudioEnvelope.h"
 #include "whaledesk/WhaleWebParameterStore.h"
 #include "whaledesk/WhaleWebView2CachePolicy.h"
+#include "whaledesk/WallpaperSurfaceReveal.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -55,6 +56,8 @@ constexpr UINT kShutdownMessage = WM_APP + 903;
 // the visualisation stutter.
 constexpr UINT_PTR kAudioBridgeTimerId = 1;
 constexpr UINT kAudioBridgeIntervalMs = 16;
+constexpr UINT_PTR kFadeTimerId = 2;
+constexpr UINT_PTR kRevealSettleTimerId = 3;
 
 struct LaunchOptions {
     HWND parent{};
@@ -263,7 +266,7 @@ public:
         wc.lpfnWndProc = &WebDesktopSurfaceChild::WndProc;
         wc.lpszClassName = kWebSurfaceChildClass;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        wc.hbrBackground = nullptr;
         const ATOM classAtom = RegisterClassExW(&wc);
         const DWORD classError = GetLastError();
         if (!classAtom && classError != ERROR_CLASS_ALREADY_EXISTS) {
@@ -295,6 +298,7 @@ public:
             exitCode_ = 63;
             return false;
         }
+        fadeState_.ResetHidden(hwnd_);
         DesktopShellHost shell;
         std::wstring attachError;
         const DesktopSurfaceRole role =
@@ -372,8 +376,16 @@ private:
         case WM_TIMER:
             // The timer id is ours; anything else belongs to WebView2 or COM.
             if (wParam == kAudioBridgeTimerId) PumpAudioFrame();
+            else if (wParam == kRevealSettleTimerId) {
+                KillTimer(hwnd_, kRevealSettleTimerId);
+                StartRevealFade();
+            } else if (wParam == kFadeTimerId) {
+                if (!fadeState_.Tick(hwnd_)) KillTimer(hwnd_, kFadeTimerId);
+            }
             return 0;
         case WM_DESTROY:
+            KillTimer(hwnd_, kFadeTimerId);
+            KillTimer(hwnd_, kRevealSettleTimerId);
             StopAudioBridge();
             ClearReadyProperties();
             webview_.Reset();
@@ -771,8 +783,13 @@ private:
                     }
                     navigationReady_ = true;
                     SetReadyProperty(kWebSurfaceNavigationReadyProperty, true);
-                    if (controller_) controller_->put_IsVisible(TRUE);
                     PushWebUserProperties();
+                    if (!paused_) {
+                        if (controller_) controller_->put_IsVisible(TRUE);
+                        if (hwnd_ && IsWindow(hwnd_)) {
+                            SetTimer(hwnd_, kRevealSettleTimerId, reveal::kWebPostNavSettleMs, nullptr);
+                        }
+                    }
                     return S_OK;
                 }).Get(), &navigationCompleted);
 
@@ -862,8 +879,12 @@ private:
                                 InstallAudioBridge();
                                 paramSchemaPath_ = FindWebParameterSchemaPath(options_.source);
                                 paramOverridesPath_ = ResolveWebParameterOverridesPath(options_.itemId, options_.token);
+                                ComPtr<ICoreWebView2Controller2> controller2;
+                                if (SUCCEEDED(controller_.As(&controller2)) && controller2) {
+                                    controller2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{0, 0, 0, 0});
+                                }
                                 ResizeController();
-                                controller_->put_IsVisible(FALSE);
+                                controller_->put_IsVisible(TRUE);
                                 if (FAILED(webview_->Navigate(target.c_str()))) {
                                     Fail(69);
                                     return S_OK;
@@ -1029,8 +1050,22 @@ private:
         PostEnvelopeUtf8(envelope);
     }
 
+    void StartRevealFade() {
+        if (paused_ || !hwnd_ || !IsWindow(hwnd_)) return;
+        fadeState_.BeginReveal(hwnd_);
+        if (!fadeState_.complete) {
+            SetTimer(hwnd_, kFadeTimerId, reveal::kFadeTickMs, nullptr);
+        }
+    }
+
     void Pause() {
+        if (paused_) return;
         paused_ = true;
+        if (hwnd_ && IsWindow(hwnd_)) {
+            KillTimer(hwnd_, kFadeTimerId);
+            KillTimer(hwnd_, kRevealSettleTimerId);
+        }
+        fadeState_.ResetHidden(hwnd_);
         PostEnvelopeUtf8(BuildWebPausedEnvelope(true));
         if (webview_) {
             ComPtr<ICoreWebView2_3> webview3;
@@ -1044,12 +1079,18 @@ private:
     }
 
     void Resume() {
+        if (!paused_) return;
         paused_ = false;
         if (webview_) {
             ComPtr<ICoreWebView2_3> webview3;
             if (SUCCEEDED(webview_.As(&webview3)) && webview3) webview3->Resume();
         }
-        if (controller_ && navigationReady_) controller_->put_IsVisible(TRUE);
+        if (controller_ && navigationReady_) {
+            controller_->put_IsVisible(TRUE);
+            if (hwnd_ && IsWindow(hwnd_)) {
+                SetTimer(hwnd_, kRevealSettleTimerId, reveal::kWebResumeSettleMs, nullptr);
+            }
+        }
         PostEnvelopeUtf8(BuildWebPausedEnvelope(false));
         PushWebUserProperties();
     }
@@ -1061,6 +1102,7 @@ private:
     int exitCode_{};
     bool paused_{};
     bool navigationReady_{};
+    reveal::SurfaceFadeState fadeState_;
     std::wstring allowedOrigin_;
     ComPtr<ICoreWebView2Controller> controller_;
     ComPtr<ICoreWebView2> webview_;

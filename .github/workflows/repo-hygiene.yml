@@ -646,3 +646,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify zero-black-flash first-frame fade-in, instant cover overlay, and fast web startup
+        shell: bash
+        run: |
+          out=$(node tests/zero-black-flash-reveal.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }

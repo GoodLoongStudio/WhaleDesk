@@ -69,7 +69,8 @@ bool WallpaperApp::Create() {
                             kHostClass, L"WhaleDesK Wallpaper Host", WS_POPUP,
                             0, 0, 1, 1, nullptr, nullptr, instance_, this);
     if (!host_) return false;
-    if (!SetLayeredWindowAttributes(host_, 0, 255, LWA_ALPHA)) return false;
+    if (!SetLayeredWindowAttributes(host_, 0, 0, LWA_ALPHA)) return false;
+    hostFade_.ResetHidden(host_);
 
     AttachToDesktop();
     AddTray();
@@ -86,10 +87,6 @@ bool WallpaperApp::Create() {
         bootCheckStartMs_ = GetTickCount64();
     }
     ApplyConfig(config_, false);
-    if (config_.enabled && mountOk_) {
-        ShowWindow(host_, SW_SHOWNOACTIVATE);
-        InvalidateRect(host_, nullptr, FALSE);
-    }
     SetRenderTimerFps(config_.fpsCap);
     return true;
 }
@@ -169,9 +166,7 @@ void WallpaperApp::SetEnabled(bool enabled) {
             }
             if (!AttachToDesktop()) continue;
             RebuildRuntime();
-            ShowWindow(host_, SW_SHOWNOACTIVATE);
-            InvalidateRect(host_, nullptr, FALSE);
-            UpdateWindow(host_);
+            UpdateHostRevealForRuntime();
             applied = mountOk_;
         }
         if (applied) {
@@ -182,6 +177,7 @@ void WallpaperApp::SetEnabled(bool enabled) {
         videoSet_.SetPaused(true);
         independentHost_.SetPaused(true);
         StopRuntime();
+        ResetHostHidden();
         if (host_ && IsWindow(host_)) {
             ShowWindow(host_, SW_HIDE);
         }
@@ -741,6 +737,7 @@ void WallpaperApp::RebuildRuntime() {
         InvalidateRect(host_, nullptr, FALSE);
         UpdateWindow(host_);
     }
+    LoadCoverOverlays();
 }
 
 void WallpaperApp::ApplyPerformanceSnapshot(const whaledesk::wallpaper::PerformanceSnapshot& snapshot) {
@@ -806,7 +803,9 @@ void WallpaperApp::ApplyPerformanceSnapshot(const whaledesk::wallpaper::Performa
             // WE-C1: True resource release on Stop — tear down D3D11/D2D/video/audioTap
             // instead of merely hiding the window while VRAM stays allocated.
             StopRuntime();
+            ResetHostHidden();
             imageBitmap_.Reset();
+            for (auto& slot : coverSlots_) slot.bitmap.Reset();
             brush_.Reset();
             renderTarget_.Reset();
             ShowWindow(host_, SW_HIDE);
@@ -822,6 +821,7 @@ void WallpaperApp::ApplyPerformanceSnapshot(const whaledesk::wallpaper::Performa
         if (!slotActions.empty()) independentHost_.ApplyPerMonitorPerformance(slotActions);
         else independentHost_.SetPaused(pause);
         videoSet_.SetPaused(pause);
+        UpdateHostRevealForRuntime();
     } else if (!slotActions.empty()) {
         independentHost_.ApplyPerMonitorPerformance(slotActions);
     }
@@ -1004,12 +1004,24 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
         RefreshSettings();
         return 0;
     case WM_TIMER:
+        if (wParam == kHostFadeTimer) {
+            if (!hostFade_.Tick(host_)) KillTimer(control_, kHostFadeTimer);
+            return 0;
+        }
         if (wParam == kTopologyDebounceTimer) {
             KillTimer(control_, kTopologyDebounceTimer);
             HandleTopologyChanged();
             return 0;
         }
         if (wParam == kRenderTimer) {
+            if (pendingVideoHostReveal_ && config_.enabled && !performanceStopped_) {
+                const bool ready = IsIndependent() ? independentHost_.AnySlotReady() : videoSet_.AnyFrameReady();
+                const bool timedOut = (GetTickCount64() - videoRevealStartMs_) >= whaledesk::wallpaper::reveal::kVideoRevealFallbackMs;
+                if (ready || timedOut) {
+                    pendingVideoHostReveal_ = false;
+                    BeginHostFadeIn();
+                }
+            }
             if (!safeModeActive_ && !bootConfirmedHealthy_ && bootCheckStartMs_ != 0 &&
                 (GetTickCount64() - bootCheckStartMs_) >= whaledesk::wallpaper::safe_mode::kHealthyBootThresholdMs) {
                 whaledesk::wallpaper::safe_mode::MarkBootHealthy();
@@ -1068,6 +1080,7 @@ LRESULT WallpaperApp::HandleControl(UINT message, WPARAM wParam, LPARAM lParam) 
             displayDeviceNotify_ = nullptr;
         }
         WTSUnRegisterSessionNotification(control_);
+        KillTimer(control_, kHostFadeTimer);
         KillTimer(control_, kTopologyDebounceTimer);
         KillTimer(control_, kRenderTimer);
         control_ = nullptr;
@@ -1122,6 +1135,7 @@ void WallpaperApp::HandleTopologyChanged() {
 
 void WallpaperApp::ResetGraphics() {
     imageBitmap_.Reset();
+    for (auto& slot : coverSlots_) slot.bitmap.Reset();
     brush_.Reset();
     renderTarget_.Reset();
 }
@@ -1203,32 +1217,147 @@ void WallpaperApp::EnsureRenderTarget() {
     LoadImage();
 }
 
+ComPtr<ID2D1Bitmap> WallpaperApp::DecodeBitmapFromPath(const std::wstring& path) {
+    if (!renderTarget_ || !wicFactory_ || path.empty()) return nullptr;
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(wicFactory_->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                      WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return nullptr;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return nullptr;
+    ComPtr<IWICFormatConverter> converter;
+    if (FAILED(wicFactory_->CreateFormatConverter(converter.GetAddressOf()))) return nullptr;
+    if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+                                     nullptr, 0.0, WICBitmapPaletteTypeMedianCut))) return nullptr;
+    ComPtr<ID2D1Bitmap> bitmap;
+    if (FAILED(renderTarget_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, bitmap.GetAddressOf()))) return nullptr;
+    return bitmap;
+}
+
+void WallpaperApp::LoadCoverOverlays() {
+    coverSlots_.clear();
+    allWebMonitorsHaveCover_ = false;
+    if (!config_.enabled) return;
+
+    auto resolveCover = [&](const std::wstring& wallpaperId, const fs::path& source) -> fs::path {
+        if (!wallpaperId.empty()) {
+            if (const auto item = library_.Find(wallpaperId)) {
+                const fs::path fromItem = whaledesk::desktop_compat::ResolveCoverImageForItem(*item);
+                if (!fromItem.empty()) return fromItem;
+            }
+        }
+        return whaledesk::wallpaper::reveal::ResolveCoverImageForSource(source);
+    };
+
+    if (IsIndependent()) {
+        const auto resolved = whaledesk::wallpaper::ResolveIndependentWallpapers(
+            topology_, assignments_, library_, GlobalFallbackDescriptor());
+        std::size_t webCount = 0;
+        std::size_t webCovered = 0;
+        for (const auto& item : resolved) {
+            if (item.kind != whaledesk::wallpaper::ResolvedWallpaperKind::Web &&
+                item.kind != whaledesk::wallpaper::ResolvedWallpaperKind::Video) {
+                continue;
+            }
+            if (item.kind == whaledesk::wallpaper::ResolvedWallpaperKind::Web) ++webCount;
+            const fs::path cover = resolveCover(item.wallpaperId, item.source);
+            if (cover.empty()) continue;
+            if (item.kind == whaledesk::wallpaper::ResolvedWallpaperKind::Web) ++webCovered;
+            coverSlots_.push_back(CoverSlot{item.region, cover.wstring(), nullptr});
+        }
+        allWebMonitorsHaveCover_ = (webCount > 0 && webCovered == webCount);
+    } else if (config_.scene == L"web" || config_.scene == L"video") {
+        const std::wstring source = config_.scene == L"web" ? config_.image : config_.video;
+        const auto currentId = CurrentWallpaperId();
+        const fs::path cover = resolveCover(currentId.value_or(L""), fs::path(source));
+        if (!cover.empty()) {
+            auto regions = whaledesk::wallpaper::DrawRegionsInHost(
+                topology_, whaledesk::wallpaper::ParseLayoutMode(config_.layout));
+            if (regions.empty()) {
+                RECT rc{};
+                if (host_ && GetClientRect(host_, &rc) && rc.right > rc.left && rc.bottom > rc.top) {
+                    regions.push_back(rc);
+                }
+            }
+            for (const RECT& region : regions) {
+                coverSlots_.push_back(CoverSlot{region, cover.wstring(), nullptr});
+            }
+        }
+        if (config_.scene == L"web") {
+            allWebMonitorsHaveCover_ = !coverSlots_.empty();
+        }
+    }
+
+    if (coverSlots_.empty()) return;
+    EnsureRenderTarget();
+    if (!renderTarget_) return;
+    std::vector<std::pair<std::wstring, ComPtr<ID2D1Bitmap>>> decodedCache;
+    for (auto& slot : coverSlots_) {
+        auto found = std::find_if(decodedCache.begin(), decodedCache.end(), [&](const auto& entry) {
+            return _wcsicmp(entry.first.c_str(), slot.coverPath.c_str()) == 0;
+        });
+        if (found != decodedCache.end()) {
+            slot.bitmap = found->second;
+            continue;
+        }
+        ComPtr<ID2D1Bitmap> bmp = DecodeBitmapFromPath(slot.coverPath);
+        if (bmp) {
+            decodedCache.emplace_back(slot.coverPath, bmp);
+            slot.bitmap = std::move(bmp);
+        }
+    }
+}
+
 void WallpaperApp::LoadImage() {
     imageBitmap_.Reset();
-    if (!renderTarget_ || config_.image.empty() || IsIndependent()) return;
-    ComPtr<IWICBitmapDecoder> decoder;
-    if (FAILED(wicFactory_->CreateDecoderFromFilename(config_.image.c_str(), nullptr, GENERIC_READ,
-                                                      WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return;
-    ComPtr<IWICFormatConverter> converter;
-    if (FAILED(wicFactory_->CreateFormatConverter(converter.GetAddressOf()))) return;
-    if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
-                                     nullptr, 0.0, WICBitmapPaletteTypeMedianCut))) return;
-    renderTarget_->CreateBitmapFromWicBitmap(converter.Get(), nullptr, imageBitmap_.GetAddressOf());
+    if (!renderTarget_ || config_.image.empty() || IsIndependent() || config_.scene == L"web") return;
+    imageBitmap_ = DecodeBitmapFromPath(config_.image);
 }
 
 void WallpaperApp::Draw() {
+    auto drawCovers = [&]() {
+        EnsureRenderTarget();
+        if (!renderTarget_ || !brush_) return;
+        for (auto& slot : coverSlots_) {
+            if (!slot.bitmap && !slot.coverPath.empty()) {
+                slot.bitmap = DecodeBitmapFromPath(slot.coverPath);
+            }
+        }
+        renderTarget_->BeginDraw();
+        renderTarget_->SetTransform(D2D1::Matrix3x2F::Identity());
+        renderTarget_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f));
+        for (const auto& slot : coverSlots_) {
+            if (!slot.bitmap) continue;
+            if (slot.region.right <= slot.region.left || slot.region.bottom <= slot.region.top) continue;
+            const D2D1_RECT_F clip = D2D1::RectF(
+                static_cast<float>(slot.region.left), static_cast<float>(slot.region.top),
+                static_cast<float>(slot.region.right), static_cast<float>(slot.region.bottom));
+            renderTarget_->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            renderTarget_->SetTransform(D2D1::Matrix3x2F::Translation(
+                static_cast<float>(slot.region.left), static_cast<float>(slot.region.top)));
+            const D2D1_SIZE_F size = D2D1::SizeF(
+                static_cast<float>(slot.region.right - slot.region.left),
+                static_cast<float>(slot.region.bottom - slot.region.top));
+            DrawBitmapScaled(slot.bitmap.Get(), size);
+            renderTarget_->SetTransform(D2D1::Matrix3x2F::Identity());
+            renderTarget_->PopAxisAlignedClip();
+        }
+        const HRESULT hr = renderTarget_->EndDraw();
+        if (hr == D2DERR_RECREATE_TARGET) ResetGraphics();
+    };
+
     if (IsIndependent() || config_.scene == L"web") {
-        if (renderTarget_ && config_.enabled && !performanceStopped_) {
-            renderTarget_->BeginDraw();
-            renderTarget_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f));
-            const HRESULT hr = renderTarget_->EndDraw();
-            if (hr == D2DERR_RECREATE_TARGET) ResetGraphics();
+        if (!coverSlots_.empty() && config_.enabled && !performanceStopped_) {
+            drawCovers();
         }
         return;
     }
-    if (config_.scene == L"video" && videoSet_.Active()) return;
+    if (config_.scene == L"video") {
+        if (!coverSlots_.empty() && config_.enabled && !performanceStopped_) {
+            drawCovers();
+            return;
+        }
+        if (videoSet_.Active()) return;
+    }
     EnsureRenderTarget();
     if (!renderTarget_ || !brush_ || !config_.enabled || performanceStopped_) return;
 
@@ -1264,9 +1393,10 @@ void WallpaperApp::FillRegionBackground(const D2D1_SIZE_F& size, const D2D1_COLO
     renderTarget_->FillRectangle(D2D1::RectF(0.0f, 0.0f, size.width, size.height), brush_.Get());
 }
 
-void WallpaperApp::DrawImage(const D2D1_SIZE_F& target) {
+void WallpaperApp::DrawBitmapScaled(ID2D1Bitmap* bitmap, const D2D1_SIZE_F& target) {
+    if (!bitmap) return;
     FillRegionBackground(target, D2D1::ColorF(0.0f, 0.0f, 0.0f));
-    const auto sourceSize = imageBitmap_->GetSize();
+    const auto sourceSize = bitmap->GetSize();
     const auto placement = whaledesk::wallpaper::ComputePlacement(
         sourceSize.width, sourceSize.height, target.width, target.height,
         whaledesk::wallpaper::ParseScaleMode(config_.scale), config_.focalX, config_.focalY);
@@ -1279,17 +1409,77 @@ void WallpaperApp::DrawImage(const D2D1_SIZE_F& target) {
         int draws = 0;
         for (float y = 0.0f; y < target.height && draws < kMaxTileDraws; y += tileHeight) {
             for (float x = 0.0f; x < target.width && draws < kMaxTileDraws; x += tileWidth) {
-                renderTarget_->DrawBitmap(imageBitmap_.Get(), D2D1::RectF(x, y, x + tileWidth, y + tileHeight),
+                renderTarget_->DrawBitmap(bitmap, D2D1::RectF(x, y, x + tileWidth, y + tileHeight),
                                            1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
                 ++draws;
             }
         }
         return;
     }
-    renderTarget_->DrawBitmap(imageBitmap_.Get(),
+    renderTarget_->DrawBitmap(bitmap,
         D2D1::RectF(placement.destination.left, placement.destination.top,
                     placement.destination.right, placement.destination.bottom),
         1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
+}
+
+void WallpaperApp::DrawImage(const D2D1_SIZE_F& target) {
+    DrawBitmapScaled(imageBitmap_.Get(), target);
+}
+
+void WallpaperApp::ResetHostHidden() {
+    pendingVideoHostReveal_ = false;
+    if (control_ && IsWindow(control_)) KillTimer(control_, kHostFadeTimer);
+    hostFade_.ResetHidden(host_);
+}
+
+void WallpaperApp::BeginHostFadeIn() {
+    if (!host_ || !IsWindow(host_)) return;
+    if (hostFade_.IsOpaque()) return;
+    hostFade_.BeginReveal(host_);
+    if (!hostFade_.complete && control_ && IsWindow(control_)) {
+        SetTimer(control_, kHostFadeTimer, whaledesk::wallpaper::reveal::kFadeTickMs, nullptr);
+    }
+}
+
+void WallpaperApp::UpdateHostRevealForRuntime() {
+    if (!config_.enabled || !mountOk_ || performanceStopped_) {
+        ResetHostHidden();
+        return;
+    }
+    ShowWindow(host_, SW_SHOWNOACTIVATE);
+    if (config_.scene == L"web" || (IsIndependent() && independentHost_.WebOnly())) {
+        if (allWebMonitorsHaveCover_ && !coverSlots_.empty()) {
+            Draw();
+            BeginHostFadeIn();
+        } else {
+            ResetHostHidden();
+        }
+        return;
+    }
+    if (config_.scene == L"video") {
+        if (!coverSlots_.empty()) {
+            Draw();
+            BeginHostFadeIn();
+        } else if (videoSet_.AnyFrameReady()) {
+            BeginHostFadeIn();
+        } else if (!hostFade_.IsOpaque()) {
+            pendingVideoHostReveal_ = true;
+            videoRevealStartMs_ = GetTickCount64();
+        }
+        return;
+    }
+    if (IsIndependent()) {
+        if (!coverSlots_.empty()) Draw();
+        if (independentHost_.AnySlotReady() || !coverSlots_.empty()) {
+            BeginHostFadeIn();
+        } else if (!hostFade_.IsOpaque()) {
+            pendingVideoHostReveal_ = true;
+            videoRevealStartMs_ = GetTickCount64();
+        }
+        return;
+    }
+    Draw();
+    BeginHostFadeIn();
 }
 
 void WallpaperApp::DrawWhaleCloud(const D2D1_SIZE_F& size) {
@@ -1336,14 +1526,12 @@ bool WallpaperApp::ApplyConfig(const Config& next, bool persist) {
     if (renderTarget_ && !IsIndependent() && config_.scene != L"web") LoadImage();
     if (config_.enabled && mounted) {
         RebuildRuntime();
-        ShowWindow(host_, SW_SHOWNOACTIVATE);
-        if (config_.scene != L"web" && !IsIndependent()) {
-            InvalidateRect(host_, nullptr, FALSE);
-            UpdateWindow(host_);
-        }
+        UpdateHostRevealForRuntime();
     } else if (!config_.enabled) {
+        ResetHostHidden();
         ShowWindow(host_, SW_HIDE);
     }
+    whaledesk::wallpaper::NotifyWebWallpaperRuntimeWake();
     SetRenderTimerFps(config_.fpsCap);
     libraryWindow_.SetTargets(LibraryTargets());
     automationWindow_.Refresh();
