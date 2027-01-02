@@ -17,6 +17,11 @@ WhaleDesK 所有显著变更均记录于此文件。
 
 > 当前内容以 `main` 为准。RC 版本号尚未提升;最终 version bump 只在 Issue #60 的真机验收、参考机性能基线和同一 SHA 发布链验证完成后执行。
 
+### 2027-01-02 · Phase 3 UTF-8 收口与 Release PE 加固（`ea15f19a`）
+
+- **Refactored**：新增 `src/include/whaledesk/WhaleUtf8.h` 收口 `RuntimeLogger.h`、`main.cpp`、`GozSearch.cpp`、`WhaleIndexCli.cpp`、`WhaleIndexDaemon.cpp`、`WallpaperLibrary.cpp`、`WhaleContentPackageManager.cpp` 与 `WallpaperControlCenterWebUi.cpp` 共 8 处重复 UTF-8 编解码实现。
+- **Security / Hardening**：`src/CMakeLists.txt` 为 4 个发行 EXE 的 Release 链接启用 `/DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA`，并对 x64 启用 `/CETCOMPAT`；新增 `tests/phase3-arch-and-hardening.mjs`。
+
 ### 2027-01-02 · Phase 2 稳定性、关于与诊断、双语及工坊前置解耦（`5d0ecac4`）
 
 - **Fixed (`OPT-09`)**：`SearchWindow.cpp` 在 `ResizeBuffers` 前解除 D2D target 并执行 D3D11 immediate context `ClearState`/`Flush`，在 `PresentLayerSurface`/`ResizeRenderTarget` 遇到 `DXGI_ERROR_DEVICE_REMOVED`/`DXGI_ERROR_DEVICE_RESET`/`DXGI_ERROR_INVALID_CALL` 时释放表面并触发重绘重建。

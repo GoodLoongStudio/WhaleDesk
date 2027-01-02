@@ -21,6 +21,17 @@
 
 ---
 
+## Phase 3：UTF-8 编解码收口与 Release PE 安全加固 — 2027-01-02
+
+- **类型**：Improved / Changed。界面：Search / Desktop / Packaging。
+- **用户可感知变化**：
+  - **二进制安全加固**：4 个发行 EXE（`WhaleDesK.exe`、`WhaleDesKWallpaper.exe`、`WhaleDesKIndex.exe`、`WhaleDesKIndexd.exe`）的 Release 链接阶段启用 ASLR/DEP/高熵地址空间（`/DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA`），x64 额外启用硬件影子栈兼容 `/CETCOMPAT`。
+  - **内部编解码统一**：新增统一头 `WhaleUtf8.h` 收口 8 处重复的 `WideToUtf8`/`Utf8ToWide` 实现，降低后续维护与乱码差异风险。
+- **验证级别**：本机路径契约、Node 契约、括号平衡与文档引用检查通过；待 CI 构建与真机 PE 头校验。
+- **对应提交**：`ea15f19a`。
+
+---
+
 ## Phase 2：DXGI 稳定恢复、关于与脱敏诊断包、双语界面及创意工坊外部挂载 — 2027-01-02
 
 - **类型**：Added / Improved / Fixed。界面：Search / Settings / Desktop。
@@ -29,7 +40,7 @@
   - **控制中心「关于与诊断」页签**：集中展示版本号、架构、崩溃转储数量、外部挂载目录数及隐私政策/开源许可/GitHub Issues 入口；支持**一键导出脱敏诊断包 (.zip)**（自动脱敏 API Key / Bearer Token，不包含原始 `.dmp` 二进制）。
   - **中英文双语与无障碍基础**：侧栏新增 `中文 / EN` 一键切换并记住偏好，导航栏补齐 `tablist`/`tab`/`aria-selected` 语义。
   - **外部内容 / Steam 创意工坊前置挂载**：支持通过 `content-mounts.ini` 或 `WHALEDESK_EXTERNAL_CONTENT_DIRS` 以只读方式挂载外部 `.wdwall`/`.wdwidget` 目录（兼容平铺与 `<publishedFileId>` 结构），清单可选支持 `tags`/`contentRating`/`workshopId`，卡片展示 `Workshop` 徽章并保护外部文件不被误删。
-- **验证级别**：本机路径契约、Node 契约与括号平衡检查通过；待 CI 构建与真机确认。
+- **验证级别**：CI 8/8 全绿 + Windows 真机实测通过（安装包 34.16 MB、`UI/index.html` 与 `UI/app.js` 新入口齐全、4 EXE 均为 `0.1.3.0`/`GoodLoongStudio`、0 新增错误与 `ResizeBuffers` 失败、WebView2 稳定 34.84 MB、0 崩溃转储）。
 - **对应提交**：`5d0ecac4`。
 
 ---
