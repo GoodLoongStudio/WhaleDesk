@@ -5,6 +5,7 @@
 #include "whaledesk/WindowPlacementStore.h"
 #include "whaledesk/StoreDemoExperience.h"
 #include "whaledesk/GeneratedDesktopPreview.h"
+#include "whaledesk/SettingsCenterWindow.h"
 #include "ConversationPanelCompileCompat.h"
 #include <commctrl.h>
 #include <commdlg.h>

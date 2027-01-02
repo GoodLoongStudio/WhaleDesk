@@ -746,11 +746,21 @@ bool ExportDiagnosticsZip(
     return true;
 }
 
-std::wstring StripNewlines(std::wstring value) {
+std::wstring SanitizeApiKey(std::wstring value) {
     value.erase(std::remove_if(value.begin(), value.end(), [](wchar_t ch) {
         return ch == L'\r' || ch == L'\n';
     }), value.end());
-    return settings_detail::Trim(std::move(value));
+    value = settings_detail::Trim(std::move(value));
+    if (value.size() >= 7) {
+        std::wstring prefix = value.substr(0, 7);
+        std::transform(prefix.begin(), prefix.end(), prefix.begin(), [](wchar_t ch) {
+            return static_cast<wchar_t>(std::towlower(ch));
+        });
+        if (prefix == L"bearer ") {
+            value = settings_detail::Trim(value.substr(7));
+        }
+    }
+    return value;
 }
 
 bool IsLocalApiHint(std::wstring_view url, std::wstring_view serviceType) {
@@ -1487,7 +1497,7 @@ struct WallpaperControlCenterWebUi::Impl {
             if (api_url::UrlCarriesSecret(profile.baseUrl)) { replyErr(L"Base URL 里含疑似密钥参数；Key 请填到 API Key 字段。"); return; }
             if (api_url::UrlCarriesSecret(profile.imageBaseUrl)) { replyErr(L"Image Base URL 里含疑似密钥参数；请填到 Image API Key 字段。"); return; }
 
-            const std::wstring rawKey = StripNewlines(msg.GetString(L"apiKey"));
+            const std::wstring rawKey = SanitizeApiKey(msg.GetString(L"apiKey"));
             std::wstring effectiveKey = rawKey == kStoredKeyMask ? store.Key(profile) : rawKey;
             if (profile.NeedsKey() && effectiveKey.empty()) { replyErr(L"请输入 API Key。"); return; }
             if (!effectiveKey.empty() && !settings_detail::HeaderSafeSecret(effectiveKey)) {
@@ -1503,7 +1513,7 @@ struct WallpaperControlCenterWebUi::Impl {
                 store.SaveKey(profile, L"");
             }
 
-            const std::wstring rawImgKey = StripNewlines(msg.GetString(L"imageApiKey"));
+            const std::wstring rawImgKey = SanitizeApiKey(msg.GetString(L"imageApiKey"));
             if (!rawImgKey.empty() && rawImgKey != kStoredKeyMask) {
                 if (!settings_detail::HeaderSafeSecret(rawImgKey) || !store.SaveImageKey(profile, rawImgKey)) {
                     replyErr(L"Image API Key 保存失败或包含非法字符。");
@@ -1556,7 +1566,7 @@ struct WallpaperControlCenterWebUi::Impl {
             const std::wstring profileId = msg.GetString(L"id");
             const std::wstring serviceType = settings_detail::Trim(msg.GetString(L"serviceType", L"OpenAI Compatible"));
             const std::wstring baseUrl = NormalizeApiBaseUrl(msg.GetString(L"baseUrl"), serviceType);
-            const std::wstring rawKey = StripNewlines(msg.GetString(L"apiKey"));
+            const std::wstring rawKey = SanitizeApiKey(msg.GetString(L"apiKey"));
             const auto token = alive;
             const HWND targetHwnd = host;
             std::thread([token, targetHwnd, id, isTest, profileId, serviceType, baseUrl, rawKey]() {

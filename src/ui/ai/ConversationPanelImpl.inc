@@ -2025,6 +2025,7 @@ void ShowConversationApiProfileMenu(ConversationState& state) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
 
+    constexpr UINT kApiMenuManage = 0xA0FF;
     constexpr UINT kApiMenuBase = 0xA100;
     if (state.apiProfiles.empty()) {
         AppendMenuW(menu, MF_STRING | MF_GRAYED, kApiMenuBase, L"未配置 API");
@@ -2039,6 +2040,8 @@ void ShowConversationApiProfileMenu(ConversationState& state) {
             AppendMenuW(menu, flags, kApiMenuBase + static_cast<UINT>(i), label.c_str());
         }
     }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kApiMenuManage, L"＋ 管理 / 新增 API 配置…");
 
     POINT anchor{state.apiProfileRect.left, state.apiProfileRect.bottom + Px(state, 4)};
     ClientToScreen(state.window, &anchor);
@@ -2048,7 +2051,9 @@ void ShowConversationApiProfileMenu(ConversationState& state) {
         anchor.x, anchor.y, 0, state.window, nullptr);
     DestroyMenu(menu);
 
-    if (command >= kApiMenuBase) {
+    if (command == kApiMenuManage && state.agent) {
+        ShowSettingsCenterWindow(state.instance, state.window, *state.agent, wallpaper::ControlCenterTab::Ai);
+    } else if (command >= kApiMenuBase) {
         const std::size_t index = static_cast<std::size_t>(command - kApiMenuBase);
         if (index < state.apiProfiles.size()) {
             SendMessageW(state.apiProfileCombo, CB_SETCURSEL, static_cast<WPARAM>(index), 0);
@@ -2252,6 +2257,7 @@ void ShowMoreMenu(ConversationState& state) {
     AppendMenuW(menu, MF_STRING, 6, L"恢复默认头像");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (state.advancedMode) AppendMenuW(menu, MF_STRING, 3, L"运行状态");
+    AppendMenuW(menu, MF_STRING, 9, L"AI 模型与接口设置…");
     AppendMenuW(menu, MF_STRING | (state.advancedMode ? MF_CHECKED : 0), 7, L"高级模式");
     POINT point{state.moreRect.left, state.moreRect.bottom};
     ClientToScreen(state.window, &point);
@@ -2282,6 +2288,8 @@ void ShowMoreMenu(ConversationState& state) {
             : L"已切换为简单模式：隐藏技术选项并关闭命令行/直接文件改写，只保留常用安全操作。");
     } else if (command == 8) {
         ToggleConversationSearch(state);
+    } else if (command == 9 && state.agent) {
+        ShowSettingsCenterWindow(state.instance, state.window, *state.agent, wallpaper::ControlCenterTab::Ai);
     }
 }
 

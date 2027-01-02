@@ -1027,6 +1027,10 @@
     });
   }
 
+  function sanitizeApiKeyInput(val) {
+    return String(val || '').replace(/[\r\n]+/g, '').trim().replace(/^bearer\s+/i, '').trim();
+  }
+
   function updateAiKeyPlaceholder() {
     const keyEl = $('aiApiKey');
     if (!keyEl) return;
@@ -1761,6 +1765,18 @@
       });
     });
     $('aiApiKey').addEventListener('input', () => $('aiApiKey').classList.remove('input-invalid'));
+    $('aiModel').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !$('aiSaveBtn').disabled) {
+        e.preventDefault();
+        $('aiSaveBtn').click();
+      }
+    });
+    $('aiFormCard').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !$('aiSaveBtn').disabled) {
+        e.preventDefault();
+        $('aiSaveBtn').click();
+      }
+    });
     $('aiRevealKeyBtn').addEventListener('click', async () => {
       const input = $('aiApiKey');
       if (input.type === 'text') {
@@ -1801,7 +1817,7 @@
           id: state.selectedAiId,
           serviceType: $('aiServiceType').value,
           baseUrl: $('aiBaseUrl').value.trim(),
-          apiKey: $('aiApiKey').value.trim(),
+          apiKey: sanitizeApiKeyInput($('aiApiKey').value),
         });
         state.aiProbedModels = res.models || [];
         renderAiModelChips();
@@ -1825,7 +1841,7 @@
           name: $('aiName').value.trim(),
           serviceType: $('aiServiceType').value,
           baseUrl: $('aiBaseUrl').value.trim(),
-          apiKey: $('aiApiKey').value.trim(),
+          apiKey: sanitizeApiKeyInput($('aiApiKey').value),
           model: $('aiModel').value.trim(),
         });
         if (res.models && res.models.length) {
@@ -1858,7 +1874,7 @@
       const name = $('aiName').value.trim();
       const serviceType = $('aiServiceType').value;
       const baseUrl = $('aiBaseUrl').value.trim();
-      const apiKey = $('aiApiKey').value.trim();
+      const apiKey = sanitizeApiKeyInput($('aiApiKey').value);
       const model = $('aiModel').value.trim();
       const needsKey = !isLocalAiEndpoint(baseUrl, serviceType);
       const failField = (fieldId, msg) => {
@@ -1891,7 +1907,7 @@
           model,
           imageBaseUrl: $('aiImageBaseUrl').value.trim(),
           imageModel: $('aiImageModel').value.trim(),
-          imageApiKey: $('aiImageApiKey').value.trim(),
+          imageApiKey: sanitizeApiKeyInput($('aiImageApiKey').value),
         });
         const savedId = (res && res.id) || targetId;
         state.aiProfiles = state.aiProfiles.filter((p) => p.id !== targetId && p.id !== savedId);

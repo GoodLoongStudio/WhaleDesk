@@ -28,13 +28,26 @@ assert.ok(runtimeProfile.includes('ollama') && runtimeProfile.includes('0.0.0.0'
 const webUi = read('src/ui/wallpaper/WallpaperControlCenterWebUi.cpp');
 for (const token of [
   'NormalizeApiBaseUrl(',
-  'StripNewlines(',
+  'SanitizeApiKey(',
+  'bearer ',
   'if (action == L"setDefaultAiProfile")',
   'L"{\\"id\\":" + JsonEscapeString(profile.id)',
   'temp.serviceType = serviceType;',
   'HasHttpScheme(',
 ]) {
   assert.ok(webUi.includes(token), `WallpaperControlCenterWebUi.cpp missing: ${token}`);
+}
+
+// 3b. AI chat panel must expose direct shortcuts to add/manage API profiles.
+const convCpp = read('src/ui/ai/ConversationPanel.cpp');
+const convInc = read('src/ui/ai/ConversationPanelImpl.inc');
+assert.ok(convCpp.includes('#include "whaledesk/SettingsCenterWindow.h"'), 'ConversationPanel.cpp must include SettingsCenterWindow.h');
+for (const token of [
+  'L"＋ 管理 / 新增 API 配置…"',
+  'L"AI 模型与接口设置…"',
+  'wallpaper::ControlCenterTab::Ai',
+]) {
+  assert.ok(convInc.includes(token), `ConversationPanelImpl.inc missing: ${token}`);
 }
 
 // 4. Frontend Add-API UX, presets, draft protection, set-default button, and error toasts.
@@ -52,6 +65,7 @@ for (const token of [
 }
 for (const token of [
   'AI_PROVIDER_PRESETS',
+  'function sanitizeApiKeyInput(',
   'function makeUniqueAiName(',
   'function startNewAiDraft(',
   'function applyAiPreset(',
