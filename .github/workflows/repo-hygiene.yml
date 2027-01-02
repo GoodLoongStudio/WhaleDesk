@@ -656,3 +656,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify native D3D11 GPU skeletal skinning for glTF/GLB/VRM meshes
+        shell: bash
+        run: |
+          out=$(node tests/native-gpu-skinning.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }

@@ -1188,6 +1188,7 @@ void TestScene3DMathAndMeshLoaders() {
     Check(IsSupportedMeshExtension(L"assets/SHIP.GLB"), ".GLB 合法");
     Check(IsSupportedMeshExtension(L"assets/hero.gltf"), ".gltf 合法");
     Check(IsSupportedMeshExtension(L"assets/model.fbx"), ".fbx 合法");
+    Check(IsSupportedMeshExtension(L"assets/avatar.vrm"), ".vrm 合法");
     Check(!IsSupportedMeshExtension(L"assets/bad.ply"), ".ply 拒绝");
 
     const Mat4RowMajor trs = Mat4TRS({2.0f, 3.0f, 4.0f}, {0.0f, 0.0f, 0.0f}, {2.0f, 2.0f, 2.0f});
@@ -1269,6 +1270,214 @@ void TestScene3DMathAndMeshLoaders() {
     CheckNear(EvaluateFogFactor(FogMode::Linear, 5.0, 15.0, 2.0), 0.0, 1e-6, "线性雾近距前 = 0");
     CheckNear(EvaluateFogFactor(FogMode::Linear, 5.0, 15.0, 20.0), 1.0, 1e-6, "线性雾远距后 = 1");
     Check(EvaluateFogFactor(FogMode::Exponential, 0.2, 0.0, 5.0) > 0.6, "指数雾随距离单调增强");
+
+    // Rigged 2-bone animated glTF 2.0 (.glb):
+    // - Two primitives merged into one LoadedMesh3D
+    // - Bone 0 (root node 1): translates (0,0,0) -> (2,0,0) over [0, 1]s
+    // - Bone 1 (child node 2, rest offset (1,0,0), invBind = T(-1,0,0)): rotates 0 -> +90° Z over [0, 1]s
+    // - Vertex A (2,0,0): 100% Bone 1 -> t=0: (2,0,0), t=1: (3,1,0)
+    // - Vertex B (2,0,0): 50% Bone 0 / 50% Bone 1 -> t=0: (2,0,0), t=1: (3.5,0.5,0)
+    // - Vertex C (0,0,0): 100% Bone 0 -> t=0: (0,0,0), t=1: (2,0,0)
+    auto buildGlb = [](const std::string& jsonIn, const std::vector<std::uint8_t>& binIn) {
+        std::string json = jsonIn;
+        while (json.size() % 4u != 0u) json.push_back(' ');
+        std::vector<std::uint8_t> bin = binIn;
+        while (bin.size() % 4u != 0u) bin.push_back(0u);
+        const std::uint32_t total = static_cast<std::uint32_t>(12u + 8u + json.size() + 8u + bin.size());
+        std::vector<std::uint8_t> out(total, 0u);
+        auto w32 = [&](std::size_t off, std::uint32_t v) { std::memcpy(out.data() + off, &v, 4u); };
+        w32(0, 0x46546C67u);
+        w32(4, 2u);
+        w32(8, total);
+        w32(12, static_cast<std::uint32_t>(json.size()));
+        w32(16, 0x4E4F534Au);
+        std::memcpy(out.data() + 20, json.data(), json.size());
+        const std::size_t boff = 20u + json.size();
+        w32(boff, static_cast<std::uint32_t>(bin.size()));
+        w32(boff + 4, 0x004E4942u);
+        std::memcpy(out.data() + boff + 8, bin.data(), bin.size());
+        return out;
+    };
+
+    std::vector<std::uint8_t> rigBin;
+    auto appendBytes = [&](const void* ptr, std::size_t n) -> std::size_t {
+        while (rigBin.size() % 4u != 0u) rigBin.push_back(0u);
+        const std::size_t off = rigBin.size();
+        rigBin.resize(off + n);
+        std::memcpy(rigBin.data() + off, ptr, n);
+        return off;
+    };
+    const float p0Pos[9] = {2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    const float p0Nrm[9] = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f};
+    const float p0Uv[6] = {0.0f, 0.0f, 0.5f, 0.0f, 1.0f, 1.0f};
+    const std::uint8_t p0Joints[12] = {1,0,0,0, 0,1,0,0, 0,0,0,0};
+    // Deliberately unnormalized weights (0.5/0.5 -> 1.0, 2.0/2.0 -> 0.5/0.5, 0/0 -> fallback Bone 0 = 1.0)
+    const float p0Weights[12] = {1.0f,0.0f,0.0f,0.0f, 2.0f,2.0f,0.0f,0.0f, 0.0f,0.0f,0.0f,0.0f};
+    const std::uint16_t p0Idx[3] = {0u, 1u, 2u};
+    const float p1Pos[9] = {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    const std::uint8_t p1Joints[12] = {1,0,0,0, 1,0,0,0, 1,0,0,0};
+    const float p1Weights[12] = {1.0f,0.0f,0.0f,0.0f, 1.0f,0.0f,0.0f,0.0f, 1.0f,0.0f,0.0f,0.0f};
+    const std::uint16_t p1Idx[3] = {0u, 1u, 2u};
+    const float ibm[32] = {
+        1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1,
+        1,0,0,0, 0,1,0,0, 0,0,1,0, -1,0,0,1
+    };
+    const float animTimes[2] = {0.0f, 1.0f};
+    const float bone0Trans[6] = {0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
+    constexpr float kHalfSqrt2 = 0.7071067811865475244f;
+    const float bone1Rot[8] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, kHalfSqrt2, kHalfSqrt2};
+
+    const std::size_t offP0Pos = appendBytes(p0Pos, sizeof(p0Pos));
+    const std::size_t offP0Nrm = appendBytes(p0Nrm, sizeof(p0Nrm));
+    const std::size_t offP0Uv = appendBytes(p0Uv, sizeof(p0Uv));
+    const std::size_t offP0Jnt = appendBytes(p0Joints, sizeof(p0Joints));
+    const std::size_t offP0Wgt = appendBytes(p0Weights, sizeof(p0Weights));
+    const std::size_t offP0Idx = appendBytes(p0Idx, sizeof(p0Idx));
+    const std::size_t offP1Pos = appendBytes(p1Pos, sizeof(p1Pos));
+    const std::size_t offP1Jnt = appendBytes(p1Joints, sizeof(p1Joints));
+    const std::size_t offP1Wgt = appendBytes(p1Weights, sizeof(p1Weights));
+    const std::size_t offP1Idx = appendBytes(p1Idx, sizeof(p1Idx));
+    const std::size_t offIbm = appendBytes(ibm, sizeof(ibm));
+    const std::size_t offTimes = appendBytes(animTimes, sizeof(animTimes));
+    const std::size_t offTrans = appendBytes(bone0Trans, sizeof(bone0Trans));
+    const std::size_t offRot = appendBytes(bone1Rot, sizeof(bone1Rot));
+
+    std::ostringstream rigJson;
+    rigJson << "{\"asset\":{\"version\":\"2.0\"},"
+            << "\"bufferViews\":["
+            << "{\"buffer\":0,\"byteOffset\":" << offP0Pos << ",\"byteLength\":" << sizeof(p0Pos) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offP0Nrm << ",\"byteLength\":" << sizeof(p0Nrm) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offP0Uv << ",\"byteLength\":" << sizeof(p0Uv) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offP0Jnt << ",\"byteLength\":" << sizeof(p0Joints) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offP0Wgt << ",\"byteLength\":" << sizeof(p0Weights) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offP0Idx << ",\"byteLength\":" << sizeof(p0Idx) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offP1Pos << ",\"byteLength\":" << sizeof(p1Pos) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offP1Jnt << ",\"byteLength\":" << sizeof(p1Joints) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offP1Wgt << ",\"byteLength\":" << sizeof(p1Weights) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offP1Idx << ",\"byteLength\":" << sizeof(p1Idx) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offIbm << ",\"byteLength\":" << sizeof(ibm) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offTimes << ",\"byteLength\":" << sizeof(animTimes) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offTrans << ",\"byteLength\":" << sizeof(bone0Trans) << "},"
+            << "{\"buffer\":0,\"byteOffset\":" << offRot << ",\"byteLength\":" << sizeof(bone1Rot) << "}],"
+            << "\"accessors\":["
+            << "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+            << "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+            << "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},"
+            << "{\"bufferView\":3,\"componentType\":5121,\"count\":3,\"type\":\"VEC4\"},"
+            << "{\"bufferView\":4,\"componentType\":5126,\"count\":3,\"type\":\"VEC4\"},"
+            << "{\"bufferView\":5,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"},"
+            << "{\"bufferView\":6,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+            << "{\"bufferView\":7,\"componentType\":5121,\"count\":3,\"type\":\"VEC4\"},"
+            << "{\"bufferView\":8,\"componentType\":5126,\"count\":3,\"type\":\"VEC4\"},"
+            << "{\"bufferView\":9,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"},"
+            << "{\"bufferView\":10,\"componentType\":5126,\"count\":2,\"type\":\"MAT4\"},"
+            << "{\"bufferView\":11,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"},"
+            << "{\"bufferView\":12,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"},"
+            << "{\"bufferView\":13,\"componentType\":5126,\"count\":2,\"type\":\"VEC4\"}],"
+            << "\"meshes\":[{\"primitives\":["
+            << "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2,\"JOINTS_0\":3,\"WEIGHTS_0\":4},\"indices\":5},"
+            << "{\"attributes\":{\"POSITION\":6,\"JOINTS_0\":7,\"WEIGHTS_0\":8},\"indices\":9}]}],"
+            << "\"nodes\":["
+            << "{\"name\":\"MeshNode\",\"mesh\":0,\"skin\":0},"
+            << "{\"name\":\"Bone0\",\"children\":[2]},"
+            << "{\"name\":\"Bone1\",\"translation\":[1,0,0]}],"
+            << "\"skins\":[{\"joints\":[1,2],\"inverseBindMatrices\":10}],"
+            << "\"animations\":[{\"name\":\"Swing\","
+            << "\"samplers\":["
+            << "{\"input\":11,\"output\":12,\"interpolation\":\"LINEAR\"},"
+            << "{\"input\":11,\"output\":13,\"interpolation\":\"LINEAR\"}],"
+            << "\"channels\":["
+            << "{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"translation\"}},"
+            << "{\"sampler\":1,\"target\":{\"node\":2,\"path\":\"rotation\"}}]}]}";
+
+    const auto rigGlb = buildGlb(rigJson.str(), rigBin);
+    LoadedMesh3D rigged;
+    Check(ParseGlbMesh(rigGlb.data(), rigGlb.size(), &rigged) && rigged.Valid(), "解析带骨骼动画的多 primitive GLB 成功");
+    Check(rigged.HasSkin() && rigged.skeleton.jointNodes.size() == 2u, "GLB 骨骼数量 = 2 且 hasSkin = true");
+    Check(rigged.vertices.size() == 6u && rigged.indices.size() == 6u, "GLB 多 primitive 合并 6 顶点 / 6 索引");
+    Check(rigged.vertices[0].joints[0] == 1u && std::fabs(rigged.vertices[0].weights[0] - 1.0f) < 1e-5f,
+          "顶点 0 绑定 Bone 1 权重 1.0");
+    CheckNear(rigged.vertices[1].weights[0], 0.5, 1e-5, "顶点 1 非归一权重自动归一化为 0.5/0.5");
+    CheckNear(rigged.vertices[2].weights[0], 1.0, 1e-5, "顶点 2 零权重回退 Bone 0 权重 1.0");
+    Check(FindGlbAnimationClipIndex(rigged.skeleton, "Swing") == 0, "按名查找 Swing 动画剪辑");
+
+    std::vector<Mat4RowMajor> pose0, poseHalf, pose1, poseLoop, poseClamp;
+    EvaluateGlbSkinMatrices(rigged.skeleton, 0.0f, 0, true, &pose0);
+    EvaluateGlbSkinMatrices(rigged.skeleton, 0.5f, 0, true, &poseHalf);
+    EvaluateGlbSkinMatrices(rigged.skeleton, 1.0f, 0, true, &pose1);
+    EvaluateGlbSkinMatrices(rigged.skeleton, 1.5f, 0, true, &poseLoop);
+    EvaluateGlbSkinMatrices(rigged.skeleton, 5.0f, 0, false, &poseClamp);
+    Check(pose0.size() == 2u && pose1.size() == 2u, "骨骼调色板输出 2 个矩阵");
+
+    const Float3 p0Bone1 = Mat4TransformPoint(pose0[1], {2.0f, 0.0f, 0.0f});
+    CheckNear(p0Bone1.x, 2.0, 1e-4, "t=0 绑定态 Bone 1 保持 (2,0,0)");
+    CheckNear(p0Bone1.y, 0.0, 1e-4, "t=0 绑定态 Bone 1 Y = 0");
+
+    const Float3 p1Bone1 = Mat4TransformPoint(pose1[1], {2.0f, 0.0f, 0.0f});
+    CheckNear(p1Bone1.x, 3.0, 1e-4, "t=1 Bone 1 绕 (1,0,0) 旋+90° 并平移(+2,0,0) => X=3");
+    CheckNear(p1Bone1.y, 1.0, 1e-4, "t=1 Bone 1 绕 (1,0,0) 旋+90° 并平移(+2,0,0) => Y=1");
+
+    std::vector<std::array<float, 16>> pose1Arr(2);
+    for (std::size_t i = 0; i < 2u; ++i) {
+        std::copy(std::begin(pose1[i].m), std::end(pose1[i].m), pose1Arr[i].begin());
+    }
+    BoneSkinInfluence blendInf{
+        {static_cast<std::uint16_t>(rigged.vertices[1].joints[0]),
+         static_cast<std::uint16_t>(rigged.vertices[1].joints[1]), 0, 0},
+        {rigged.vertices[1].weights[0], rigged.vertices[1].weights[1], 0.0f, 0.0f}};
+    const auto blendPos = EvaluateLinearBlendSkinning3D({2.0f, 0.0f, 0.0f}, blendInf, pose1Arr);
+    CheckNear(blendPos[0], 3.5, 1e-4, "t=1 50/50 混合蒙皮与 LBS 基准一致 X=3.5");
+    CheckNear(blendPos[1], 0.5, 1e-4, "t=1 50/50 混合蒙皮与 LBS 基准一致 Y=0.5");
+
+    const Float3 pHalf = Mat4TransformPoint(poseHalf[1], {2.0f, 0.0f, 0.0f});
+    CheckNear(pHalf.x, 1.0 + kHalfSqrt2 + 1.0, 1e-4, "t=0.5 SLERP 45° + T(1,0,0) X 正确");
+    CheckNear(pHalf.y, kHalfSqrt2, 1e-4, "t=0.5 SLERP 45° + T(1,0,0) Y 正确");
+
+    const Float3 pLoop = Mat4TransformPoint(poseLoop[1], {2.0f, 0.0f, 0.0f});
+    CheckNear(pLoop.x, pHalf.x, 1e-4, "loop=true 时 t=1.5 回绕等于 t=0.5");
+    const Float3 pClamp = Mat4TransformPoint(poseClamp[1], {2.0f, 0.0f, 0.0f});
+    CheckNear(pClamp.x, p1Bone1.x, 1e-4, "loop=false 时 t=5.0 夹紧等于 t=1.0");
+
+    // Second mini-GLB: UNSIGNED_SHORT JOINTS_0 + normalized UNSIGNED_BYTE WEIGHTS_0.
+    std::vector<std::uint8_t> shortBin;
+    auto appendShort = [&](const void* ptr, std::size_t n) -> std::size_t {
+        while (shortBin.size() % 4u != 0u) shortBin.push_back(0u);
+        const std::size_t off = shortBin.size();
+        shortBin.resize(off + n);
+        std::memcpy(shortBin.data() + off, ptr, n);
+        return off;
+    };
+    const float sPos[9] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    const std::uint16_t sJnt[12] = {0,1,0,0, 1,0,0,0, 0,0,0,0};
+    const std::uint8_t sWgt[12] = {128,127,0,0, 255,0,0,0, 255,0,0,0};
+    const std::uint8_t sIdx[3] = {0, 1, 2};
+    const std::size_t sOffPos = appendShort(sPos, sizeof(sPos));
+    const std::size_t sOffJnt = appendShort(sJnt, sizeof(sJnt));
+    const std::size_t sOffWgt = appendShort(sWgt, sizeof(sWgt));
+    const std::size_t sOffIdx = appendShort(sIdx, sizeof(sIdx));
+    std::ostringstream sJson;
+    sJson << "{\"asset\":{\"version\":\"2.0\"},"
+          << "\"bufferViews\":["
+          << "{\"buffer\":0,\"byteOffset\":" << sOffPos << ",\"byteLength\":" << sizeof(sPos) << "},"
+          << "{\"buffer\":0,\"byteOffset\":" << sOffJnt << ",\"byteLength\":" << sizeof(sJnt) << "},"
+          << "{\"buffer\":0,\"byteOffset\":" << sOffWgt << ",\"byteLength\":" << sizeof(sWgt) << "},"
+          << "{\"buffer\":0,\"byteOffset\":" << sOffIdx << ",\"byteLength\":" << sizeof(sIdx) << "}],"
+          << "\"accessors\":["
+          << "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+          << "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"VEC4\"},"
+          << "{\"bufferView\":2,\"componentType\":5121,\"count\":3,\"type\":\"VEC4\",\"normalized\":true},"
+          << "{\"bufferView\":3,\"componentType\":5121,\"count\":3,\"type\":\"SCALAR\"}],"
+          << "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2},\"indices\":3}]}],"
+          << "\"nodes\":[{\"mesh\":0,\"skin\":0},{\"name\":\"J0\"},{\"name\":\"J1\"}],"
+          << "\"skins\":[{\"joints\":[1,2]}]}";
+    const auto sGlb = buildGlb(sJson.str(), shortBin);
+    LoadedMesh3D sMesh;
+    Check(ParseGlbMesh(sGlb.data(), sGlb.size(), &sMesh) && sMesh.HasSkin(),
+          "解析 UNSIGNED_SHORT 骨骼索引与归一化 UBYTE 权重成功");
+    Check(sMesh.vertices[0].joints[1] == 1u && std::fabs(sMesh.vertices[0].weights[0] - (128.0f / 255.0f)) < 1e-3f,
+          "UNSIGNED_SHORT 索引与 UBYTE 权重数值正确");
+    Check(sMesh.vertices[1].joints[0] == 1u && std::fabs(sMesh.vertices[1].weights[0] - 1.0f) < 1e-4f,
+          "顶点 1 UBYTE 权重 255 归一为 1.0");
 }
 
 // ---------------------------------------------------------------------------

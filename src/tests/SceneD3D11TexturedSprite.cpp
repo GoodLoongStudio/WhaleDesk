@@ -1572,6 +1572,172 @@ int wmain() {
         Step(diffPixels > 20, "Puppet 动态顶点网格随时间产生可观测像素形变");
     }
 
+    // Phase 13: Native D3D11 GPU skeletal skinning for animated glTF 2.0 (.glb).
+    // A 2-bone rigged green quad sits on the left at t=0.0 and Bone 1 translates it +1.7 X
+    // to the right at t=1.0 on the GPU vertex shader (cbuffer WhaleMeshSkin3D : register(b2)).
+    Phase("验证 D3D11 原生 GPU 骨骼蒙皮动画(glTF/GLB/VRM)");
+    renderer.Reset();
+    std::vector<std::uint8_t> rigBin;
+    auto appendRig = [&](const void* ptr, std::size_t n) -> std::size_t {
+        while (rigBin.size() % 4u != 0u) rigBin.push_back(0u);
+        const std::size_t off = rigBin.size();
+        rigBin.resize(off + n);
+        std::memcpy(rigBin.data() + off, ptr, n);
+        return off;
+    };
+    const float quadPos[12] = {
+        -1.4f, -0.6f, 0.0f,
+        -0.3f, -0.6f, 0.0f,
+        -0.3f,  0.6f, 0.0f,
+        -1.4f,  0.6f, 0.0f,
+    };
+    const float quadNrm[12] = {
+        0.0f, 0.0f, -1.0f,
+        0.0f, 0.0f, -1.0f,
+        0.0f, 0.0f, -1.0f,
+        0.0f, 0.0f, -1.0f,
+    };
+    const std::uint8_t quadJnt[16] = {
+        1, 0, 0, 0,
+        1, 0, 0, 0,
+        1, 0, 0, 0,
+        1, 0, 0, 0,
+    };
+    const float quadWgt[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 0.0f,
+    };
+    const std::uint16_t quadIdx[6] = {0u, 1u, 2u, 0u, 2u, 3u};
+    const float rigIbm[32] = {
+        1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1,
+        1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1,
+    };
+    const float rigTimes[2] = {0.0f, 1.0f};
+    const float rigTrans[6] = {0.0f, 0.0f, 0.0f, 1.7f, 0.0f, 0.0f};
+
+    const std::size_t offPos = appendRig(quadPos, sizeof(quadPos));
+    const std::size_t offNrm = appendRig(quadNrm, sizeof(quadNrm));
+    const std::size_t offJnt = appendRig(quadJnt, sizeof(quadJnt));
+    const std::size_t offWgt = appendRig(quadWgt, sizeof(quadWgt));
+    const std::size_t offIdx = appendRig(quadIdx, sizeof(quadIdx));
+    const std::size_t offIbm = appendRig(rigIbm, sizeof(rigIbm));
+    const std::size_t offTim = appendRig(rigTimes, sizeof(rigTimes));
+    const std::size_t offTrn = appendRig(rigTrans, sizeof(rigTrans));
+    while (rigBin.size() % 4u != 0u) rigBin.push_back(0u);
+
+    std::string rigJson =
+        std::string("{\"asset\":{\"version\":\"2.0\"},\"bufferViews\":[") +
+        "{\"buffer\":0,\"byteOffset\":" + std::to_string(offPos) + ",\"byteLength\":" + std::to_string(sizeof(quadPos)) + "}," +
+        "{\"buffer\":0,\"byteOffset\":" + std::to_string(offNrm) + ",\"byteLength\":" + std::to_string(sizeof(quadNrm)) + "}," +
+        "{\"buffer\":0,\"byteOffset\":" + std::to_string(offJnt) + ",\"byteLength\":" + std::to_string(sizeof(quadJnt)) + "}," +
+        "{\"buffer\":0,\"byteOffset\":" + std::to_string(offWgt) + ",\"byteLength\":" + std::to_string(sizeof(quadWgt)) + "}," +
+        "{\"buffer\":0,\"byteOffset\":" + std::to_string(offIdx) + ",\"byteLength\":" + std::to_string(sizeof(quadIdx)) + "}," +
+        "{\"buffer\":0,\"byteOffset\":" + std::to_string(offIbm) + ",\"byteLength\":" + std::to_string(sizeof(rigIbm)) + "}," +
+        "{\"buffer\":0,\"byteOffset\":" + std::to_string(offTim) + ",\"byteLength\":" + std::to_string(sizeof(rigTimes)) + "}," +
+        "{\"buffer\":0,\"byteOffset\":" + std::to_string(offTrn) + ",\"byteLength\":" + std::to_string(sizeof(rigTrans)) + "}]," +
+        "\"accessors\":[" +
+        "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"}," +
+        "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"}," +
+        "{\"bufferView\":2,\"componentType\":5121,\"count\":4,\"type\":\"VEC4\"}," +
+        "{\"bufferView\":3,\"componentType\":5126,\"count\":4,\"type\":\"VEC4\"}," +
+        "{\"bufferView\":4,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}," +
+        "{\"bufferView\":5,\"componentType\":5126,\"count\":2,\"type\":\"MAT4\"}," +
+        "{\"bufferView\":6,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"}," +
+        "{\"bufferView\":7,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}]," +
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"JOINTS_0\":2,\"WEIGHTS_0\":3},\"indices\":4}]}]," +
+        "\"nodes\":[{\"name\":\"Mesh\",\"mesh\":0,\"skin\":0},{\"name\":\"Bone0\",\"children\":[2]},{\"name\":\"Bone1\"}]," +
+        "\"skins\":[{\"joints\":[1,2],\"inverseBindMatrices\":5}]," +
+        "\"animations\":[{\"name\":\"Slide\",\"samplers\":[{\"input\":6,\"output\":7,\"interpolation\":\"LINEAR\"}]," +
+        "\"channels\":[{\"sampler\":0,\"target\":{\"node\":2,\"path\":\"translation\"}}]}]}";
+    while (rigJson.size() % 4u != 0u) rigJson.push_back(' ');
+
+    const std::uint32_t rigTotal = static_cast<std::uint32_t>(12u + 8u + rigJson.size() + 8u + rigBin.size());
+    std::vector<std::uint8_t> rigGlb(rigTotal, 0u);
+    auto writeRigU32 = [&](std::size_t off, std::uint32_t val) { std::memcpy(rigGlb.data() + off, &val, 4u); };
+    writeRigU32(0, 0x46546C67u);
+    writeRigU32(4, 2u);
+    writeRigU32(8, rigTotal);
+    writeRigU32(12, static_cast<std::uint32_t>(rigJson.size()));
+    writeRigU32(16, 0x4E4F534Au);
+    std::memcpy(rigGlb.data() + 20, rigJson.data(), rigJson.size());
+    const std::size_t rigBinOff = 20u + rigJson.size();
+    writeRigU32(rigBinOff, static_cast<std::uint32_t>(rigBin.size()));
+    writeRigU32(rigBinOff + 4, 0x004E4942u);
+    std::memcpy(rigGlb.data() + rigBinOff + 8, rigBin.data(), rigBin.size());
+
+    const bool wroteRigGlb = WriteTextFile(
+        root / L"assets" / L"rigged.glb",
+        std::string_view(reinterpret_cast<const char*>(rigGlb.data()), rigGlb.size()));
+    Step(wroteRigGlb, "写出带骨骼动画测试 rigged.glb 资产");
+
+    constexpr std::string_view riggedSceneJson = R"json({
+      "schema":1,"id":"scene://selftest-d3d11-gpu-skinning","kind":"wallpaper","profile":"wallpaper","spatial":"3d","rootNodeId":"node://root",
+      "nodes":[
+        {"id":"node://root","name":"Root","parentId":"","enabled":true,"components":[
+          {"id":"component://root/transform","kind":"transform","properties":[
+            {"name":"position","type":"vec2","default":[0.0,0.0]},
+            {"name":"scale","type":"vec2","default":[1.0,1.0]},
+            {"name":"rotation","type":"float","default":0.0},
+            {"name":"opacity","type":"float","default":1.0},
+            {"name":"cameraPosition","type":"vec3","default":[0.0,0.0,-3.5]},
+            {"name":"cameraTarget","type":"vec3","default":[0.0,0.0,0.0]},
+            {"name":"position3D","type":"vec3","default":[0.0,0.0,0.0]},
+            {"name":"rotation3D","type":"vec3","default":[0.0,0.0,0.0]},
+            {"name":"scale3D","type":"vec3","default":[1.0,1.0,1.0]},
+            {"name":"direction3D","type":"vec3","default":[0.0,0.0,1.0]}]},
+          {"id":"component://root/mesh","kind":"custom","properties":[
+            {"name":"meshAsset","type":"assetReference","default":"asset://mesh/rigged"},
+            {"name":"baseColor","type":"color","default":[0.2,0.95,0.45,1.0]},
+            {"name":"animationClip","type":"string","default":"Slide"},
+            {"name":"animationSpeed","type":"float","default":1.0},
+            {"name":"animationLoop","type":"bool","default":false}]}
+        ]}
+      ],
+      "assets":[{"id":"asset://mesh/rigged","type":"mesh","source":"assets/rigged.glb"}],
+      "shaders":[],"materials":[],
+      "lights":[
+        {"id":"light://front","type":"directional","nodeId":"node://root","color":[1.0,1.0,1.0,1.0],"intensity":1.1,"range":0.0}
+      ],
+      "fog":[
+        {"id":"fog://mist","mode":"linear","color":[0.05,0.12,0.45,1.0],"start":6.0,"end":24.0}
+      ],
+      "inputs":[{"id":"input://frame/time","type":"float","default":0.0}],
+      "bindings":[],"animations":[]
+    })json";
+
+    const bool wroteRigScene = wroteRigGlb && WriteTextFile(root / L"scene.json", riggedSceneJson);
+    error.clear();
+    const bool loadedRig = wroteRigScene && renderer.Load(root, window, &error);
+    if (!loadedRig && !error.empty()) std::printf("      GPU skinning Load 失败: %ls\n", error.c_str());
+    Step(loadedRig, "D3D11 成功加载 GPU 骨骼蒙皮 GLB 场景");
+
+    std::vector<unsigned char> rigFrame0, rigFrame1;
+    const bool rigDraw0 = loadedRig && renderer.Draw(0.0f, &error) &&
+        renderer.ReadBackPixels(&rigFrame0, &width, &height, &error);
+    const bool rigDraw1 = rigDraw0 && renderer.Draw(1.0f, &error) &&
+        renderer.ReadBackPixels(&rigFrame1, &width, &height, &error);
+    pump();
+    Step(rigDraw1 && rigFrame0.size() == rigFrame1.size() && !rigFrame0.empty(),
+         "D3D11 成功渲染并回读骨骼蒙皮 t=0.0 与 t=1.0 两帧");
+    if (rigDraw1 && width == kSurfaceSize && height == kSurfaceSize) {
+        auto pxFrom = [&](const std::vector<unsigned char>& buf, unsigned x, unsigned y) {
+            const std::size_t off = (static_cast<std::size_t>(y) * width + x) * 4u;
+            return std::tuple<unsigned, unsigned, unsigned, unsigned>(buf[off], buf[off + 1], buf[off + 2], buf[off + 3]);
+        };
+        const auto [l0B, l0G, l0R, l0A] = pxFrom(rigFrame0, 16, 32);
+        const auto [r0B, r0G, r0R, r0A] = pxFrom(rigFrame0, 48, 32);
+        const auto [l1B, l1G, l1R, l1A] = pxFrom(rigFrame1, 16, 32);
+        const auto [r1B, r1G, r1R, r1A] = pxFrom(rigFrame1, 48, 32);
+        std::printf("      skin t=0 left=(%u,%u,%u) right=(%u,%u,%u); t=1 left=(%u,%u,%u) right=(%u,%u,%u)\n",
+                    l0R, l0G, l0B, r0R, r0G, r0B, l1R, l1G, l1B, r1R, r1G, r1B);
+        Step(l0A == 0xFF && l0G > 160 && l0G > l0R + 60 && r0B > 90 && r0R < 30,
+             "t=0.0 左侧像素为绿色蒙皮网格、右侧为蓝色雾背景");
+        Step(l1A == 0xFF && l1B > 90 && l1R < 30 && r1G > 160 && r1G > r1R + 60,
+             "t=1.0 GPU 骨骼蒙皮将网格移至右侧：左侧变蓝雾、右侧变绿色");
+    }
+
     Phase("销毁渲染器(离开作用域)");
     Phase("释放 COM 对象(必须在 CoUninitialize 之前)");
     if (window) DestroyWindow(window);

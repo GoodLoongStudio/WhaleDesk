@@ -32,6 +32,7 @@
 #include "whaledesk/WhaleScene3DMath.h"
 #include "whaledesk/WhalePuppetMeshDeformer.h"
 #include "whaledesk/WhaleHdrAndSafetyPolicy.h"
+#include "whaledesk/WhaleUtf8.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -713,11 +714,19 @@ cbuffer WhaleMeshObject3D : register(b1)
     float4 WhaleMeshMaterialParams;
 };
 
+cbuffer WhaleMeshSkin3D : register(b2)
+{
+    row_major float4x4 WhaleSkinBones[256];
+    uint4 WhaleSkinParams;
+};
+
 struct Mesh3DVertexInput
 {
     float3 pos : POSITION;
     float3 normal : NORMAL;
     float2 uv : TEXCOORD0;
+    uint4 joints : BLENDINDICES0;
+    float4 weights : BLENDWEIGHT0;
 };
 
 struct Mesh3DVertexOutput
@@ -731,10 +740,35 @@ struct Mesh3DVertexOutput
 Mesh3DVertexOutput WhaleScene3DVertex(Mesh3DVertexInput input)
 {
     Mesh3DVertexOutput output;
-    float4 wp = mul(float4(input.pos, 1.0), WhaleMeshWorld);
+    float3 skinnedPos = input.pos;
+    float3 skinnedNormal = input.normal;
+    if (WhaleSkinParams.x != 0u && WhaleSkinParams.y > 0u)
+    {
+        uint maxBone = min(WhaleSkinParams.y, 256u) - 1u;
+        uint4 j = min(input.joints, uint4(maxBone, maxBone, maxBone, maxBone));
+        float4 w = max(input.weights, float4(0.0, 0.0, 0.0, 0.0));
+        float wSum = w.x + w.y + w.z + w.w;
+        if (wSum > 1e-6)
+        {
+            w /= wSum;
+            float4 pos4 = float4(input.pos, 1.0);
+            float4 nrm4 = float4(input.normal, 0.0);
+            skinnedPos =
+                (mul(pos4, WhaleSkinBones[j.x]) * w.x +
+                 mul(pos4, WhaleSkinBones[j.y]) * w.y +
+                 mul(pos4, WhaleSkinBones[j.z]) * w.z +
+                 mul(pos4, WhaleSkinBones[j.w]) * w.w).xyz;
+            skinnedNormal =
+                mul(nrm4, WhaleSkinBones[j.x]).xyz * w.x +
+                mul(nrm4, WhaleSkinBones[j.y]).xyz * w.y +
+                mul(nrm4, WhaleSkinBones[j.z]).xyz * w.z +
+                mul(nrm4, WhaleSkinBones[j.w]).xyz * w.w;
+        }
+    }
+    float4 wp = mul(float4(skinnedPos, 1.0), WhaleMeshWorld);
     output.position = mul(wp, WhaleViewProj);
     output.worldPos = wp.xyz;
-    float3 wn = mul(float4(input.normal, 0.0), WhaleMeshWorld).xyz;
+    float3 wn = mul(float4(skinnedNormal, 0.0), WhaleMeshWorld).xyz;
     output.worldNormal = normalize(wn + float3(0.0, 1e-5, 0.0));
     output.uv = input.uv;
     return output;
@@ -971,6 +1005,10 @@ struct WhaleSceneD3D11Renderer::Impl {
         Color4 baseColor{0.85, 0.88, 0.94, 1.0};
         float roughness{0.45f};
         float metallic{0.15f};
+        int animationClipIndex{0};
+        std::string animationClipName;
+        float animationSpeed{1.0f};
+        bool animationLoop{true};
     };
 
     HWND window{};
@@ -1014,6 +1052,9 @@ struct WhaleSceneD3D11Renderer::Impl {
     ComPtr<ID3D11Buffer> effectBuffer;
     ComPtr<ID3D11Buffer> scene3DBuffer;
     ComPtr<ID3D11Buffer> meshObject3DBuffer;
+    ComPtr<ID3D11Buffer> meshSkin3DBuffer;
+    GpuMeshSkin3DConstants meshSkin3DScratch{};
+    std::vector<Mat4RowMajor> skinPaletteScratch;
     ComPtr<ID3D11SamplerState> linearSampler;
     ComPtr<ID3D11RasterizerState> scissorRasterizerState;
     std::array<ComPtr<ID3D11BlendState>, kSpriteBlendModeCount> blendStates;
@@ -1303,6 +1344,7 @@ struct WhaleSceneD3D11Renderer::Impl {
         if (!CreateConstantBuffer(sizeof(SpriteEffectConstants), effectBuffer.GetAddressOf(), error)) return false;
         if (!CreateConstantBuffer(sizeof(GpuScene3DConstants), scene3DBuffer.GetAddressOf(), error)) return false;
         if (!CreateConstantBuffer(sizeof(GpuMeshObject3DConstants), meshObject3DBuffer.GetAddressOf(), error)) return false;
+        if (!CreateConstantBuffer(sizeof(GpuMeshSkin3DConstants), meshSkin3DBuffer.GetAddressOf(), error)) return false;
 
         D3D11_SAMPLER_DESC sampler{};
         sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -1509,9 +1551,9 @@ struct WhaleSceneD3D11Renderer::Impl {
                         return Error(error, L"Failed to parse Wavefront .obj mesh: " + assetId);
                     return true;
                 }
-                if (ext == L".glb") {
+                if (ext == L".glb" || ext == L".vrm") {
                     if (!ParseGlbMesh(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size(), out))
-                        return Error(error, L"Failed to parse glTF .glb mesh: " + assetId);
+                        return Error(error, L"Failed to parse glTF .glb/.vrm mesh: " + assetId);
                     return true;
                 }
                 *out = BuildPrimitiveCubeMesh(0.6f);
@@ -1554,6 +1596,22 @@ struct WhaleSceneD3D11Renderer::Impl {
                 if (const auto* p = FindComponentProperty(comp, L"metallic"))
                     metallic = static_cast<float>(std::clamp(ReadFloat(&p->defaultValue, 0.15), 0.0, 1.0));
 
+                int animationClipIndex = 0;
+                std::string animationClipName;
+                float animationSpeed = 1.0f;
+                bool animationLoop = true;
+                if (const auto* p = FindComponentProperty(comp, L"animationClip")) {
+                    if (const auto* s = std::get_if<std::wstring>(&p->defaultValue)) {
+                        animationClipName = whaledesk::utf8::WideToUtf8(*s);
+                    } else if (const auto* iv = std::get_if<std::int64_t>(&p->defaultValue)) {
+                        animationClipIndex = static_cast<int>(*iv);
+                    }
+                }
+                if (const auto* p = FindComponentProperty(comp, L"animationSpeed"))
+                    animationSpeed = static_cast<float>(std::clamp(ReadFloat(&p->defaultValue, 1.0), -4.0, 4.0));
+                if (const auto* p = FindComponentProperty(comp, L"animationLoop"))
+                    animationLoop = ReadBool(&p->defaultValue, true);
+
                 PreparedMesh3D entry;
                 entry.node = &node;
                 entry.component = &comp;
@@ -1563,6 +1621,10 @@ struct WhaleSceneD3D11Renderer::Impl {
                 entry.baseColor = baseColor;
                 entry.roughness = roughness;
                 entry.metallic = metallic;
+                entry.animationClipIndex = animationClipIndex;
+                entry.animationClipName = std::move(animationClipName);
+                entry.animationSpeed = animationSpeed;
+                entry.animationLoop = animationLoop;
                 if (!loadMeshData(meshAssetId, primitiveName, &entry.cpuMesh)) return false;
                 meshes3D.push_back(std::move(entry));
             }
@@ -1990,6 +2052,8 @@ struct WhaleSceneD3D11Renderer::Impl {
                 {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
                 {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
                 {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                {"BLENDINDICES", 0, DXGI_FORMAT_R32G32B32A32_UINT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                {"BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 48, D3D11_INPUT_PER_VERTEX_DATA, 0},
             };
             if (FAILED(device->CreateInputLayout(
                     meshLayout, static_cast<UINT>(std::size(meshLayout)),
@@ -2343,16 +2407,18 @@ struct WhaleSceneD3D11Renderer::Impl {
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(scene3DVertexShader.Get(), nullptr, 0);
         context->PSSetShader(scene3DPixelShader.Get(), nullptr, 0);
-        ID3D11Buffer* cbs[2]{scene3DBuffer.Get(), meshObject3DBuffer.Get()};
-        context->VSSetConstantBuffers(0, 2, cbs);
-        context->PSSetConstantBuffers(0, 2, cbs);
+        ID3D11Buffer* vsCbs[3]{scene3DBuffer.Get(), meshObject3DBuffer.Get(), meshSkin3DBuffer.Get()};
+        ID3D11Buffer* psCbs[2]{scene3DBuffer.Get(), meshObject3DBuffer.Get()};
+        context->VSSetConstantBuffers(0, 3, vsCbs);
+        context->PSSetConstantBuffers(0, 2, psCbs);
         ID3D11SamplerState* sampler = linearSampler.Get();
         context->PSSetSamplers(0, 1, &sampler);
 
+        bool skinDisabledUploaded = false;
         for (const auto& mesh : meshes3D) {
             if (!mesh.vertexBuffer || !mesh.indexBuffer || mesh.indexCount == 0) continue;
             Vec3 pos{0.0, 0.0, 0.0};
-            Vec3 rot{0.0, static_cast<double>(frame.time) * 25.0, 0.0};
+            Vec3 rot{0.0, mesh.cpuMesh.HasSkin() ? 0.0 : static_cast<double>(frame.time) * 25.0, 0.0};
             Vec3 scale{1.0, 1.0, 1.0};
             double opacity = 1.0;
             if (mesh.node) {
@@ -2379,6 +2445,35 @@ struct WhaleSceneD3D11Renderer::Impl {
             objCb.materialParams[2] = mesh.textureView ? 1.0f : 0.0f;
             objCb.materialParams[3] = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
             if (!Upload(meshObject3DBuffer.Get(), objCb, error)) return false;
+
+            if (mesh.cpuMesh.HasSkin()) {
+                const int clipIndex = !mesh.animationClipName.empty()
+                    ? FindGlbAnimationClipIndex(mesh.cpuMesh.skeleton, mesh.animationClipName)
+                    : mesh.animationClipIndex;
+                EvaluateGlbSkinMatrices(
+                    mesh.cpuMesh.skeleton,
+                    frame.time * mesh.animationSpeed,
+                    clipIndex,
+                    mesh.animationLoop,
+                    &skinPaletteScratch);
+                const std::size_t boneCount = std::min(skinPaletteScratch.size(), kMaxSkinBones3D);
+                for (std::size_t bi = 0; bi < boneCount; ++bi) {
+                    std::memcpy(meshSkin3DScratch.bones[bi], skinPaletteScratch[bi].m, sizeof(skinPaletteScratch[bi].m));
+                }
+                meshSkin3DScratch.skinParams[0] = boneCount > 0u ? 1u : 0u;
+                meshSkin3DScratch.skinParams[1] = static_cast<std::uint32_t>(boneCount);
+                meshSkin3DScratch.skinParams[2] = 0u;
+                meshSkin3DScratch.skinParams[3] = 0u;
+                if (!Upload(meshSkin3DBuffer.Get(), meshSkin3DScratch, error)) return false;
+                skinDisabledUploaded = false;
+            } else if (!skinDisabledUploaded) {
+                meshSkin3DScratch.skinParams[0] = 0u;
+                meshSkin3DScratch.skinParams[1] = 0u;
+                meshSkin3DScratch.skinParams[2] = 0u;
+                meshSkin3DScratch.skinParams[3] = 0u;
+                if (!Upload(meshSkin3DBuffer.Get(), meshSkin3DScratch, error)) return false;
+                skinDisabledUploaded = true;
+            }
 
             ID3D11ShaderResourceView* tex = mesh.textureView.Get();
             context->PSSetShaderResources(0, 1, &tex);
@@ -3077,6 +3172,8 @@ struct WhaleSceneD3D11Renderer::Impl {
         depthStencilView.Reset();
         depthStencilTexture.Reset();
         linearSampler.Reset();
+        meshSkin3DBuffer.Reset();
+        skinPaletteScratch.clear();
         meshObject3DBuffer.Reset();
         scene3DBuffer.Reset();
         postProcessBuffer.Reset();
