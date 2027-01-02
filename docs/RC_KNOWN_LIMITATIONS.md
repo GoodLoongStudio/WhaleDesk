@@ -20,7 +20,7 @@ The current D2D textured-sprite path does not support arbitrary non-white textur
 
 #### Resolution (2027-01-02) — zero-privilege Store-safe design (`73bbe25f`)
 
-Per the Microsoft Store + future Steam distribution decision, the MSIX manifest (`packaging/store/msix/AppxManifest.template.xml`) no longer declares `packagedServices`, `localSystemServices`, or `windows.service` — it requests only `runFullTrust`. Both Store/MSIX and Steam/non-elevated installs now fall back immediately (without waiting for an absent service) to the built-in zero-privilege user-space file search in `src/search/GozSearch.cpp` (Desktop, Documents, Downloads, Pictures, Videos, Music, and top-level Profile with a 60-second in-memory cache). The optional elevated `whaledesk-index` service (`GozSearch.cpp:248`) remains supported when installed by power-user/NSIS builds.
+Per the Microsoft Store + future Steam distribution decision, the MSIX manifest (`packaging/store/msix/AppxManifest.template.xml`) no longer declares `packagedServices`, `localSystemServices`, or `windows.service` — it requests only `runFullTrust`. Both Store/MSIX and Steam/non-elevated installs now fall back immediately (without waiting for an absent service) to the built-in zero-privilege user-space file search in `src/search/GozSearch.cpp` (Desktop, Documents, Downloads, Pictures, Videos, Music, and top-level Profile with a 60-second in-memory cache). The optional elevated `whaledesk-index` service (`OpenServiceW` at `GozSearch.cpp:248`) remains supported when installed by power-user/NSIS builds.
 
 Pending physical Windows verification: install the updated MSIX on a clean machine and run WACK + verify user-space file search results and `StartupTask` behavior.
 
