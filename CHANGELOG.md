@@ -17,6 +17,11 @@ WhaleDesK 所有显著变更均记录于此文件。
 
 > 当前内容以 `main` 为准。RC 版本号尚未提升;最终 version bump 只在 Issue #60 的真机验收、参考机性能基线和同一 SHA 发布链验证完成后执行。
 
+### 2027-01-02 · 4 步原生 Direct2D 首次启动引导向导（`8b0c52a2`）
+
+- **Added**：参考 Wallpaper Engine 新增 `src/include/whaledesk/FirstRunWizard.h` 与 `src/ui/onboarding/FirstRunWizard.cpp`（登记至 `WHALEDESK_APP_SOURCES`），覆盖语言切换、4 档壁纸画质/性能预设 + `SyncWindowsAccent`、开机自启 + 实时主题预览 + 音频策略、完成页系统托盘示意与控制中心跳转。
+- **Changed**：`NativeWindowTheme.h` 新增 `LoadUiLanguage`/`SaveUiLanguage` 并向 `WhaleDesK.Native.SearchHelper` 广播主题更新；`StartupManager` 暴露 `IsStartupEnabled`/`SetStartupEnabled`/`RecordConsentDecision`；`main.cpp` 支持 `--onboarding` 并在引导待完成时抑制旧 `MessageBoxW` 启动授权；`SearchWindow.cpp` 接通首启定时器与托盘菜单 `kTrayOnboarding`；控制中心接通 `aboutOnboardingBtn`、`openOnboarding`、`setLanguage` 与 `getAboutInfo.language`；新增 `tests/first-run-onboarding-wizard.mjs`。
+
 ### 2027-01-02 · 搜索结果临时顶置浮窗（`c74fcae7`）
 
 - **Improved**：`SearchWindow.h`/`SearchWindow.cpp` 新增 `WhaleDesK.Native.SearchResultsPopup` 非激活顶置分层弹窗（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED`、`MA_NOACTIVATE`），带模式下胶囊保持 `56px` 不破坏 Win+D 免疫，结果面板临时浮于普通应用窗口之上且打字更新保持 `SWP_NOZORDER` 不遮挡输入法候选栏，折叠立即隐藏并释放 D2D/DIB 表面；回退模式展开时临时 `HWND_TOPMOST`、折叠恢复 `HWND_NOTOPMOST`；新增 `tests/search-results-popup-topmost.mjs`。
