@@ -21,6 +21,17 @@
 
 ---
 
+## 原生 D3D11 Scene 管线支持 GPU 骨骼蒙皮（glTF 2.0 `.glb` / `.vrm`） — 2027-01-03
+
+- **类型**：Added。界面：Desktop / Creator。
+- **用户可感知变化**：
+  - **原生低内存 3D 角色与骨骼动画**：原生 Scene 渲染器现已支持带骨骼权重的 glTF 2.0 `.glb` 与 `.vrm` 模型（最高 256 根骨骼、每顶点 4 骨骼线性混合蒙皮 LBS，位置与法线均在 GPU 顶点着色器实时变形），无需启动 WebView2/Three.js 即可运行动态角色与 3D 桌宠壁纸。
+  - **完整解析与播放控制**：支持多 primitive 合并、`JOINTS_0`/`WEIGHTS_0`（UBYTE/USHORT/FLOAT 与自动归一化）、`inverseBindMatrices`、`nodes` 层次树、`LINEAR`/`STEP`/`CUBICSPLINE` TRS 关键帧动画（旋转采用球面线性插值 SLERP），并通过组件属性 `animationClip`、`animationSpeed`、`animationLoop` 控制剪辑播放。
+- **对应提交**：`dcee18b36b34fac2dd304878993d16c31c66e9b8`。
+- **验证级别**：待 CI 与 Windows 真机确认。
+
+---
+
 ## AI 对话权限升级（自由读取 / 回收站免确认 / 修改覆盖确认）与实时本机时钟 — 2027-01-03
 
 - **类型**：Added / Improved / Fixed。界面：AI。
