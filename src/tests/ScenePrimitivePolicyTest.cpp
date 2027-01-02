@@ -1404,7 +1404,7 @@ void TestScene3DMathAndMeshLoaders() {
     std::vector<Mat4RowMajor> pose0, poseHalf, pose1, poseLoop, poseClamp;
     EvaluateGlbSkinMatrices(rigged.skeleton, 0.0f, 0, true, &pose0);
     EvaluateGlbSkinMatrices(rigged.skeleton, 0.5f, 0, true, &poseHalf);
-    EvaluateGlbSkinMatrices(rigged.skeleton, 1.0f, 0, true, &pose1);
+    EvaluateGlbSkinMatrices(rigged.skeleton, 1.0f, 0, false, &pose1);
     EvaluateGlbSkinMatrices(rigged.skeleton, 1.5f, 0, true, &poseLoop);
     EvaluateGlbSkinMatrices(rigged.skeleton, 5.0f, 0, false, &poseClamp);
     Check(pose0.size() == 2u && pose1.size() == 2u, "骨骼调色板输出 2 个矩阵");
