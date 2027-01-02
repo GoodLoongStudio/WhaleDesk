@@ -3122,6 +3122,9 @@ bool SearchWindow::EnsureResultsPopupWindow() {
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
         kSearchResultsPopupClass, L"", WS_POPUP,
         0, 0, kWindowWidth, 120, nullptr, nullptr, instance_, this);
+    if (!resultsPopup_.hwnd) {
+        log::Warn(L"SearchWindow", L"搜索结果浮窗创建失败, Win32=" + std::to_wstring(GetLastError()));
+    }
     resultsPopup_.visible = false;
     return resultsPopup_.hwnd && IsWindow(resultsPopup_.hwnd);
 }
@@ -3377,8 +3380,11 @@ void SearchWindow::UpdateResultsPopup() {
     blend.BlendOp = AC_SRC_OVER;
     blend.SourceConstantAlpha = 255;
     blend.AlphaFormat = AC_SRC_ALPHA;
+    GdiFlush();
     if (!UpdateLayeredWindow(resultsPopup_.hwnd, nullptr, &dstPt, &size,
                              resultsPopup_.dc, &srcPt, 0, &blend, ULW_ALPHA)) {
+        log::Warn(L"SearchWindow",
+                  L"搜索结果浮窗 UpdateLayeredWindow 失败, Win32=" + std::to_wstring(GetLastError()));
         return;
     }
 
@@ -3399,13 +3405,14 @@ LRESULT CALLBACK SearchWindow::ResultsPopupProc(
     if (message == WM_NCCREATE) {
         const auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
         self = static_cast<SearchWindow*>(create->lpCreateParams);
+        if (self) self->resultsPopup_.hwnd = hwnd;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     }
-    return self ? self->HandleResultsPopupMessage(message, wParam, lParam)
+    return self ? self->HandleResultsPopupMessage(hwnd, message, wParam, lParam)
                 : DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
-LRESULT SearchWindow::HandleResultsPopupMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+LRESULT SearchWindow::HandleResultsPopupMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
@@ -3415,7 +3422,7 @@ LRESULT SearchWindow::HandleResultsPopupMessage(UINT message, WPARAM wParam, LPA
 
     case WM_SETCURSOR: {
         POINT pt{};
-        if (GetCursorPos(&pt) && resultsPopup_.hwnd && ScreenToClient(resultsPopup_.hwnd, &pt)) {
+        if (GetCursorPos(&pt) && ScreenToClient(hwnd, &pt)) {
             const int row = HitTestResultsPopupRow(pt.y);
             if (row >= 0 && row < static_cast<int>(results_.size()) &&
                 (IsLaunchable(results_[row].kind) || results_[row].kind == ResultKind::Answer)) {
@@ -3456,7 +3463,7 @@ LRESULT SearchWindow::HandleResultsPopupMessage(UINT message, WPARAM wParam, LPA
         resultsPopup_.hwnd = nullptr;
         return 0;
     }
-    return DefWindowProcW(resultsPopup_.hwnd, message, wParam, lParam);
+    return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
 } // namespace whaledesk

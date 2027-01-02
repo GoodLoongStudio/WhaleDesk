@@ -79,7 +79,7 @@ private:
     void HideResultsPopup();
     int HitTestResultsPopupRow(int clientY) const;
     static LRESULT CALLBACK ResultsPopupProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
-    LRESULT HandleResultsPopupMessage(UINT message, WPARAM wParam, LPARAM lParam);
+    LRESULT HandleResultsPopupMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
     bool PresentLayerSurface(UINT width, UINT height);
     void ResizeRenderTarget(UINT width, UINT height);
     void PositionWindow();

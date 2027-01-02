@@ -41,8 +41,14 @@ assert.match(setExpandedBody, /HideResultsPopup\(\);/, "Collapsing must hide and
 assert.match(setExpandedBody, /expanded_\s*\?\s*HWND_TOPMOST\s*:\s*HWND_NOTOPMOST/, "Fallback mode must temporarily lift while expanded and drop back on collapse");
 
 // 5. No-activate click handling and ExecuteSelected(false)
+const procStart = cpp.indexOf("LRESULT CALLBACK SearchWindow::ResultsPopupProc(");
 const msgStart = cpp.indexOf("LRESULT SearchWindow::HandleResultsPopupMessage(");
+const procBody = cpp.slice(procStart, msgStart);
+assert.match(procBody, /if \(self\) self->resultsPopup_\.hwnd = hwnd;/, "ResultsPopupProc must bind resultsPopup_.hwnd during WM_NCCREATE");
 const msgBody = cpp.slice(msgStart);
+assert.match(msgBody, /HandleResultsPopupMessage\(HWND hwnd,/, "HandleResultsPopupMessage must take HWND hwnd so DefWindowProcW never receives nullptr during WM_NCCREATE");
+assert.match(msgBody, /return DefWindowProcW\(hwnd, message, wParam, lParam\);/, "Default fallback must pass hwnd, not resultsPopup_.hwnd");
+assert.doesNotMatch(msgBody, /DefWindowProcW\(resultsPopup_\.hwnd,/, "Must never call DefWindowProcW(resultsPopup_.hwnd, ...)");
 assert.match(msgBody, /case WM_MOUSEACTIVATE:\s*return MA_NOACTIVATE;/, "Popup must never steal focus on click");
 assert.match(msgBody, /ExecuteSelected\(false\);/, "Clicking a launchable/answer row must run ExecuteSelected(false)");
 
