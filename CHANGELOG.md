@@ -17,6 +17,12 @@ WhaleDesK 所有显著变更均记录于此文件。
 
 > 当前内容以 `main` 为准。RC 版本号尚未提升;最终 version bump 只在 Issue #60 的真机验收、参考机性能基线和同一 SHA 发布链验证完成后执行。
 
+### 2027-01-02 · Phase 2 稳定性、关于与诊断、双语及工坊前置解耦（`5d0ecac4`）
+
+- **Fixed (`OPT-09`)**：`SearchWindow.cpp` 在 `ResizeBuffers` 前解除 D2D target 并执行 D3D11 immediate context `ClearState`/`Flush`，在 `PresentLayerSurface`/`ResizeRenderTarget` 遇到 `DXGI_ERROR_DEVICE_REMOVED`/`DXGI_ERROR_DEVICE_RESET`/`DXGI_ERROR_INVALID_CALL` 时释放表面并触发重绘重建。
+- **Added (`OPT-10` / `OPT-11`)**：控制中心新增「关于与诊断」页签、零子进程一键脱敏诊断 ZIP 导出（复用 `WhaleLogPolicy.h` 与 `WhaleContentArchive::PackDirectory`，不包含原始 `.dmp`）、官方 GitHub 白名单外链、`zh-CN`/`en-US` 双语切换与 ARIA `tablist`/`tab`/`aria-selected`。
+- **Added (`OPT-12`)**：新增零 Steam SDK 的 `WhaleExternalContentMounts.h`，`WhaleContentPackage` 兼容可选 `tags`/`contentRating`/`workshopId`，`WhaleContentPackageManager`/`WhaleContentPackageCatalog`/`WallpaperLibrary` 支持深度 2 只读外部挂载并防止误删外部包；新增 `tests/phase2-stability-ux-workshop.mjs`。
+
 ### 2027-01-02 · Phase 1 商店过审与资源瘦身 + Phase 0 收口修复（`73bbe25f`）
 
 - **Fixed**：`NativeTools.cpp` `LoadContentSkill` 改用严格 RFC-8259 JSON 对象校验，非法/非字符串/空 `name` 均 fail-closed（修复 `ContentSkillLoading` 门禁）；`installer.nsi` 升级前清理旧 `AI/`、`UI/`、`.fastdev-state.json` 防止已移除依赖残留。

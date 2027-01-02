@@ -21,6 +21,19 @@
 
 ---
 
+## Phase 2：DXGI 稳定恢复、关于与脱敏诊断包、双语界面及创意工坊外部挂载 — 2027-01-02
+
+- **类型**：Added / Improved / Fixed。界面：Search / Settings / Desktop。
+- **用户可感知变化**：
+  - **搜索框渲染稳定性增强**：调整大小或显卡设备重置/丢失时自动清理并重建 D3D11/DXGI/D2D 交换链，降低 `ResizeBuffers` 报错与白屏卡死概率。
+  - **控制中心「关于与诊断」页签**：集中展示版本号、架构、崩溃转储数量、外部挂载目录数及隐私政策/开源许可/GitHub Issues 入口；支持**一键导出脱敏诊断包 (.zip)**（自动脱敏 API Key / Bearer Token，不包含原始 `.dmp` 二进制）。
+  - **中英文双语与无障碍基础**：侧栏新增 `中文 / EN` 一键切换并记住偏好，导航栏补齐 `tablist`/`tab`/`aria-selected` 语义。
+  - **外部内容 / Steam 创意工坊前置挂载**：支持通过 `content-mounts.ini` 或 `WHALEDESK_EXTERNAL_CONTENT_DIRS` 以只读方式挂载外部 `.wdwall`/`.wdwidget` 目录（兼容平铺与 `<publishedFileId>` 结构），清单可选支持 `tags`/`contentRating`/`workshopId`，卡片展示 `Workshop` 徽章并保护外部文件不被误删。
+- **验证级别**：本机路径契约、Node 契约与括号平衡检查通过；待 CI 构建与真机确认。
+- **对应提交**：`5d0ecac4`。
+
+---
+
 ## Phase 1：商店合规、免提权文件搜索与缓存/内存瘦身 — 2027-01-02
 
 - **类型**：Improved / Fixed / Changed。界面：Search / Desktop / AI / Packaging。
@@ -29,7 +42,7 @@
   - **清理 WebView2 磁盘缓存泄漏**：网页壁纸与桌面表面改用稳定逻辑槽位目录（不再按窗口像素坐标重复建目录），并在启动时后台自动清理历史坐标目录、过期目录与遗留 `Harness` 缓存。
   - **AI 空闲自动释放内存**：对话暂停空闲 5 分钟后自动回收后台 Node 进程（下次提问自动拉起）。
   - **升级清理与安全修复**：覆盖升级安装会同步清理旧 `AI/`、`UI/` 和 `.fastdev-state.json`，彻底清掉旧版残留依赖；内容创作 skill 读取参数改用严格 JSON 校验（无效参数不再回传索引）；新增中英双语隐私政策 `docs/PRIVACY_POLICY.md`。
-- **验证级别**：本机契约测试、PowerShell AST、XML 与括号平衡检查通过；待 CI 构建与真机确认。
+- **验证级别**：CI 8/8 全绿 + Windows 真机实测通过（安装目录 9,133 文件 / 148.82 MB、`AI/` 52.30 MB、WebView2 缓存 410.87 MB → 34.84 MB 释放 376 MB、4 EXE 均为 `0.1.3.0`/`GoodLoongStudio`、0 崩溃转储）。
 - **对应提交**：`73bbe25f`。
 
 ---
