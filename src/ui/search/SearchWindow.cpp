@@ -1049,16 +1049,24 @@ void SearchWindow::SetExpanded(bool expanded, bool redraw) {
 
     RECT rect{};
     GetWindowRect(hwnd_, &rect);
-    const int height = expanded_ ? kExpandedHeight : kCollapsedHeight;
     if (IsBandMode()) {
-        // 展开时保持屏幕位置。直接把 GetWindowRect 当父客户区用，会再跳一次。
-        PlaceBandChild(rect.left, rect.top, kWindowWidth, height);
-        if (redraw) Draw();
-        if (!expanded_) TrimIdleMemory();
+        // Keep the idle 56px search capsule anchored inside the desktop band;
+        // expanded results render in the temporary topmost floating popup so
+        // they stay visible above Steam/browsers without breaking Win+D or IME.
+        PlaceBandChild(rect.left, rect.top, kWindowWidth, kCollapsedHeight);
+        if (expanded_) {
+            if (redraw) Draw();
+        } else {
+            HideResultsPopup();
+            if (redraw) Draw();
+            TrimIdleMemory();
+        }
         return;
     }
-    SetWindowPos(hwnd_, nullptr, rect.left, rect.top, kWindowWidth, height,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    const int height = expanded_ ? kExpandedHeight : kCollapsedHeight;
+    SetWindowPos(hwnd_, expanded_ ? HWND_TOPMOST : HWND_NOTOPMOST,
+                 rect.left, rect.top, kWindowWidth, height,
+                 SWP_NOACTIVATE);
     ApplySearchWindowRegion();
     if (redraw) Draw();
     if (!expanded_) TrimIdleMemory();
@@ -1171,8 +1179,8 @@ void SearchWindow::PositionWindow() {
     if (IsBandMode()) {
         const int nx = std::clamp(x, left, std::max(left, right - kWindowWidth));
         const int ny = std::clamp(y, top, std::max(top, bottom - kCollapsedHeight));
-        PlaceBandChild(nx, ny, kWindowWidth,
-                       expanded_ ? kExpandedHeight : kCollapsedHeight);
+        PlaceBandChild(nx, ny, kWindowWidth, kCollapsedHeight);
+        if (expanded_) UpdateResultsPopup();
         return;
     }
 
@@ -1761,6 +1769,7 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
 
     case WM_EXITSIZEMOVE:
         SavePosition();
+        if (IsBandMode() && expanded_) UpdateResultsPopup();
         return 0;
 
     case WM_COMMAND:
@@ -1915,6 +1924,11 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             UnregisterHotKey(hwnd_, kHotkeyId);
             hotkeyRegistered_ = false;
         }
+        HideResultsPopup();
+        if (resultsPopup_.hwnd && IsWindow(resultsPopup_.hwnd)) {
+            DestroyWindow(resultsPopup_.hwnd);
+        }
+        resultsPopup_.hwnd = nullptr;
         ReleaseLayerSurface();
         hwnd_ = nullptr;
         PostQuitMessage(0);
@@ -2830,7 +2844,8 @@ void SearchWindow::Draw() {
         }
     }
 
-    if (expanded_) {
+    const bool drawInlinePanel = expanded_ && heightPx > static_cast<UINT>(kBarHeight);
+    if (drawInlinePanel) {
         const auto panel = D2D1::RoundedRect(
             D2D1::RectF(0.5f, 0.5f, width - 0.5f, height - 0.5f),
             27.5f, 27.5f);
@@ -2939,7 +2954,7 @@ void SearchWindow::Draw() {
     }
 
     float y = 70.0f;
-    if (expanded_ && results_.empty()) {
+    if (drawInlinePanel && results_.empty()) {
         // UX-05:以前这里只有"开始搜索"和"没有本地结果"两句 —— 文件搜索还在飞的时候
         // 也报"没有本地结果",用户以为搜索坏了。现在"还在搜"用同一份区域判定给出
         // Loading 文案(Empty 与 Loading 不是一回事),空态才说没有结果。
@@ -2965,7 +2980,7 @@ void SearchWindow::Draw() {
             D2D1::RectF(22, y + 36, width - 22, y + 60), secondaryBrush.Get());
     }
 
-    if (expanded_) {
+    if (drawInlinePanel) {
         for (std::size_t i = 0; i < results_.size(); ++i) {
             const auto& result = results_[i];
             const float rowHeight = result.kind == ResultKind::Status ? 64.0f : 56.0f;
@@ -3003,10 +3018,13 @@ void SearchWindow::Draw() {
     // context。绘制内容与 mode 0 的 DrawIconEx(22, iconY+9, 28x28)一致。
     if (renderMode_ == 1 && expanded_) {
         Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
-        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                         IID_PPV_ARGS(wic.GetAddressOf()));
+        if (drawInlinePanel) {
+            CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                             IID_PPV_ARGS(wic.GetAddressOf()));
+        }
         float iconY = 70.0f;
         for (const auto& result : results_) {
+            if (!drawInlinePanel) break;
             const float rowHeight = result.kind == ResultKind::Status ? 64.0f : 56.0f;
             if (IsLaunchable(result.kind)) {
                 if (HICON icon = ResolveShellIcon(result)) {
@@ -3041,7 +3059,7 @@ void SearchWindow::Draw() {
     if (FAILED(drawResult)) return;
 
     // mode 0 才有 layerDc_:原 GDI 图标叠加路径原样保留。
-    if (renderMode_ == 0 && expanded_) {
+    if (renderMode_ == 0 && drawInlinePanel) {
         float iconY = 70.0f;
         for (const auto& result : results_) {
             const float rowHeight = result.kind == ResultKind::Status ? 64.0f : 56.0f;
@@ -3061,6 +3079,373 @@ void SearchWindow::Draw() {
     }
 
     PresentLayerSurface(widthPx, heightPx);
+    if (IsBandMode() && expanded_) {
+        UpdateResultsPopup();
+    } else {
+        HideResultsPopup();
+    }
+}
+
+namespace {
+
+constexpr wchar_t kSearchResultsPopupClass[] = L"WhaleDesK.Native.SearchResultsPopup";
+constexpr int kResultsPopupGap = 8;
+constexpr int kResultsPopupPadY = 10;
+constexpr int kResultsPopupMaxHeight = kExpandedHeight - kBarHeight - kResultsPopupGap;
+
+} // namespace
+
+bool SearchWindow::EnsureResultsPopupWindow() {
+    if (resultsPopup_.hwnd && IsWindow(resultsPopup_.hwnd)) return true;
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = instance_;
+    wc.lpfnWndProc = &SearchWindow::ResultsPopupProc;
+    wc.lpszClassName = kSearchResultsPopupClass;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = nullptr;
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        return false;
+    }
+    resultsPopup_.hwnd = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+        kSearchResultsPopupClass, L"", WS_POPUP,
+        0, 0, kWindowWidth, 120, nullptr, nullptr, instance_, this);
+    resultsPopup_.visible = false;
+    return resultsPopup_.hwnd && IsWindow(resultsPopup_.hwnd);
+}
+
+bool SearchWindow::EnsureResultsPopupSurface(UINT width, UINT height) {
+    if (width == 0 || height == 0 || !d2dFactory_) return false;
+    if (resultsPopup_.dc && resultsPopup_.bitmap && resultsPopup_.bits &&
+        resultsPopup_.renderTarget &&
+        resultsPopup_.width == width && resultsPopup_.height == height) {
+        return true;
+    }
+    ReleaseResultsPopupSurface();
+
+    HDC screenDc = GetDC(nullptr);
+    resultsPopup_.dc = CreateCompatibleDC(screenDc);
+    ReleaseDC(nullptr, screenDc);
+    if (!resultsPopup_.dc) return false;
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+    bmi.bmiHeader.biWidth = static_cast<LONG>(width);
+    bmi.bmiHeader.biHeight = -static_cast<LONG>(height);
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    resultsPopup_.bitmap = CreateDIBSection(
+        resultsPopup_.dc, &bmi, DIB_RGB_COLORS, &resultsPopup_.bits, nullptr, 0);
+    if (!resultsPopup_.bitmap || !resultsPopup_.bits) {
+        ReleaseResultsPopupSurface();
+        return false;
+    }
+    resultsPopup_.oldBitmap = SelectObject(resultsPopup_.dc, resultsPopup_.bitmap);
+
+    const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT);
+    if (FAILED(d2dFactory_->CreateDCRenderTarget(
+            &props, resultsPopup_.renderTarget.GetAddressOf())) ||
+        !resultsPopup_.renderTarget) {
+        ReleaseResultsPopupSurface();
+        return false;
+    }
+    resultsPopup_.width = width;
+    resultsPopup_.height = height;
+    return true;
+}
+
+void SearchWindow::ReleaseResultsPopupSurface() {
+    resultsPopup_.ReleaseSurface();
+}
+
+void SearchWindow::HideResultsPopup() {
+    if (resultsPopup_.hwnd && IsWindow(resultsPopup_.hwnd) && resultsPopup_.visible) {
+        ShowWindow(resultsPopup_.hwnd, SW_HIDE);
+    }
+    resultsPopup_.visible = false;
+    ReleaseResultsPopupSurface();
+}
+
+int SearchWindow::HitTestResultsPopupRow(int clientY) const {
+    if (results_.empty() || clientY < kResultsPopupPadY) return -1;
+    float y = static_cast<float>(kResultsPopupPadY);
+    for (std::size_t i = 0; i < results_.size(); ++i) {
+        const float rowHeight = results_[i].kind == ResultKind::Status ? 64.0f : 56.0f;
+        if (y + rowHeight > static_cast<float>(kResultsPopupMaxHeight)) break;
+        if (static_cast<float>(clientY) >= y && static_cast<float>(clientY) < y + rowHeight) {
+            return static_cast<int>(i);
+        }
+        y += rowHeight;
+    }
+    return -1;
+}
+
+void SearchWindow::UpdateResultsPopup() {
+    if (!hwnd_ || !IsWindow(hwnd_) || !d2dFactory_ || !writeFactory_ || exiting_ || !expanded_) {
+        HideResultsPopup();
+        return;
+    }
+
+    int contentHeight = 0;
+    if (results_.empty()) {
+        contentHeight = 86 - 2 * kResultsPopupPadY;
+    } else {
+        for (const auto& result : results_) {
+            const int rowHeight = result.kind == ResultKind::Status ? 64 : 56;
+            if (contentHeight + rowHeight > kResultsPopupMaxHeight - 2 * kResultsPopupPadY) break;
+            contentHeight += rowHeight;
+        }
+    }
+    const int popupHeight = std::clamp(contentHeight + 2 * kResultsPopupPadY, 76, kResultsPopupMaxHeight);
+
+    RECT barRect{};
+    if (!GetWindowRect(hwnd_, &barRect)) return;
+    int x = barRect.left;
+    int y = barRect.bottom + kResultsPopupGap;
+    HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+        if (y + popupHeight > mi.rcWork.bottom &&
+            barRect.top - kResultsPopupGap - popupHeight >= mi.rcWork.top) {
+            y = barRect.top - kResultsPopupGap - popupHeight;
+        }
+        x = std::clamp(x, static_cast<int>(mi.rcWork.left),
+                       std::max(static_cast<int>(mi.rcWork.left),
+                                static_cast<int>(mi.rcWork.right) - kWindowWidth));
+    }
+
+    if (!EnsureResultsPopupWindow() ||
+        !EnsureResultsPopupSurface(static_cast<UINT>(kWindowWidth), static_cast<UINT>(popupHeight))) {
+        return;
+    }
+
+    const UINT widthPx = static_cast<UINT>(kWindowWidth);
+    const UINT heightPx = static_cast<UINT>(popupHeight);
+    std::memset(resultsPopup_.bits, 0, static_cast<std::size_t>(widthPx) * heightPx * 4u);
+    RECT bindRect{0, 0, static_cast<LONG>(widthPx), static_cast<LONG>(heightPx)};
+    if (FAILED(resultsPopup_.renderTarget->BindDC(resultsPopup_.dc, &bindRect))) return;
+
+    auto* target = resultsPopup_.renderTarget.Get();
+    const float width = static_cast<float>(widthPx);
+    const float height = static_cast<float>(heightPx);
+    const bool dark = ui::ResolveDarkModeActive();
+
+    target->BeginDraw();
+    target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    target->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> shadowBrush;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> panelBrush;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> borderBrush;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> textBrush;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> secondaryBrush;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> selectionBrush;
+    target->CreateSolidColorBrush(
+        D2D1::ColorF(0x000000, dark ? 0.30f : 0.14f), shadowBrush.GetAddressOf());
+    target->CreateSolidColorBrush(
+        dark ? D2D1::ColorF(0x101520, 0.94f) : D2D1::ColorF(0xFFFFFF, 0.94f), panelBrush.GetAddressOf());
+    target->CreateSolidColorBrush(
+        dark ? D2D1::ColorF(0xFFFFFF, 0.16f) : D2D1::ColorF(0x0F172A, 0.12f), borderBrush.GetAddressOf());
+    target->CreateSolidColorBrush(
+        D2D1::ColorF(dark ? 0xF1F5F9 : 0x1F2937, 0.98f), textBrush.GetAddressOf());
+    target->CreateSolidColorBrush(
+        D2D1::ColorF(dark ? 0x94A3B8 : 0x6B7280, 0.96f), secondaryBrush.GetAddressOf());
+    target->CreateSolidColorBrush(
+        D2D1::ColorF(dark ? 0x3B82F6 : 0x5B9CFF, dark ? 0.24f : 0.14f), selectionBrush.GetAddressOf());
+
+    if (!shadowBrush || !panelBrush || !borderBrush || !textBrush || !secondaryBrush || !selectionBrush) {
+        target->EndDraw();
+        return;
+    }
+
+    target->DrawRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(1.0f, 1.0f, width - 1.0f, height - 1.0f), 22.0f, 22.0f),
+        shadowBrush.Get(), 2.0f);
+    const auto card = D2D1::RoundedRect(
+        D2D1::RectF(1.0f, 1.0f, width - 1.0f, height - 1.0f), 22.0f, 22.0f);
+    target->FillRoundedRectangle(card, panelBrush.Get());
+    target->DrawRoundedRectangle(card, borderBrush.Get(), 1.0f);
+
+    float rowY = static_cast<float>(kResultsPopupPadY);
+    if (results_.empty()) {
+        std::wstring title;
+        std::wstring hint;
+        if (currentQuery_.empty()) {
+            title = L"开始搜索";
+            hint = L"搜索应用、文件，或点击右侧星光进入鲸鱼 AI";
+        } else if (fileSearchPending_) {
+            const auto region = desktop::DescribeUiRegion(desktop::UiRegionState::Loading);
+            title = region.title;
+            hint = L"本地文件搜索还在进行，稍等片刻";
+        } else {
+            title = L"没有本地结果";
+            hint = L"按 Enter 交给鲸鱼 AI · Ctrl + Enter 强制进入鲸鱼 AI";
+        }
+        target->DrawText(
+            title.c_str(), static_cast<UINT32>(title.size()), titleFormat_.Get(),
+            D2D1::RectF(22.0f, rowY + 8.0f, width - 22.0f, rowY + 34.0f), textBrush.Get());
+        target->DrawText(
+            hint.c_str(), static_cast<UINT32>(hint.size()), subtitleFormat_.Get(),
+            D2D1::RectF(22.0f, rowY + 36.0f, width - 22.0f, rowY + 60.0f), secondaryBrush.Get());
+    } else {
+        Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                         IID_PPV_ARGS(wic.GetAddressOf()));
+        for (std::size_t i = 0; i < results_.size(); ++i) {
+            const auto& result = results_[i];
+            const float rowHeight = result.kind == ResultKind::Status ? 64.0f : 56.0f;
+            if (rowY + rowHeight > static_cast<float>(kResultsPopupMaxHeight)) break;
+
+            if (static_cast<int>(i) == selected_) {
+                target->FillRoundedRectangle(
+                    D2D1::RoundedRect(
+                        D2D1::RectF(12.0f, rowY + 1.0f, width - 12.0f, rowY + rowHeight - 3.0f), 14.0f, 14.0f),
+                    selectionBrush.Get());
+            }
+
+            if (IsLaunchable(result.kind) && wic) {
+                if (HICON icon = ResolveShellIcon(result)) {
+                    Microsoft::WRL::ComPtr<IWICBitmap> wicBitmap;
+                    Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+                    if (SUCCEEDED(wic->CreateBitmapFromHICON(icon, wicBitmap.GetAddressOf())) &&
+                        SUCCEEDED(wic->CreateFormatConverter(converter.GetAddressOf())) &&
+                        SUCCEEDED(converter->Initialize(
+                            wicBitmap.Get(), GUID_WICPixelFormat32bppPBGRA,
+                            WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                        Microsoft::WRL::ComPtr<ID2D1Bitmap> iconBitmap;
+                        if (SUCCEEDED(target->CreateBitmapFromWicBitmap(
+                                converter.Get(), nullptr, iconBitmap.GetAddressOf()))) {
+                            target->DrawBitmap(
+                                iconBitmap.Get(),
+                                D2D1::RectF(22.0f, rowY + 11.0f, 50.0f, rowY + 39.0f));
+                        }
+                    }
+                    DestroyIcon(icon);
+                }
+            }
+
+            const float rowTextLeft = IsLaunchable(result.kind) ? 62.0f : 22.0f;
+            std::wstring title = result.title;
+            if (title.size() > 100) title.resize(100);
+            target->DrawText(
+                title.c_str(), static_cast<UINT32>(title.size()), titleFormat_.Get(),
+                D2D1::RectF(rowTextLeft, rowY + 6.0f, width - 26.0f, rowY + 30.0f),
+                textBrush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+
+            std::wstring subtitle = KindLabel(result.kind);
+            if (!result.subtitle.empty()) subtitle += L"  ·  " + result.subtitle;
+            if (subtitle.size() > 150) subtitle.resize(150);
+            target->DrawText(
+                subtitle.c_str(), static_cast<UINT32>(subtitle.size()), subtitleFormat_.Get(),
+                D2D1::RectF(rowTextLeft, rowY + 31.0f, width - 26.0f, rowY + rowHeight - 2.0f),
+                secondaryBrush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+
+            rowY += rowHeight;
+        }
+    }
+
+    const HRESULT drawResult = target->EndDraw();
+    if (drawResult == D2DERR_RECREATE_TARGET) {
+        ReleaseResultsPopupSurface();
+        return;
+    }
+    if (FAILED(drawResult)) return;
+
+    POINT dstPt{x, y};
+    POINT srcPt{0, 0};
+    SIZE size{static_cast<LONG>(widthPx), static_cast<LONG>(heightPx)};
+    BLENDFUNCTION blend{};
+    blend.BlendOp = AC_SRC_OVER;
+    blend.SourceConstantAlpha = 255;
+    blend.AlphaFormat = AC_SRC_ALPHA;
+    if (!UpdateLayeredWindow(resultsPopup_.hwnd, nullptr, &dstPt, &size,
+                             resultsPopup_.dc, &srcPt, 0, &blend, ULW_ALPHA)) {
+        return;
+    }
+
+    // Only raise to HWND_TOPMOST on hidden->visible transitions; keep SWP_NOZORDER
+    // while typing so IME candidate windows stay cleanly above the results popup.
+    const bool wasVisible = resultsPopup_.visible;
+    const UINT swpFlags = wasVisible
+        ? (SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+        : (SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(resultsPopup_.hwnd, wasVisible ? nullptr : HWND_TOPMOST,
+                 x, y, kWindowWidth, popupHeight, swpFlags);
+    resultsPopup_.visible = true;
+}
+
+LRESULT CALLBACK SearchWindow::ResultsPopupProc(
+    HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* self = reinterpret_cast<SearchWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        self = static_cast<SearchWindow*>(create->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    return self ? self->HandleResultsPopupMessage(message, wParam, lParam)
+                : DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+LRESULT SearchWindow::HandleResultsPopupMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+    switch (message) {
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+
+    case WM_NCHITTEST:
+        return HTCLIENT;
+
+    case WM_SETCURSOR: {
+        POINT pt{};
+        if (GetCursorPos(&pt) && resultsPopup_.hwnd && ScreenToClient(resultsPopup_.hwnd, &pt)) {
+            const int row = HitTestResultsPopupRow(pt.y);
+            if (row >= 0 && row < static_cast<int>(results_.size()) &&
+                (IsLaunchable(results_[row].kind) || results_[row].kind == ResultKind::Answer)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+        }
+        break;
+    }
+
+    case WM_MOUSEMOVE: {
+        const int row = HitTestResultsPopupRow(GET_Y_LPARAM(lParam));
+        if (row >= 0 && row < static_cast<int>(results_.size()) &&
+            (IsLaunchable(results_[row].kind) || results_[row].kind == ResultKind::Answer) &&
+            row != selected_) {
+            selected_ = row;
+            UpdateResultsPopup();
+        }
+        return 0;
+    }
+
+    case WM_LBUTTONDOWN:
+        return 0;
+
+    case WM_LBUTTONUP: {
+        const int row = HitTestResultsPopupRow(GET_Y_LPARAM(lParam));
+        if (row >= 0 && row < static_cast<int>(results_.size()) &&
+            (IsLaunchable(results_[row].kind) || results_[row].kind == ResultKind::Answer)) {
+            selected_ = row;
+            ExecuteSelected(false);
+        }
+        return 0;
+    }
+
+    case WM_DESTROY:
+        resultsPopup_.ReleaseSurface();
+        resultsPopup_.visible = false;
+        resultsPopup_.hwnd = nullptr;
+        return 0;
+    }
+    return DefWindowProcW(resultsPopup_.hwnd, message, wParam, lParam);
 }
 
 } // namespace whaledesk

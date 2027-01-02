@@ -71,6 +71,14 @@ private:
     bool EnsureLayerSurface(UINT width, UINT height);
     void ReleaseLayerSurface();
     void TrimIdleMemory();
+    bool EnsureResultsPopupWindow();
+    bool EnsureResultsPopupSurface(UINT width, UINT height);
+    void ReleaseResultsPopupSurface();
+    void UpdateResultsPopup();
+    void HideResultsPopup();
+    int HitTestResultsPopupRow(int clientY) const;
+    static LRESULT CALLBACK ResultsPopupProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+    LRESULT HandleResultsPopupMessage(UINT message, WPARAM wParam, LPARAM lParam);
     bool PresentLayerSurface(UINT width, UINT height);
     void ResizeRenderTarget(UINT width, UINT height);
     void PositionWindow();
@@ -193,6 +201,41 @@ private:
     std::wstring wallpaperGlassCacheKey_;
     D2D1_COLOR_F wallpaperGlassFallbackColor_{0.10f, 0.14f, 0.22f, 1.0f};
     std::uint64_t wallpaperConfigStamp_{0};
+
+    struct ResultsPopupState {
+        HWND hwnd{};
+        HDC dc{};
+        HBITMAP bitmap{};
+        HGDIOBJ oldBitmap{};
+        void* bits{};
+        UINT width{};
+        UINT height{};
+        bool visible{};
+        Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> renderTarget;
+
+        void ReleaseSurface() {
+            renderTarget.Reset();
+            if (dc) {
+                if (oldBitmap) SelectObject(dc, oldBitmap);
+                if (bitmap) DeleteObject(bitmap);
+                DeleteDC(dc);
+            }
+            dc = nullptr;
+            bitmap = nullptr;
+            oldBitmap = nullptr;
+            bits = nullptr;
+            width = 0;
+            height = 0;
+        }
+
+        ~ResultsPopupState() {
+            ReleaseSurface();
+            if (hwnd && IsWindow(hwnd)) DestroyWindow(hwnd);
+            hwnd = nullptr;
+            visible = false;
+        }
+    };
+    ResultsPopupState resultsPopup_;
 
     Microsoft::WRL::ComPtr<IDWriteFactory> writeFactory_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> inputFormat_;

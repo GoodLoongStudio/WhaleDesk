@@ -606,3 +606,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify floating topmost search results popup contract
+        shell: bash
+        run: |
+          out=$(node tests/search-results-popup-topmost.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
