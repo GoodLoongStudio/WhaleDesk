@@ -21,6 +21,7 @@
 #include "whaledesk/WhaleSystemSyncBridge.h"
 #include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleCrashHandler.h"
+#include "whaledesk/WhaleUtf8.h"
 #include "whaledesk/WhaleWebView2CachePolicy.h"
 #include "whaledesk/WhaleCreatorCliRunner.h"
 
@@ -89,14 +90,7 @@ std::wstring Lower(std::wstring value) {
 }
 
 std::string WideToUtf8(std::wstring_view value) {
-    if (value.empty()) return {};
-    const int count = WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
-                                          nullptr, 0, nullptr, nullptr);
-    if (count <= 0) return {};
-    std::string out(static_cast<std::size_t>(count), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
-                        out.data(), count, nullptr, nullptr);
-    return out;
+    return whaledesk::utf8::WideToUtf8(value);
 }
 
 bool IsAllowedPiNativeTool(std::string_view tool) {
@@ -568,14 +562,7 @@ private:
 // 但"放行"和"能执行"是两件事:此前这些工具落进 ExecuteNativeToolRaw,
 // 回给模型的是一句"未知工具",而调用看起来是被接受的。
 std::wstring Utf8ToWide(const std::string& value) {
-    if (value.empty()) return {};
-    const int count = MultiByteToWideChar(CP_UTF8, 0, value.data(),
-                                          static_cast<int>(value.size()), nullptr, 0);
-    if (count <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(count), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
-                        out.data(), count);
-    return out;
+    return whaledesk::utf8::Utf8ToWide(value);
 }
 
 whaledesk::NativeToolResult RunCreatorTool(const std::string& tool, const std::string& arguments) {

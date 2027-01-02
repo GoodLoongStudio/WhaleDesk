@@ -586,3 +586,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify Phase 3 UTF-8 unification and Release PE linker hardening
+        shell: bash
+        run: |
+          out=$(node tests/phase3-arch-and-hardening.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }

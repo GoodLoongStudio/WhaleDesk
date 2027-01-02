@@ -17,6 +17,7 @@
 #include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleExternalContentMounts.h"
 #include "whaledesk/WhaleLogPolicy.h"
+#include "whaledesk/WhaleUtf8.h"
 #ifdef WHALEDESK_HAS_GENERATED_VERSION
 #include "WhaleDesKVersionGenerated.h"
 #endif
@@ -286,12 +287,7 @@ std::wstring JsonEvent(const wchar_t* name, const std::wstring& dataJson) {
 }
 
 std::wstring Utf8ToWide(std::string_view utf8) {
-    if (utf8.empty()) return {};
-    const int needed = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
-    if (needed <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(needed), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), needed);
-    return out;
+    return whaledesk::utf8::Utf8ToWide(utf8);
 }
 
 std::wstring ReadTextFileUtf8(const fs::path& path, std::size_t maxBytes = 512 * 1024) {

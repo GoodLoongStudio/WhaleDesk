@@ -8,6 +8,7 @@
 #include "whaledesk/WhaleContentPackageManager.h"
 #include "whaledesk/WhaleExternalContentMounts.h"
 #include "whaledesk/WhaleSceneSerializer.h"
+#include "whaledesk/WhaleUtf8.h"
 #include "whaledesk/UnicodeProfileFile.h"
 #include "whaledesk/WallpaperPackage.h"
 
@@ -64,15 +65,7 @@ std::wstring Lower(std::wstring value) {
 }
 
 std::wstring Utf8ToWide(std::string_view value) {
-    if (value.empty()) return {};
-    const int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                                             value.data(), static_cast<int>(value.size()), nullptr, 0);
-    if (required <= 0) return {};
-    std::wstring result(static_cast<std::size_t>(required), L'\0');
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                            value.data(), static_cast<int>(value.size()), result.data(), required) != required)
-        return {};
-    return result;
+    return whaledesk::utf8::Utf8ToWideStrict(value).value_or(std::wstring{});
 }
 
 fs::path NormalizedAbsolute(const fs::path& value) {

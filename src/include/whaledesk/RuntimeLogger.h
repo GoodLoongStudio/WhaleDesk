@@ -2,6 +2,7 @@
 
 #include "whaledesk/RuntimeLogPaths.h"
 #include "whaledesk/WhaleLogPolicy.h"
+#include "whaledesk/WhaleUtf8.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -37,16 +38,7 @@ inline const wchar_t* LevelText(Level level) noexcept {
 }
 
 inline std::string WideToUtf8(std::wstring_view wide) {
-    if (wide.empty()) return {};
-    const int required = WideCharToMultiByte(
-        CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
-        nullptr, 0, nullptr, nullptr);
-    if (required <= 0) return {};
-    std::string utf8(static_cast<std::size_t>(required), '\0');
-    WideCharToMultiByte(
-        CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
-        utf8.data(), required, nullptr, nullptr);
-    return utf8;
+    return whaledesk::utf8::WideToUtf8(wide);
 }
 
 inline void RotateIfNeeded(const std::filesystem::path& path) {

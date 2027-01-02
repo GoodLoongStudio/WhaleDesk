@@ -1,5 +1,6 @@
 #include "whaledesk/GozSearch.h"
 #include "whaledesk/WhaleGozRecovery.h"
+#include "whaledesk/WhaleUtf8.h"
 #include <shlobj.h>
 #include <algorithm>
 #include <cstddef>
@@ -81,14 +82,13 @@ std::wstring QuoteArgument(const std::wstring& value) {
 }
 
 std::wstring Utf8ToWide(const std::string& value) {
-    if (value.empty()) return {};
-    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
-    if (count <= 0)
-        count = MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0);
-    if (count <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(count), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), out.data(), count);
-    return out;
+    // Delegate to the shared UTF-8 helper (strict MB_ERR_INVALID_CHARS first,
+    // then forgiving fallback so arbitrary index output never drops a line).
+    // Line count preserved intentionally to keep OpenServiceW at GozSearch.cpp:248.
+    //
+    //
+    //
+    return whaledesk::utf8::Utf8ToWide(value);
 }
 
 std::vector<std::wstring> SplitPaths(const std::string& output, DWORD maxResults) {

@@ -1,6 +1,7 @@
 #include "WhaleIndexProtocol.h"
 #define WHALEDESK_CRASH_NO_APPPATHS 1
 #include "whaledesk/WhaleCrashHandler.h"
+#include "whaledesk/WhaleUtf8.h"
 
 #include <windows.h>
 #include <sddl.h>
@@ -27,14 +28,7 @@ namespace {
 using namespace whaledesk::index_proto;
 
 std::string WideToUtf8(std::wstring_view value) {
-    if (value.empty()) return {};
-    const int needed = WideCharToMultiByte(
-        CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
-    if (needed <= 0) return {};
-    std::string out(static_cast<std::size_t>(needed), '\0');
-    WideCharToMultiByte(
-        CP_UTF8, 0, value.data(), static_cast<int>(value.size()), out.data(), needed, nullptr, nullptr);
-    return out;
+    return whaledesk::utf8::WideToUtf8(value);
 }
 
 std::string ToAsciiLower(std::string_view value) {

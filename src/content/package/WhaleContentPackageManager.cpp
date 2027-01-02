@@ -4,6 +4,7 @@
 #include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleContentPackage.h"
 #include "whaledesk/WhaleExternalContentMounts.h"
+#include "whaledesk/WhaleUtf8.h"
 
 #include <windows.h>
 
@@ -50,15 +51,7 @@ std::wstring AsciiToWide(std::string_view value) {
 }
 
 std::optional<std::wstring> Utf8ToWide(std::string_view value) {
-    if (value.empty()) return std::wstring{};
-    const int required = MultiByteToWideChar(
-        CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
-    if (required <= 0) return std::nullopt;
-    std::wstring output(static_cast<std::size_t>(required), L'\0');
-    if (MultiByteToWideChar(
-            CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()),
-            output.data(), required) != required) return std::nullopt;
-    return output;
+    return whaledesk::utf8::Utf8ToWideStrict(value);
 }
 
 const wchar_t* PackageExtension(ContentKind kind) noexcept {
