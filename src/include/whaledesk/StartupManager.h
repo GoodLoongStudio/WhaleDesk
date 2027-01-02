@@ -13,6 +13,11 @@ bool IsStartupLaunch(std::wstring_view commandLine);
 // Windows-supported mechanism for the current deployment type.
 void PromptForConsentIfNeeded();
 
+// Queries or updates login auto-start for the current deployment type.
+bool IsStartupEnabled();
+bool SetStartupEnabled(bool enabled, std::wstring* error = nullptr);
+void RecordConsentDecision();
+
 // Opens the Windows page where the user can review or revoke startup access.
 void OpenWindowsStartupSettings();
 

@@ -616,3 +616,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify 4-step first-run onboarding wizard contract
+        shell: bash
+        run: |
+          out=$(node tests/first-run-onboarding-wizard.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }

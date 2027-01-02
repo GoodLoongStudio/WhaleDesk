@@ -1,5 +1,6 @@
 #pragma once
 #include "whaledesk/AppSearch.h"
+#include "whaledesk/FirstRunWizard.h"
 #include "whaledesk/ContentCreatorBridge.h"
 #include "whaledesk/GozSearch.h"
 #include "whaledesk/L3Agent.h"

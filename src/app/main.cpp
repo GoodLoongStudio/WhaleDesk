@@ -16,6 +16,7 @@
 #include "whaledesk/PiNativeToolsExtension.h"
 #include "whaledesk/RuntimeLogger.h"
 #include "whaledesk/SearchWindow.h"
+#include "whaledesk/FirstRunWizard.h"
 #include "whaledesk/StartupManager.h"
 #include "whaledesk/WhaleSearchBandPolicy.h"
 #include "whaledesk/WhaleSystemSyncBridge.h"
@@ -820,6 +821,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         return result;
     }
 
+    if (args.find(L"--onboarding") != std::wstring_view::npos) {
+        const auto wiz = whaledesk::onboarding::ShowFirstRunWizard(instance, nullptr, true);
+        if (wiz.openControlCenter) {
+            if (const HWND helper = FindWindowW(whaledesk::search_band::kSearchBandHelperClass, nullptr)) {
+                PostMessageW(helper, WM_COMMAND, MAKEWPARAM(102, BN_CLICKED), 0);
+            }
+        }
+        if (SUCCEEDED(com)) CoUninitialize();
+        return 0;
+    }
+
     const bool startupLaunch = whaledesk::startup::IsStartupLaunch(args);
     const auto creatorKind = whaledesk::creator::ParseCommandLine(args);
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\WhaleDesK.Native.Search.Singleton");
@@ -855,7 +867,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         return forwardedResult;
     }
 
-    if (!startupLaunch) whaledesk::startup::PromptForConsentIfNeeded();
+    if (!startupLaunch && !whaledesk::onboarding::NeedsOnboarding()) {
+        whaledesk::startup::PromptForConsentIfNeeded();
+    }
 
     whaledesk::SearchWindow window(instance);
     const bool showSearchOnLaunch =

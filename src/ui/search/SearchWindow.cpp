@@ -1428,7 +1428,9 @@ void SearchWindow::HandleTray(UINT mouseMessage) {
     AppendMenuW(menu, MF_STRING, kTrayPerformance, L"性能与节能设置");
     AppendMenuW(menu, MF_STRING, kTrayToggleWallpaper,
                 wallpaperEnabled ? L"暂停动态壁纸" : L"恢复动态壁纸");
+    constexpr UINT kTrayOnboarding = 5107;
     AppendMenuW(menu, MF_STRING, kTrayStartupSettings, L"开机启动设置");
+    AppendMenuW(menu, MF_STRING, kTrayOnboarding, L"首次启动引导");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kTrayExit, L"退出鲸鱼");
 
@@ -1461,6 +1463,10 @@ void SearchWindow::HandleTray(UINT mouseMessage) {
         InvalidateWallpaperBackdrop();
         Draw();
     } else if (command == kTrayStartupSettings) startup::OpenWindowsStartupSettings();
+    else if (command == kTrayOnboarding) {
+        const auto wiz = onboarding::ShowFirstRunWizard(instance_, hwnd_, true);
+        if (wiz.openControlCenter) OpenSettingsCenter();
+    }
     else if (command == kTrayExit) ExitApplication();
 }
 
@@ -1703,7 +1709,12 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
     case WM_TIMER:
         if (wParam == kFirstRunTimerId) {
             KillTimer(hwnd_, kFirstRunTimerId);
-            demo::MaybeShowFirstRun(hwnd_);
+            if (onboarding::NeedsOnboarding()) {
+                const auto wiz = onboarding::ShowFirstRunWizard(instance_, hwnd_, false);
+                if (wiz.openControlCenter) OpenSettingsCenter();
+            } else {
+                demo::MaybeShowFirstRun(hwnd_);
+            }
             return 0;
         }
         if (wParam == kTrayRestoreTimerId) {

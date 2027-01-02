@@ -155,6 +155,33 @@ bool EnableStartup(std::wstring* error) {
         : SetUnpackagedStartupEnabled(true, error);
 }
 
+bool IsPackagedStartupEnabled() {
+    bool enabled = false;
+    std::thread worker([&] {
+        try {
+            winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            const auto task = winrt::Windows::ApplicationModel::StartupTask::GetAsync(
+                kStartupTaskId).get();
+            if (task) {
+                enabled = task.State() ==
+                    winrt::Windows::ApplicationModel::StartupTaskState::Enabled;
+            }
+        } catch (...) {
+            enabled = false;
+        }
+    });
+    worker.join();
+    return enabled;
+}
+
+bool IsUnpackagedStartupEnabled() {
+    DWORD type = 0;
+    DWORD size = 0;
+    const LONG result = RegGetValueW(
+        HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, &type, nullptr, &size);
+    return result == ERROR_SUCCESS && size > sizeof(wchar_t);
+}
+
 bool IsStartupArgument(std::wstring_view commandLine) {
     constexpr std::wstring_view argument = L"--startup";
     std::size_t position = commandLine.find(argument);
@@ -321,6 +348,24 @@ void RegisterExplorerWallpaperVerb() {
     };
     registerPackageAssoc(L"Software\\Classes\\.wdwall", L"WhaleDesK.WallpaperPackage", L"WhaleDesK 动态壁纸包");
     registerPackageAssoc(L"Software\\Classes\\.wdwidget", L"WhaleDesK.WidgetPackage", L"WhaleDesK 桌面小组件包");
+}
+
+bool IsStartupEnabled() {
+    return IsPackaged() ? IsPackagedStartupEnabled() : IsUnpackagedStartupEnabled();
+}
+
+bool SetStartupEnabled(bool enabled, std::wstring* error) {
+    const bool ok = IsPackaged()
+        ? SetPackagedStartupEnabled(enabled, error)
+        : SetUnpackagedStartupEnabled(enabled, error);
+    if (ok) {
+        if (!RecordConsent()) log::Warn(L"Startup", L"无法保存启动授权选择");
+    }
+    return ok;
+}
+
+void RecordConsentDecision() {
+    if (!RecordConsent()) log::Warn(L"Startup", L"无法保存启动授权选择");
 }
 
 void OpenWindowsStartupSettings() {

@@ -46,6 +46,7 @@
       'about.linksDesc': 'WhaleDesK 默认本地运行、零额外云端遥测，仅在你主动配置 AI 接口时发起请求。',
       'about.privacyBtn': '隐私政策',
       'about.noticesBtn': '第三方开源许可',
+      'about.onboardingBtn': '重新打开新手引导',
       'about.issuesBtn': '问题反馈 (GitHub Issues)',
       'about.repoBtn': '项目仓库',
     },
@@ -81,6 +82,7 @@
       'about.linksDesc': 'WhaleDesK runs locally with zero telemetry. Network calls occur only when you configure an AI provider.',
       'about.privacyBtn': 'Privacy Policy',
       'about.noticesBtn': 'Third-Party Notices',
+      'about.onboardingBtn': 'Re-run Setup Wizard',
       'about.issuesBtn': 'Report Issue (GitHub)',
       'about.repoBtn': 'Repository',
     },
@@ -898,6 +900,9 @@
     try {
       const info = await rpc('getAboutInfo');
       state.about = info;
+      if (info.language && info.language !== state.lang) {
+        applyLanguage(info.language);
+      }
       $('aboutVersionLine').textContent = `v${info.version || '0.1.3'} · ${info.company || 'GoodLoongStudio'}`;
       $('aboutArchBadge').textContent = info.arch || 'x64';
       const isEn = state.lang === 'en-US';
@@ -981,6 +986,7 @@
     document.querySelectorAll('.lang-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         applyLanguage(btn.dataset.langChoice);
+        rpc('setLanguage', { language: btn.dataset.langChoice }).catch(() => {});
         if (state.tab === 'about' && state.about) loadAbout();
       });
     });
@@ -1257,6 +1263,7 @@
     });
     $('aboutPrivacyBtn').addEventListener('click', () => rpc('openLocalDoc', { doc: 'privacy' }).catch((e) => toast(e.message, 'err')));
     $('aboutNoticesBtn').addEventListener('click', () => rpc('openLocalDoc', { doc: 'notices' }).catch((e) => toast(e.message, 'err')));
+    $('aboutOnboardingBtn').addEventListener('click', () => rpc('openOnboarding').catch((e) => toast(e.message, 'err')));
     $('aboutIssuesBtn').addEventListener('click', () => rpc('openExternalUrl', { url: 'https://github.com/GoodLoongStudio/WhaleDesk/issues' }).catch((e) => toast(e.message, 'err')));
     $('aboutRepoBtn').addEventListener('click', () => rpc('openExternalUrl', { url: 'https://github.com/GoodLoongStudio/WhaleDesk' }).catch((e) => toast(e.message, 'err')));
 

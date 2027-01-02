@@ -52,6 +52,23 @@ inline bool SaveUiThemeMode(UiThemeMode mode) {
     return WritePrivateProfileStringW(L"UI", L"Theme", UiThemeModeKey(mode), file.c_str()) != FALSE;
 }
 
+inline std::wstring LoadUiLanguage() {
+    const std::filesystem::path file = paths::StateFile(L"ui.ini");
+    if (file.empty()) return L"zh-CN";
+    wchar_t buf[32]{};
+    GetPrivateProfileStringW(L"UI", L"Language", L"zh-CN", buf, 32, file.c_str());
+    return _wcsicmp(buf, L"en-US") == 0 ? L"en-US" : L"zh-CN";
+}
+
+inline bool SaveUiLanguage(std::wstring_view lang) {
+    const std::filesystem::path dir = paths::EnsureStateRoot();
+    if (dir.empty()) return false;
+    const std::filesystem::path file = dir / L"ui.ini";
+    const wchar_t* normalized =
+        (lang.size() == 5 && _wcsnicmp(lang.data(), L"en-US", 5) == 0) ? L"en-US" : L"zh-CN";
+    return WritePrivateProfileStringW(L"UI", L"Language", normalized, file.c_str()) != FALSE;
+}
+
 inline bool SystemPrefersDarkTheme() noexcept {
     DWORD value = 1;
     DWORD size = sizeof(value);
@@ -86,6 +103,7 @@ inline void NotifyUiThemeChanged() noexcept {
     const UINT msg = UiThemeChangedMessage();
     if (msg == 0) return;
     static constexpr const wchar_t* kTargets[] = {
+        L"WhaleDesK.Native.SearchHelper",
         L"WhaleDesK.Native.SearchBandHelper",
         L"WhaleDesK.Native.ConversationPanel",
         L"WhaleDesK.Native.DesktopLibrary",

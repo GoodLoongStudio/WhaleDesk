@@ -240,6 +240,7 @@ set(WHALEDESK_APP_SOURCES
     app/StartupManager.cpp
     ui/search/SearchWindow.cpp
     ui/settings/SettingsCenterWindow.cpp
+    ui/onboarding/FirstRunWizard.cpp
     ui/ai/ConversationPanel.cpp
 
     ai/pi/PiRuntime.cpp

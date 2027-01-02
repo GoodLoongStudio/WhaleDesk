@@ -523,6 +523,7 @@ std::wstring BuildAboutInfoJson() {
        << L",\"issuesUrl\":" << JsonEscapeString(kIssuesUrl)
        << L",\"privacyUrl\":" << JsonEscapeString(kPrivacyUrl)
        << L",\"noticesUrl\":" << JsonEscapeString(kNoticesUrl)
+       << L",\"language\":" << JsonEscapeString(ui::LoadUiLanguage())
        << L"}";
     return ss.str();
 }
@@ -1475,6 +1476,24 @@ struct WallpaperControlCenterWebUi::Impl {
         }
         if (action == L"openCreator") {
             PostDeferred(DeferredAction::Kind::OpenCreator, msg.GetString(L"domain", L"wallpaper"));
+            replyOk(L"{}");
+            return;
+        }
+        if (action == L"setLanguage") {
+            const std::wstring lang = msg.GetString(L"language", L"zh-CN");
+            ui::SaveUiLanguage(lang);
+            replyOk(L"{\"language\":" + JsonEscapeString(ui::LoadUiLanguage()) + L"}");
+            return;
+        }
+        if (action == L"openOnboarding") {
+            const fs::path exe = paths::ExecutableDirectory() / L"WhaleDesK.exe";
+            std::error_code ec;
+            if (!fs::is_regular_file(exe, ec) || ec) {
+                replyErr(L"未找到 WhaleDesK.exe 主程序。");
+                return;
+            }
+            ShellExecuteW(parent, L"open", exe.c_str(), L"--onboarding",
+                          exe.parent_path().c_str(), SW_SHOWNORMAL);
             replyOk(L"{}");
             return;
         }
