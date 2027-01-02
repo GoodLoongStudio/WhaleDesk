@@ -37,7 +37,7 @@ S3 WALL-01～07（运行时扩展，守 S1 稳定门）；S4 WPRO 全套（除 C
 | 资产 | 位置 | 现状 | 本轮动作 |
 |---|---|---|---|
 | `SceneClock` / `ParameterSlewSet` | `src/include/whaledesk/WhaleSceneTimelinePolicy.h` 的 `SceneClock`(65) 与 `ParameterSlewSet`(136)；`src/content/runtime/WhaleSceneTimelinePolicy.cpp:31-149`；测试 37 处引用 | 纯逻辑完备、**零生产调用方** | 接进播放宿主，不重写算法 |
-| `WidgetDataActionContract`（Provider 六态 + 幂等 Registry） | `src/include/whaledesk/WidgetDataActionContract.h:29-160`；`src/desktop/widgets/WidgetDataActionContract.cpp`；41 项 + 变异 | 纯逻辑交付，官方 Provider/动作注册表无生产调用方 | 接生产，不改契约形状 |
+| `ProviderState` / `WidgetActionRegistry`（Provider 六态 + 幂等 Registry） | `src/include/whaledesk/WidgetDataActionContract.h:29-150`；`src/desktop/widgets/WidgetDataActionContract.cpp`；41 项 + 变异 | 纯逻辑交付，官方 Provider/动作注册表无生产调用方 | 接生产，不改契约形状 |
 | P0 各纯逻辑策略（CyclePolicy / RowAdmission / LibraryRowFilter / RestoreMerge / IniReadLimit / BandOrder） | 板表 P0-03～09 | 断言 + 变异全红，已接各自读点 | 保留，只补真机循环证据 |
 | SEARCH 各策略（Generation 435 / Notice 24 / GozRecovery 61 / 排序 22 / 去重 19） | 板表 SEARCH-02～04 | 已接回 `GozSearch` / `AppSearch::BuildIndex` | 保留，补 SEARCH-04 真机恢复与 SEARCH-05 自动转 AI |
 | `WhaleProfileSwitchGuard`(31) | 板表 AI-05 | 五处判定收成一道闸门 | 补真机观感，不重写 |

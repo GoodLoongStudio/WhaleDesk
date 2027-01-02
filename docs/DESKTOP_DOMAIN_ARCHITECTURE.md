@@ -18,9 +18,6 @@ WhaleDesKWallpaper.exe
 ├─ Widgets
 ├─ Automation
 └─ Performance
-
-WhaleDesKHarness.exe
-└─ DeepSeek Harness host
 ```
 
 这是小进程架构，不是微服务。进程数量保持少，模块 ownership 保持明确。
@@ -43,7 +40,6 @@ src/
 │  ├─ shell/
 │  ├─ wallpaper/
 │  └─ widgets/
-├─ harness/
 ├─ search/
 ├─ ui/
 └─ include/whaledesk/
@@ -181,10 +177,6 @@ UI 不拥有 domain rules，也不承担 Wallpaper/Scene/Widget Editor 职责。
 ### Search — `src/search/` + `src/ui/search/`
 
 `src/search/` 负责应用/文件搜索能力；`src/ui/search/` 只负责 Search surface 与输入交互。
-
-### Harness — `src/harness/`
-
-负责独立 DeepSeek Harness host 生命周期、配置 bridge 与 bundled runtime bootstrap；不负责桌面 domain persistence。
 
 ## 4. Desktop Control
 

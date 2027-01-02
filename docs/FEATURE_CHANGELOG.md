@@ -21,6 +21,20 @@
 
 ---
 
+## Phase 0 商业化安全加固与精简 — 2027-01-02
+
+- **类型**：Changed / Removed / Fixed / Improved。界面：AI / Settings / Packaging。
+- **用户可感知变化**：
+  - **移除 DeepSeek Harness**：移除 `WhaleDesKHarness.exe`、`@deepseek-ai/dsh` 及侧边栏工作台入口，升级安装会自动清理旧的 `WhaleDesKHarness.exe`，并裁剪非 Windows 预编译依赖，显著减小安装包体积与常驻内存。
+  - **AI 安全加固**：简单模式默认关闭命令行与直接文件改写（仅保留受控桌面与只读工具）；高级模式取消自动放行，执行 `bash`/`edit`/`write` 前通过宿主确认卡逐次审批，并从子进程环境剥离 API Key；文件工具拦截可执行脚本/ADS 并默认禁止静默覆盖。
+  - **日志与崩溃诊断**：运行日志从桌面迁至 `%LOCALAPPDATA%\WhaleDesK\Logs`（5MB×5 自动轮转、敏感凭据脱敏、异步写入）；三个常驻进程改用无弹窗的 `MiniDumpWriteDump` 崩溃转储并保留最近 10 份，CI 独立上传 PDB 符号产物。
+  - **版本信息与卸载修复**：统一根目录 `VERSION`（`0.1.3`），所有 4 个 EXE 补齐版本与厂商信息（`GoodLoongStudio`）；卸载会先停止运行中进程并清理 `UI/`、`LICENSE`、`THIRD-PARTY-NOTICES.md` 与 `.fastdev-state.json`。
+  - **控制中心加固**：WebView2 默认关闭 DevTools（可通过 `WHALEDESK_ALLOW_DEVTOOLS=1` 开启），`getAiProfileKey` 不再回传明文 Key，仅返回掩码预览。
+- **验证级别**：本机契约测试与路径布局门通过；待 CI 构建与真机确认。
+- **对应提交**：`6ef60600`。
+
+---
+
 ## 修复输入框拉到最低时的溢出显示 — 2027-01-02
 
 - **类型**：Fixed。界面：AI。

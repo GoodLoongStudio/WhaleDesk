@@ -17,6 +17,13 @@ WhaleDesK 所有显著变更均记录于此文件。
 
 > 当前内容以 `main` 为准。RC 版本号尚未提升;最终 version bump 只在 Issue #60 的真机验收、参考机性能基线和同一 SHA 发布链验证完成后执行。
 
+### 2027-01-02 · Phase 0 零成本商业化加固（`6ef60600`）
+
+- **Removed (`OPT-00`)**：按微软商店 + Steam 工坊路线决策，彻底移除 DeepSeek Harness（`src/harness/`、`WhaleDesKHarness.exe`、`@deepseek-ai/dsh`），重生成 `runtime/agent/package-lock.json` 并裁剪非 Windows 预编译目录。
+- **Security (`OPT-01` / `OPT-05`)**：AI 简单模式物理剔除 `bash/edit/write/read/grep/find/ls`；高级模式切到 `--no-approve` + `defaultProjectTrust: "never"` + `tool_call` 逐次确认卡并过滤 `bash` 密钥环境变量；`NativeTools.cpp` 接入 `WhaleToolSafetyPolicy.h` 与 RFC-8259 `WhaleJson.h`；控制中心默认关闭 WebView2 DevTools，`getAiProfileKey` 仅返回 `{hasKey, masked}`。
+- **Reliability (`OPT-02` / `OPT-03`)**：日志迁至 `%LOCALAPPDATA%\WhaleDesK\Logs` 并支持异步有界写入、5MB×5 轮转与凭据脱敏；三常驻进程接入零分配 `MiniDumpWriteDump` 崩溃转储（保留 10 份）并在 CI 独立产出 Release PDB 符号包。
+- **Packaging (`OPT-04`)**：新增根目录 `VERSION`（`0.1.3`）经 `file(CONFIGURE)` 生成 `WhaleDesKVersionGenerated.h`，统一 4 个 EXE 的 `VS_VERSION_INFO` 与 manifest/NSIS/MSIX 校验；卸载流程先终止运行中进程并清理 `UI/`、`LICENSE`、`THIRD-PARTY-NOTICES.md`、`.fastdev-state.json`。
+
 ### 2026-12-04 · 组件运行时:音乐、行情、网页、视频与 D3D 文字
 
 此前这五样都只能写进 manifest,没有执行器。现在:
