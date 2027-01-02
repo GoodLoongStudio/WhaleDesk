@@ -174,9 +174,11 @@ $runtimeMetadata = @(Get-ChildItem $agentModules -Recurse -Force -File -ErrorAct
         $_.Name -eq '.gitattributes'
     })
 foreach ($metadata in $runtimeMetadata) { Remove-Item $metadata.FullName -Force -ErrorAction SilentlyContinue }
-# Remove non-Windows native optional binary packages (e.g. macOS/Linux clipboard prebuilds).
+# Remove non-Windows native optional binary packages and opposite-arch Windows prebuilds.
+$oppositeArch = if ($Architecture -eq 'x64') { 'arm64' } else { 'x64' }
+$foreignArchPattern = "-(darwin|linux)-|-win32-$oppositeArch($|-)"
 foreach ($foreignDir in @(Get-ChildItem $agentModules -Directory -Recurse -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '-(darwin|linux)-' -and $_.FullName -notmatch '\\node_modules\\pi\\dist' } |
+    Where-Object { $_.Name -match $foreignArchPattern -and $_.FullName -notmatch '\\node_modules\\pi\\dist' } |
     Sort-Object { $_.FullName.Length } -Descending)) {
     if (Test-Path $foreignDir.FullName -PathType Container) {
         Remove-Item $foreignDir.FullName -Recurse -Force -ErrorAction SilentlyContinue

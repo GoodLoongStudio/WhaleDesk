@@ -3,11 +3,10 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap desktop desktop6 rescap">
+  IgnorableNamespaces="uap desktop rescap">
 
-  <Identity Name="{{IDENTITY_NAME}}" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="x64" />
+  <Identity Name="{{IDENTITY_NAME}}" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="{{ARCHITECTURE}}" />
 
   <Properties>
     <DisplayName>{{PACKAGE_NAME}}</DisplayName>
@@ -28,8 +27,6 @@
 
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="packagedServices" />
-    <rescap:Capability Name="localSystemServices" />
   </Capabilities>
 
   <Applications>
@@ -50,16 +47,6 @@
             Enabled="true"
             DisplayName="鲸鱼桌面" />
         </desktop:Extension>
-        <desktop6:Extension
-          Category="windows.service"
-          Executable="Index\WhaleDesKIndexd.exe"
-          EntryPoint="Windows.FullTrustApplication">
-          <desktop6:Service
-            Name="whaledesk-index"
-            StartupType="auto"
-            StartAccount="localSystem"
-            Arguments="run --service" />
-        </desktop6:Extension>
       </Extensions>
     </Application>
   </Applications>

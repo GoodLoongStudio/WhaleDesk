@@ -192,6 +192,10 @@ jobs:
           if ($task.DisplayName -ne '鲸鱼桌面') { throw "Unexpected startup display name: $($task.DisplayName)" }
           if ($manifest.Package.Identity.Version -ne '0.1.3.0') { throw "Unexpected MSIX version: $($manifest.Package.Identity.Version)" }
           if ($manifest.Package.Identity.Name -ne '52383Nontrix.42913C45ABF3E') { throw "Unexpected Store identity: $($manifest.Package.Identity.Name)" }
+          $rawManifest = Get-Content (Join-Path $unpack 'AppxManifest.xml') -Raw
+          foreach ($forbidden in @('packagedServices', 'localSystemServices', 'windows.service')) {
+            if ($rawManifest.Contains($forbidden)) { throw "MSIX manifest must not request restricted capability/service: $forbidden" }
+          }
           foreach ($relative in @(
             'Widgets\GlassClock.mdwidget\manifest.json',
             'Widgets\GlassClock.mdwidget\scene.json',

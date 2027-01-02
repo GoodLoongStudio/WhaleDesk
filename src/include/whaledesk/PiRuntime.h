@@ -3,6 +3,7 @@
 #include "whaledesk/WhaleTurnLifecycle.h"
 #include "whaledesk/PiLaunchProfile.h"
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -119,8 +120,14 @@ private:
     void RunTurn(ProviderSetup setup, std::wstring prompt, DeltaCallback onDelta, DoneCallback onDone,
                  ActivityCallback onActivity, std::stop_token stopToken);
     void CleanupProcess();
+    void CleanupProcessLocked();
+    void EnsureIdleReaper();
+    void ShutdownIdleReaper();
+    void TouchActivity() noexcept;
 
     std::jthread worker_;
+    std::jthread idleReaper_;
+    std::atomic<std::uint64_t> lastActivityTick_{0};
     // 轮次相位取代了原来的 busy_ bool:两态分不出"取消中"与"真的闲"。
     // 由 UI 线程写(AskAsync/Stop)、worker 线程写(RunTurn 收尾),所以是 atomic。
     std::atomic<turn_lifecycle::TurnPhase> turnPhase_{turn_lifecycle::TurnPhase::Idle};

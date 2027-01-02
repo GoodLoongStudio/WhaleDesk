@@ -1,5 +1,6 @@
 #include "whaledesk/WebWallpaperHost.h"
 #include "whaledesk/AppPaths.h"
+#include "whaledesk/WhaleWebView2CachePolicy.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -74,10 +75,10 @@ std::wstring SafeToken(std::wstring value) {
     return value;
 }
 
-fs::path WebUserDataDirectory(std::wstring_view token) {
+fs::path WebUserDataDirectory(std::wstring_view itemId, std::wstring_view token) {
     const fs::path root = paths::WebView2Root();
     return paths::EnsureDirectory(
-        root.empty() ? fs::path{} : root / L"Wallpaper" / SafeToken(std::wstring(token)));
+        root.empty() ? fs::path{} : root / L"Wallpaper" / webview2_cache::StableDesktopSurfaceSlot(itemId, token));
 }
 
 std::wstring QuoteArg(std::wstring_view value) {
@@ -406,7 +407,7 @@ private:
     }
 
     void InitializeWebView() {
-        const fs::path userData = WebUserDataDirectory(options_.token);
+        const fs::path userData = WebUserDataDirectory(options_.itemId, options_.token);
         const std::wstring userDataText = userData.wstring();
         const HRESULT start = CreateCoreWebView2EnvironmentWithOptions(
             nullptr, userDataText.c_str(), nullptr,

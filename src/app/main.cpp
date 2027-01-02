@@ -21,6 +21,7 @@
 #include "whaledesk/WhaleSystemSyncBridge.h"
 #include "whaledesk/WhaleContentArchive.h"
 #include "whaledesk/WhaleCrashHandler.h"
+#include "whaledesk/WhaleWebView2CachePolicy.h"
 #include "whaledesk/WhaleCreatorCliRunner.h"
 
 #include <windows.h>
@@ -886,6 +887,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     if (setWallpaperPath) window.ApplyExplorerWallpaper(*setWallpaperPath);
     if (creatorKind != whaledesk::creator::ContentCreatorKind::None)
         window.OpenContentCreator(creatorKind);
+
+    std::thread([] {
+        const auto stats = whaledesk::webview2_cache::CleanupStaleWebView2Caches(
+            whaledesk::paths::WebView2Root());
+        if (stats.removedDirs > 0) {
+            const unsigned long long mb = stats.reclaimedBytes / (1024ULL * 1024ULL);
+            whaledesk::log::Info(
+                L"CacheGC",
+                L"已清理过期 WebView2 缓存目录 " + std::to_wstring(stats.removedDirs) +
+                    L" 个，释放约 " + std::to_wstring(mb) + L" MB");
+        }
+    }).detach();
 
     const int result = window.RunMessageLoop();
     if (SUCCEEDED(com)) CoUninitialize();

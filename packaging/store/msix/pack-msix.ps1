@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory = $false)][string]$ConfigPath = (Join-Path $PSScriptRoot 'store-config.json'),
     [Parameter(Mandatory = $false)][string]$ManifestTemplate = (Join-Path $PSScriptRoot 'AppxManifest.template.xml'),
     [Parameter(Mandatory = $false)][string]$StoreAssetsDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'assets'),
+    [Parameter(Mandatory = $false)][ValidateSet('x64','arm64')][string]$Architecture = 'x64',
     [Parameter(Mandatory = $false)][string]$OutputMsix,
     [Parameter(Mandatory = $false)][string]$OutputMsixUpload,
     [Parameter(Mandatory = $false)][string]$WorkRoot = $env:TEMP
@@ -30,7 +31,7 @@ foreach ($key in @('identityName', 'publisher')) {
     if ($cfg.$key -like 'REPLACE_ME*') { throw "store-config.json '$key' is still a placeholder." }
 }
 
-if (-not $OutputMsix) { $OutputMsix = Join-Path $StageRoot (($cfg.packageName) + '-x64.msix') }
+if (-not $OutputMsix) { $OutputMsix = Join-Path $StageRoot (($cfg.packageName) + "-$Architecture.msix") }
 if (-not $OutputMsixUpload) { $OutputMsixUpload = [IO.Path]::ChangeExtension($OutputMsix, '.msixupload') }
 
 # 1. Locate MakeAppx.exe from the Windows SDK.
@@ -69,6 +70,7 @@ try {
         '{{VERSION}}'                 = $cfg.version
         '{{TARGET_DEVICE_FAMILY}}'    = $cfg.targetDeviceFamily
         '{{MIN_VERSION}}'             = $cfg.minVersion
+        '{{ARCHITECTURE}}'            = $Architecture
     }
     $manifestText = Get-Content $ManifestTemplate -Raw
     foreach ($k in $replacements.Keys) { $manifestText = $manifestText.Replace($k, $replacements[$k]) }

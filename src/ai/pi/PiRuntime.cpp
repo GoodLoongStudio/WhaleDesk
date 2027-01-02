@@ -282,8 +282,8 @@ void EmitActivity(const PiRuntime::ActivityCallback& callback, PiActivityKind ki
 } // namespace
 
 PiRuntime::~PiRuntime() {
-    Stop();
-    CleanupProcess();
+    Stop(); if (worker_.joinable()) worker_.join();
+    ShutdownIdleReaper(); CleanupProcess();
 }
 
 PiRuntime::ProviderSetup PiRuntime::BuildProviderSetup(const L3Agent& agent) const {
@@ -587,6 +587,7 @@ bool PiRuntime::LaunchProcess(const ProviderSetup& setup, std::wstring& error) {
     AppendRuntimeLog(L"Pi process started; mode=agent; node=" + setup.nodePath + L"; pi=" + setup.piPath +
                      L"; api=" + setup.apiType + L"; model=" + setup.model +
                      L"; shell=PowerShell; extension=" + extensionPath);
+    TouchActivity(); EnsureIdleReaper();
     return true;
 }
 
@@ -826,6 +827,7 @@ void PiRuntime::RunTurn(ProviderSetup setup, std::wstring prompt, DeltaCallback 
         if (onDone) onDone(L"Pi turn 未正常结束");
     }
     turnPhase_.store(turn_lifecycle::PhaseAfterWorkerExit(turnPhase_.load()));
+    TouchActivity();
 }
 
 void PiRuntime::AskAsync(const L3Agent& agent, std::wstring prompt, DeltaCallback onDelta, DoneCallback onDone,
@@ -889,8 +891,54 @@ void PiRuntime::ResetSession() {
     AppendRuntimeLog(L"Pi session reset requested");
 }
 
-void PiRuntime::CleanupProcess() {
-    std::scoped_lock lock(processMutex_);
+void PiRuntime::TouchActivity() noexcept {
+    lastActivityTick_.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void PiRuntime::ShutdownIdleReaper() {
+    if (idleReaper_.joinable()) {
+        idleReaper_.request_stop();
+        idleReaper_.join();
+    }
+}
+
+void PiRuntime::EnsureIdleReaper() {
+    if (idleReaper_.joinable()) return;
+    DWORD timeoutMs = 300000;
+    wchar_t overrideBuf[32]{};
+    const DWORD overrideLen = GetEnvironmentVariableW(
+        L"WHALEDESK_PI_IDLE_TIMEOUT_MS", overrideBuf, static_cast<DWORD>(std::size(overrideBuf)));
+    if (overrideLen > 0 && overrideLen < std::size(overrideBuf)) {
+        wchar_t* end = nullptr;
+        const unsigned long parsed = std::wcstoul(overrideBuf, &end, 10);
+        if (end != overrideBuf && parsed >= 5000 && parsed <= 3600000) {
+            timeoutMs = static_cast<DWORD>(parsed);
+        }
+    }
+    idleReaper_ = std::jthread([this, timeoutMs](std::stop_token stopToken) {
+        while (!stopToken.stop_requested()) {
+            for (int i = 0; i < 30 && !stopToken.stop_requested(); ++i) Sleep(500);
+            if (stopToken.stop_requested()) break;
+            if (turnPhase_.load() != turn_lifecycle::TurnPhase::Idle) continue;
+            const auto last = lastActivityTick_.load(std::memory_order_relaxed);
+            if (last == 0 || GetTickCount64() - last < timeoutMs) continue;
+            bool reaped = false;
+            {
+                std::scoped_lock lock(processMutex_);
+                if (process_ && turnPhase_.load() == turn_lifecycle::TurnPhase::Idle &&
+                    GetTickCount64() - lastActivityTick_.load(std::memory_order_relaxed) >= timeoutMs) {
+                    CleanupProcessLocked();
+                    reaped = true;
+                }
+            }
+            if (reaped) {
+                AppendRuntimeLog(L"Pi idle timeout reached; released Node worker");
+            }
+        }
+    });
+}
+
+void PiRuntime::CleanupProcessLocked() {
     if (inputWrite_) { CloseHandle(inputWrite_); inputWrite_ = nullptr; }
     if (outputRead_) { CloseHandle(outputRead_); outputRead_ = nullptr; }
     if (process_) {
@@ -904,6 +952,11 @@ void PiRuntime::CleanupProcess() {
     if (processThread_) { CloseHandle(processThread_); processThread_ = nullptr; }
     readBuffer_.clear();
     sessionSignature_.clear();
+}
+
+void PiRuntime::CleanupProcess() {
+    std::scoped_lock lock(processMutex_);
+    CleanupProcessLocked();
 }
 
 } // namespace whaledesk

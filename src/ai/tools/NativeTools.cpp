@@ -509,10 +509,15 @@ std::wstring ReadTextFileBounded(const fs::path& path, bool* tooLarge) {
 }
 
 NativeToolResult LoadContentSkill(std::string_view arguments) {
-    const auto requested = Utf8ToWide(ExtractJsonString(arguments, "name"));
+    whaledesk::json::JsonValue root;
+    if (!whaledesk::json::ParseJsonUtf8(arguments, root) ||
+        root.type != whaledesk::json::JsonValue::Type::Object) {
+        return {false, L"内容创作 skill 参数 JSON 无效。"};
+    }
 
-    // No name: hand back the index so the caller can see what is available.
-    if (requested.empty()) {
+    const auto* nameVal = root.Find("name");
+    // No name key: hand back the index so the caller can see what is available.
+    if (!nameVal) {
         const auto index = ContentSkillIndexPath();
         bool tooLarge = false;
         auto text = ReadTextFileBounded(index, &tooLarge);
@@ -520,6 +525,13 @@ NativeToolResult LoadContentSkill(std::string_view arguments) {
             return {false, L"内容创作 skill 索引不可用：" + index.wstring()};
         }
         return {true, text};
+    }
+    if (nameVal->type != whaledesk::json::JsonValue::Type::String) {
+        return {false, L"内容创作 skill 的 name 必须是字符串。"};
+    }
+    const auto requested = Utf8ToWide(nameVal->strVal);
+    if (requested.empty()) {
+        return {false, L"内容创作 skill 的 name 不能为空。"};
     }
 
     const auto path = ContentSkillPath(requested);

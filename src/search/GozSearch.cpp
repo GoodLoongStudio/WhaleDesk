@@ -1,10 +1,13 @@
 #include "whaledesk/GozSearch.h"
 #include "whaledesk/WhaleGozRecovery.h"
+#include <shlobj.h>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cwctype>
 #include <filesystem>
+#include <mutex>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -264,13 +267,20 @@ bool GozSearch::EnsurePipeAvailable(DWORD waitMs,
         CloseServiceHandle(manager);
     }
 
-    // 轮询。原来是 `do { ... } while (now < deadline)` —— 那会让 waitMs == 0
-    // 也先睡满 100ms。改成先判再睡,0 就是 0。
+    // When no elevated index service is installed (MSIX / Steam / standard user),
+    // return immediately instead of stalling 2 seconds per keystroke so the
+    // zero-privilege user-space file search fallback answers instantaneously.
     bool pipeUpAtExit = PipeAvailable();
-    const ULONGLONG deadline = GetTickCount64() + waitMs;
-    while (!pipeUpAtExit && GetTickCount64() < deadline) {
-        Sleep(100);
-        pipeUpAtExit = PipeAvailable();
+    const bool worthWaiting = serviceOpened &&
+        (startIssued ||
+         state == goz_recovery::GozServiceState::StartPending ||
+         state == goz_recovery::GozServiceState::Running);
+    if (worthWaiting) {
+        const ULONGLONG deadline = GetTickCount64() + waitMs;
+        while (!pipeUpAtExit && GetTickCount64() < deadline) {
+            Sleep(100);
+            pipeUpAtExit = PipeAvailable();
+        }
     }
 
     const auto decided = goz_recovery::DecideGozRecovery(pipeUpAtEntry, scmOpened,
@@ -286,6 +296,145 @@ bool GozSearch::Available() const {
     // merely because the named pipe is late during login/resume.
     return !FindClientBinary().empty();
 }
+
+namespace user_space_search {
+
+struct CachedFileEntry {
+    std::wstring path;
+    std::wstring nameLower;
+    std::wstring pathLower;
+};
+
+struct UserSpaceIndex {
+    std::mutex mutex;
+    ULONGLONG lastBuildTick{};
+    std::vector<CachedFileEntry> entries;
+};
+
+UserSpaceIndex& SharedUserIndex() {
+    static auto* index = new UserSpaceIndex();
+    return *index;
+}
+
+std::wstring ToLowerCopy(std::wstring_view input) {
+    std::wstring out;
+    out.reserve(input.size());
+    for (wchar_t ch : input) {
+        out.push_back(static_cast<wchar_t>(std::towlower(ch)));
+    }
+    return out;
+}
+
+bool ShouldSkipUserDir(std::wstring_view nameLower) noexcept {
+    return nameLower == L".git" || nameLower == L"node_modules" || nameLower == L"appdata" ||
+           nameLower == L"$recycle.bin" || nameLower == L"__pycache__" ||
+           nameLower == L"build" || nameLower == L"dist" || nameLower == L"target" ||
+           nameLower == L"obj" || nameLower == L".cache";
+}
+
+fs::path KnownFolderDir(REFKNOWNFOLDERID id) {
+    PWSTR raw = nullptr;
+    if (FAILED(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &raw)) || !raw) return {};
+    fs::path path(raw);
+    CoTaskMemFree(raw);
+    return path;
+}
+
+void ScanDirectoryBounded(const fs::path& dir, int maxDepth, std::size_t maxEntries,
+                          std::vector<CachedFileEntry>& out) {
+    if (dir.empty() || maxDepth < 0 || out.size() >= maxEntries) return;
+    std::error_code ec;
+    fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
+    if (ec) return;
+    const fs::directory_iterator end;
+    for (; it != end && out.size() < maxEntries; it.increment(ec)) {
+        if (ec) { ec.clear(); continue; }
+        const fs::path itemPath = it->path();
+        const std::wstring name = itemPath.filename().wstring();
+        if (name.empty()) continue;
+        std::wstring nameLower = ToLowerCopy(name);
+        std::error_code typeEc;
+        const bool isDir = it->is_directory(typeEc);
+        if (!typeEc && isDir && ShouldSkipUserDir(nameLower)) continue;
+        const std::wstring full = itemPath.wstring();
+        out.push_back(CachedFileEntry{full, std::move(nameLower), ToLowerCopy(full)});
+        if (!typeEc && isDir && maxDepth > 0) {
+            ScanDirectoryBounded(itemPath, maxDepth - 1, maxEntries, out);
+        }
+    }
+}
+
+std::vector<std::wstring> SplitQueryTokens(std::wstring_view query) {
+    std::vector<std::wstring> tokens;
+    const std::wstring lower = ToLowerCopy(query);
+    std::size_t i = 0;
+    while (i < lower.size()) {
+        while (i < lower.size() && (lower[i] == L' ' || lower[i] == L'\t')) ++i;
+        if (i >= lower.size()) break;
+        std::size_t j = i;
+        while (j < lower.size() && lower[j] != L' ' && lower[j] != L'\t') ++j;
+        tokens.emplace_back(lower.substr(i, j - i));
+        i = j;
+    }
+    return tokens;
+}
+
+bool QueryUserSpaceFiles(const std::wstring& query, DWORD maxResults, std::vector<std::wstring>& paths) {
+    paths.clear();
+    if (query.empty() || maxResults == 0) return false;
+    const auto tokens = SplitQueryTokens(query);
+    if (tokens.empty()) return false;
+
+    constexpr ULONGLONG kCacheTtlMs = 60000;
+    constexpr std::size_t kMaxEntries = 40000;
+    auto& index = SharedUserIndex();
+    std::lock_guard<std::mutex> lock(index.mutex);
+    const ULONGLONG now = GetTickCount64();
+    if (index.entries.empty() || now - index.lastBuildTick >= kCacheTtlMs) {
+        std::vector<CachedFileEntry> fresh;
+        fresh.reserve(4096);
+        const KNOWNFOLDERID deepRoots[] = {
+            FOLDERID_Desktop,
+            FOLDERID_Documents,
+            FOLDERID_Downloads,
+            FOLDERID_Pictures,
+            FOLDERID_Videos,
+            FOLDERID_Music,
+        };
+        for (const auto& folderId : deepRoots) {
+            ScanDirectoryBounded(KnownFolderDir(folderId), 5, kMaxEntries, fresh);
+        }
+        ScanDirectoryBounded(KnownFolderDir(FOLDERID_Profile), 0, kMaxEntries, fresh);
+        index.entries = std::move(fresh);
+        index.lastBuildTick = now;
+    }
+
+    std::vector<std::wstring> nameHits;
+    std::vector<std::wstring> pathHits;
+    for (const auto& entry : index.entries) {
+        bool allInName = true;
+        bool allInPath = true;
+        for (const auto& tok : tokens) {
+            if (entry.nameLower.find(tok) == std::wstring::npos) allInName = false;
+            if (entry.pathLower.find(tok) == std::wstring::npos) { allInPath = false; break; }
+        }
+        if (!allInPath) continue;
+        if (allInName) {
+            nameHits.push_back(entry.path);
+            if (nameHits.size() >= maxResults) break;
+        } else if (pathHits.size() < maxResults) {
+            pathHits.push_back(entry.path);
+        }
+    }
+    paths = std::move(nameHits);
+    for (auto& hit : pathHits) {
+        if (paths.size() >= maxResults) break;
+        paths.push_back(std::move(hit));
+    }
+    return true;
+}
+
+} // namespace user_space_search
 
 bool GozSearch::Query(HWND replyWindow, const std::wstring& query, DWORD maxResults) const {
     if (!replyWindow || !IsWindow(replyWindow) || query.empty() || maxResults == 0) return false;
@@ -304,7 +453,10 @@ bool GozSearch::Query(HWND replyWindow, const std::wstring& query, DWORD maxResu
         goz_recovery::GozRecoveryOutcome recovery{goz_recovery::GozRecoveryOutcome::NotNeeded};
         const bool pipeReady = EnsurePipeAvailable(2000, &recovery);
         lastRecovery_ = recovery;
-        const bool succeeded = pipeReady && RunGozQuery(binary, query, maxResults, paths);
+        bool succeeded = pipeReady && RunGozQuery(binary, query, maxResults, paths);
+        if (!succeeded && !pipeReady) {
+            succeeded = user_space_search::QueryUserSpaceFiles(query, maxResults, paths);
+        }
         if (!state->generation.ShouldDeliver(claimed) || !IsWindow(replyWindow)) return;
 
         // Always notify the UI. Returning silently on a CLI timeout/error leaves
@@ -328,10 +480,11 @@ std::vector<SearchResult> GozSearch::QuerySync(const std::wstring& query, DWORD 
     if (binary.empty()) return results;
     // 同步查询也记恢复结论:同一个对象上,后一次异步查询会覆盖它,
     // 而那是正确的 —— 最近的才是用户要看的。
-    if (!EnsurePipeAvailable(1500, &lastRecovery_)) return results;
-
     std::vector<std::wstring> paths;
-    if (!RunGozQuery(binary, query, maxResults, paths, kL3SyncQueryTimeoutMs)) return results;
+    const bool pipeReady = EnsurePipeAvailable(1500, &lastRecovery_);
+    const bool ok = (pipeReady && RunGozQuery(binary, query, maxResults, paths, kL3SyncQueryTimeoutMs)) ||
+                    (!pipeReady && user_space_search::QueryUserSpaceFiles(query, maxResults, paths));
+    if (!ok) return results;
     results.reserve(paths.size());
     for (std::size_t i = 0; i < paths.size(); ++i) {
         const auto& fullPath = paths[i];

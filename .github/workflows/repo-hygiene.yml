@@ -566,3 +566,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify Phase 1 store-readiness, cache GC, fallback search, and slimming contracts
+        shell: bash
+        run: |
+          out=$(node tests/phase1-store-and-slimming.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }

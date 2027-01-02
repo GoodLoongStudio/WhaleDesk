@@ -100,6 +100,9 @@ IndexUpgradeStopped:
     Sleep 500
     RMDir /r "$INSTDIR\Goz"
     RMDir /r "$INSTDIR\Wallpapers"
+    RMDir /r "$INSTDIR\AI"
+    RMDir /r "$INSTDIR\UI"
+    Delete "$INSTDIR\.fastdev-state.json"
     Delete "$INSTDIR\WhaleDesKHarness.exe"
 
     SetOutPath "$INSTDIR"
