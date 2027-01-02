@@ -32,17 +32,6 @@ constexpr wchar_t kWidgetRuntimeReloadMessageName[] = L"WhaleDesK.WidgetRuntimeR
 constexpr DWORD kRuntimeReadyTimeoutMs = 5000;
 constexpr DWORD kRuntimeReadyPollMs = 100;
 
-struct RuntimeHelper {
-    const wchar_t* mutexName;
-    const wchar_t* mode;
-};
-
-constexpr RuntimeHelper kRuntimeHelpers[] = {
-    {kShellMutex, kShellMode},
-    {kWebRuntimeMutex, kWebRuntimeMode},
-    {kWidgetRuntimeMutex, kWidgetRuntimeMode},
-};
-
 fs::path ModuleDirectory() {
     std::wstring path(32768, L'\0');
     const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));

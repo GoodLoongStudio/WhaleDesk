@@ -3,7 +3,9 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cwchar>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <system_error>
 #include <utility>
