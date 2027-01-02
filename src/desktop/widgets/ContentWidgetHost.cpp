@@ -386,6 +386,7 @@ struct ContentWidgetHostApp {
     HINSTANCE instance{};
     HWND parent{};
     HWND messageWindow{};
+    UINT currentRefreshTimerMs{0};
     bool paused{};
     bool weatherStarted{};
     NativeWeatherService weatherService;
@@ -1398,6 +1399,31 @@ struct ContentWidgetHostApp {
         DesktopShellHost shell;
         std::wstring shellError;
         if (shell.EnsureCurrent(&shellError)) shell.RepairKnownWhaleDesKSurfaces();
+        ScheduleNextRefreshTimer();
+    }
+
+    void UpdateRefreshTimer(UINT desiredMs) {
+        if (!messageWindow || !IsWindow(messageWindow)) return;
+        if (desiredMs == currentRefreshTimerMs) return;
+        SetTimer(messageWindow, kRefreshTimerId, desiredMs, nullptr);
+        currentRefreshTimerMs = desiredMs;
+    }
+
+    void ScheduleNextRefreshTimer() {
+        if (paused || slots.empty()) {
+            UpdateRefreshTimer(1000u);
+            return;
+        }
+        const ULONGLONG now = GetTickCount64();
+        UINT minWait = 1000u;
+        for (const auto& slot : slots) {
+            if (!slot || !slot->hwnd || !IsWindow(slot->hwnd)) continue;
+            const UINT remaining = (slot->nextRefreshAt <= now)
+                ? kRefreshTickMs
+                : static_cast<UINT>(std::min<ULONGLONG>(1000ULL, slot->nextRefreshAt - now));
+            minWait = std::min(minWait, std::max(kRefreshTickMs, remaining));
+        }
+        UpdateRefreshTimer(minWait);
     }
 
     void RepaintDue() {
@@ -1407,6 +1433,7 @@ struct ContentWidgetHostApp {
             if (!slot || !slot->hwnd || !IsWindow(slot->hwnd)) continue;
             if (slot->nextRefreshAt == 0 || now >= slot->nextRefreshAt) PaintSlot(*slot);
         }
+        ScheduleNextRefreshTimer();
     }
 
     void SetPaused(bool value) {
@@ -1417,6 +1444,7 @@ struct ContentWidgetHostApp {
                 if (slot && slot->hwnd && IsWindow(slot->hwnd)) PaintSlot(*slot);
             }
         }
+        ScheduleNextRefreshTimer();
     }
 
     int Run() {
@@ -1424,7 +1452,7 @@ struct ContentWidgetHostApp {
         WriteDiagnostics(L"Content Direct2D Widget host started parent=" + HandleText(parent));
         whaledesk::log::Info(L"ContentWidgetHost", L"Content 组件宿主启动: parent=" + HandleText(parent));
         SetTimer(messageWindow, kSyncTimerId, kSyncIntervalMs, nullptr);
-        SetTimer(messageWindow, kRefreshTimerId, kRefreshTickMs, nullptr);
+        UpdateRefreshTimer(1000u);
         SyncFromStore();
 
         MSG message{};

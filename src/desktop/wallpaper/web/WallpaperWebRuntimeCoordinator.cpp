@@ -23,6 +23,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <iterator>
 #include <string>
@@ -38,11 +39,64 @@ namespace {
 constexpr wchar_t kWallpaperHostClass[] = L"WhaleDesK.Native.WallpaperHost";
 constexpr wchar_t kWallpaperSettingsClass[] = L"WhaleDesK.Native.WallpaperSettings";
 constexpr wchar_t kDesktopLibraryClass[] = L"WhaleDesK.Native.DesktopLibrary";
-constexpr std::chrono::milliseconds kTickInterval{250};
 constexpr ULONGLONG kStateRefreshMs = 1000;
 constexpr ULONGLONG kRecoveryCooldownMs = 3000;
 constexpr ULONGLONG kRecoveryStableResetMs = 30000;
 constexpr unsigned kMaxRecoveryAttempts = 3;
+
+struct FileStamp {
+    bool exists{false};
+    std::uint64_t size{0};
+    std::int64_t writeTicks{0};
+    bool operator==(const FileStamp&) const = default;
+};
+
+FileStamp ReadFileStamp(const fs::path& path) {
+    FileStamp stamp;
+    std::error_code ec;
+    if (path.empty() || !fs::exists(path, ec) || ec) return stamp;
+    const auto sz = fs::file_size(path, ec);
+    if (ec) return stamp;
+    const auto wt = fs::last_write_time(path, ec);
+    if (ec) return stamp;
+    stamp.exists = true;
+    stamp.size = static_cast<std::uint64_t>(sz);
+    stamp.writeTicks = static_cast<std::int64_t>(wt.time_since_epoch().count());
+    return stamp;
+}
+
+fs::path WidgetsManifestPath() {
+    return paths::DesktopWidgetsRoot() / L"widgets.ini";
+}
+
+fs::path WidgetSettingsPath() {
+    return paths::DesktopWidgetsRoot() / L"widget-settings.ini";
+}
+
+struct WidgetEnableFlags {
+    bool hasNative{false};
+    bool hasContent{false};
+};
+
+WidgetEnableFlags LoadWidgetEnableFlags() {
+    WidgetEnableFlags flags;
+    DesktopWidgetStore store;
+    std::wstring ignored;
+    if (!store.Load(&ignored)) return flags;
+    for (const auto& raw : store.Items()) {
+        const DesktopWidget widget = DesktopWidgetStore::Normalize(raw);
+        if (!widget.enabled) continue;
+        if (widget.kind == DesktopWidgetKind::Native &&
+            IsNativePresetSource(widget.source.wstring())) {
+            flags.hasNative = true;
+        } else if (widget.kind == DesktopWidgetKind::Content &&
+                   content::WhaleWidgetContentCatalog::IsContentSource(widget.source.wstring())) {
+            flags.hasContent = true;
+        }
+        if (flags.hasNative && flags.hasContent) break;
+    }
+    return flags;
+}
 
 fs::path WallpaperConfigPath() {
     const fs::path directory = paths::EnsureStateRoot();
@@ -182,30 +236,6 @@ std::vector<WebWallpaperRequest> WidgetWebPanelRequests(HWND parent) {
             requests.push_back(std::move(request));
     }
     return requests;
-}
-
-bool HasEnabledNativeWidgets() {
-    DesktopWidgetStore store;
-    std::wstring ignored;
-    if (!store.Load(&ignored)) return false;
-    for (const auto& raw : store.Items()) {
-        const DesktopWidget widget = DesktopWidgetStore::Normalize(raw);
-        if (widget.enabled && widget.kind == DesktopWidgetKind::Native &&
-            IsNativePresetSource(widget.source.wstring())) return true;
-    }
-    return false;
-}
-
-bool HasEnabledContentWidgets() {
-    DesktopWidgetStore store;
-    std::wstring ignored;
-    if (!store.Load(&ignored)) return false;
-    for (const auto& raw : store.Items()) {
-        const DesktopWidget widget = DesktopWidgetStore::Normalize(raw);
-        if (widget.enabled && widget.kind == DesktopWidgetKind::Content &&
-            content::WhaleWidgetContentCatalog::IsContentSource(widget.source.wstring())) return true;
-    }
-    return false;
 }
 
 bool SameRequest(const WebWallpaperRequest& a, const WebWallpaperRequest& b) {
@@ -358,7 +388,17 @@ struct WallpaperWebRuntimeCoordinator::Impl {
         HWND host = nullptr;
         HWND surfaceParent = nullptr;
         std::vector<WebWallpaperRequest> activeRequests;
+        std::vector<WebWallpaperRequest> cachedWidgetWebDesired;
         RuntimeState state;
+        FileStamp lastWallpaperStamp;
+        bool hasState = false;
+        FileStamp lastWidgetsStamp;
+        FileStamp lastWidgetSettingsStamp;
+        WidgetEnableFlags widgetFlags;
+        bool hasWidgetFlags = false;
+        bool hasCachedWidgetWebDesired = false;
+        HWND cachedWidgetWebParent = nullptr;
+        ULONGLONG nextWidgetTopologyCheck = 0;
         ULONGLONG nextRefresh = 0;
         ULONGLONG nextStackRepair = 0;
         ULONGLONG nextRecovery = 0;
@@ -385,10 +425,8 @@ struct WallpaperWebRuntimeCoordinator::Impl {
             return true;
         };
 
-        auto syncWidgetHosts = [&] {
+        auto syncWidgetHosts = [&](bool wantNative, bool wantContent) {
             if (scope != WallpaperWebRuntimeScope::Widgets) return;
-            const bool wantNative = HasEnabledNativeWidgets();
-            const bool wantContent = HasEnabledContentWidgets();
 
             if (wantNative && !nativeSurfaces.Active()) {
                 if (!nativeSurfaces.Start(surfaceParent))
@@ -429,7 +467,7 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                 resetRecovery();
                 if (scope == WallpaperWebRuntimeScope::Widgets) {
                     writeWebDiagnostics(L"desired=0");
-                    syncWidgetHosts();
+                    syncWidgetHosts(widgetFlags.hasNative, widgetFlags.hasContent);
                 }
                 else WriteDiagnostics(scope, L"未启用 Web 壁纸");
                 return true;
@@ -518,13 +556,39 @@ struct WallpaperWebRuntimeCoordinator::Impl {
             const bool scopeCanRun = surfaceParent && IsWindow(surfaceParent) &&
                 (scope == WallpaperWebRuntimeScope::Widgets || (host && IsWindow(host)));
             if (scopeCanRun && now >= nextRefresh) {
-                state = LoadRuntimeState(WallpaperConfigPath());
+                const fs::path wallpaperPath = WallpaperConfigPath();
+                const FileStamp currentWallpaperStamp = ReadFileStamp(wallpaperPath);
+                if (!hasState || currentWallpaperStamp != lastWallpaperStamp) {
+                    state = LoadRuntimeState(wallpaperPath);
+                    lastWallpaperStamp = currentWallpaperStamp;
+                    hasState = true;
+                }
                 std::vector<WebWallpaperRequest> desired;
                 if (scope == WallpaperWebRuntimeScope::WebWallpaper) {
                     const auto desiredInHost = DesiredRequests(host, state);
                     desired = MapRequestsToParent(host, surfaceParent, desiredInHost);
                 } else {
-                    desired = WidgetWebPanelRequests(surfaceParent);
+                    const FileStamp currentWidgetsStamp = ReadFileStamp(WidgetsManifestPath());
+                    const FileStamp currentSettingsStamp = ReadFileStamp(WidgetSettingsPath());
+                    const bool widgetsChanged = !hasWidgetFlags || currentWidgetsStamp != lastWidgetsStamp;
+                    if (widgetsChanged) {
+                        widgetFlags = LoadWidgetEnableFlags();
+                        lastWidgetsStamp = currentWidgetsStamp;
+                        hasWidgetFlags = true;
+                    }
+                    const bool webInputsChanged = !hasCachedWidgetWebDesired ||
+                                                  widgetsChanged ||
+                                                  currentSettingsStamp != lastWidgetSettingsStamp ||
+                                                  surfaceParent != cachedWidgetWebParent ||
+                                                  now >= nextWidgetTopologyCheck;
+                    if (webInputsChanged) {
+                        cachedWidgetWebDesired = WidgetWebPanelRequests(surfaceParent);
+                        lastWidgetSettingsStamp = currentSettingsStamp;
+                        cachedWidgetWebParent = surfaceParent;
+                        hasCachedWidgetWebDesired = true;
+                        nextWidgetTopologyCheck = now + 5000;
+                    }
+                    desired = cachedWidgetWebDesired;
                 }
 
                 const bool changed = !SameRequests(desired, activeRequests);
@@ -539,7 +603,7 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                         stackRepairNeeded = true;
                     }
                 } else if (scope == WallpaperWebRuntimeScope::Widgets) {
-                    syncWidgetHosts();
+                    syncWidgetHosts(widgetFlags.hasNative, widgetFlags.hasContent);
                 }
                 if (stackRepairNeeded || (nextStackRepair != 0 && now >= nextStackRepair)) {
                     repairStack();
@@ -549,8 +613,8 @@ struct WallpaperWebRuntimeCoordinator::Impl {
             }
 
             const bool hasWebWidgets = !activeRequests.empty();
-            const bool hasNativeWidgets = scope == WallpaperWebRuntimeScope::Widgets && HasEnabledNativeWidgets();
-            const bool hasContentWidgets = scope == WallpaperWebRuntimeScope::Widgets && HasEnabledContentWidgets();
+            const bool hasNativeWidgets = scope == WallpaperWebRuntimeScope::Widgets && widgetFlags.hasNative;
+            const bool hasContentWidgets = scope == WallpaperWebRuntimeScope::Widgets && widgetFlags.hasContent;
             const bool hasWidgetHostItems = hasNativeWidgets || hasContentWidgets;
             if (scopeCanRun && (hasWebWidgets || hasWidgetHostItems)) {
                 if (hasWebWidgets && !stoppedByPerformance) {
@@ -582,7 +646,7 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                     }
                 }
 
-                if (hasWidgetHostItems) syncWidgetHosts();
+                if (hasWidgetHostItems) syncWidgetHosts(widgetFlags.hasNative, widgetFlags.hasContent);
 
                 const auto error = surfaces.LastErrorText();
                 if (hasWebWidgets && !error.empty() && recoveryAttempts < kMaxRecoveryAttempts)
@@ -626,12 +690,13 @@ struct WallpaperWebRuntimeCoordinator::Impl {
                 if (hasContentWidgets) contentSurfaces.SetPaused(widgetPolicyHide);
             }
 
+            const DWORD waitMs = (hasWebWidgets || hasWidgetHostItems) ? 500u : 1000u;
             if (wakeEvent) {
-                if (WaitForSingleObject(wakeEvent, static_cast<DWORD>(kTickInterval.count())) == WAIT_OBJECT_0) {
+                if (WaitForSingleObject(wakeEvent, waitMs) == WAIT_OBJECT_0) {
                     nextRefresh = 0;
                 }
             } else {
-                std::this_thread::sleep_for(kTickInterval);
+                std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
             }
         }
 

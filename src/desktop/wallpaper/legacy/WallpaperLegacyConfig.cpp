@@ -2,6 +2,146 @@
 
 namespace whaledesk::wallpaper::legacy {
 
+namespace {
+
+std::wstring SanitizeIniValue(std::wstring_view raw) {
+    std::wstring out;
+    out.reserve(raw.size());
+    bool pendingSeparator = false;
+    bool pendingSpace = false;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        const wchar_t ch = raw[i];
+        if (ch == L'\r' || ch == L'\n') {
+            if (ch == L'\r' && i + 1 < raw.size() && raw[i + 1] == L'\n') ++i;
+            if (!out.empty()) pendingSeparator = true;
+            pendingSpace = false;
+            continue;
+        }
+        if (ch == L' ' || ch == L'\t') {
+            if (!out.empty() && !pendingSeparator) pendingSpace = true;
+            continue;
+        }
+        if (pendingSeparator) {
+            out += L" | ";
+            pendingSeparator = false;
+            pendingSpace = false;
+        } else if (pendingSpace) {
+            out.push_back(L' ');
+            pendingSpace = false;
+        }
+        out.push_back(ch);
+    }
+    return out;
+}
+
+std::wstring_view TrimIniView(std::wstring_view s) {
+    while (!s.empty() && (s.front() == L' ' || s.front() == L'\t' || s.front() == L'\r')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t' || s.back() == L'\r')) s.remove_suffix(1);
+    return s;
+}
+
+void CompactBloatedDiagnosticsLocked(const fs::path& configPath) {
+    std::error_code ec;
+    if (configPath.empty() || !fs::exists(configPath, ec) || ec) return;
+    const auto sz = fs::file_size(configPath, ec);
+    if (ec || sz <= 8192) return;
+
+    whaledesk::text::EnsureUtf16LeProfileFile(configPath, nullptr);
+    whaledesk::text::FlushProfileCache(configPath);
+
+    HANDLE inFile = CreateFileW(
+        configPath.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (inFile == INVALID_HANDLE_VALUE) return;
+
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(inFile, &fileSize) || fileSize.QuadPart < 2 ||
+        fileSize.QuadPart > 16 * 1024 * 1024 || (fileSize.QuadPart % 2) != 0) {
+        CloseHandle(inFile);
+        return;
+    }
+
+    const DWORD totalBytes = static_cast<DWORD>(fileSize.QuadPart);
+    std::string raw(totalBytes, '\0');
+    DWORD readTotal = 0;
+    while (readTotal < totalBytes) {
+        DWORD chunk = 0;
+        if (!ReadFile(inFile, raw.data() + readTotal, totalBytes - readTotal, &chunk, nullptr) || chunk == 0) {
+            CloseHandle(inFile);
+            return;
+        }
+        readTotal += chunk;
+    }
+    CloseHandle(inFile);
+
+    if (static_cast<unsigned char>(raw[0]) != 0xFF || static_cast<unsigned char>(raw[1]) != 0xFE) {
+        return;
+    }
+
+    const wchar_t* wdata = reinterpret_cast<const wchar_t*>(raw.data() + 2);
+    const std::size_t wlen = (raw.size() - 2) / sizeof(wchar_t);
+    std::wstring_view content(wdata, wlen);
+
+    std::wstring compacted;
+    compacted.reserve(std::min<std::size_t>(wlen, 8192));
+    bool inDiagnostics = false;
+    std::size_t dropped = 0;
+    std::size_t pos = 0;
+    while (pos < content.size()) {
+        const std::size_t nl = content.find(L'\n', pos);
+        const std::size_t end = (nl == std::wstring_view::npos) ? content.size() : nl;
+        std::wstring_view line = content.substr(pos, end - pos);
+        if (!line.empty() && line.back() == L'\r') line.remove_suffix(1);
+        const std::wstring_view trimmed = TrimIniView(line);
+        if (trimmed.size() >= 2 && trimmed.front() == L'[' && trimmed.back() == L']') {
+            inDiagnostics = (trimmed.size() == 13 && _wcsnicmp(trimmed.data(), L"[Diagnostics]", 13) == 0);
+        } else if (inDiagnostics && !trimmed.empty() && trimmed.front() == L'#') {
+            ++dropped;
+            pos = (nl == std::wstring_view::npos) ? content.size() : nl + 1;
+            continue;
+        }
+        compacted.append(line);
+        compacted.append(L"\r\n");
+        pos = (nl == std::wstring_view::npos) ? content.size() : nl + 1;
+    }
+
+    if (dropped == 0) return;
+
+    const fs::path tempPath = configPath.wstring() + L".compact-" +
+                              std::to_wstring(GetCurrentProcessId()) + L".tmp";
+    HANDLE outFile = CreateFileW(
+        tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (outFile == INVALID_HANDLE_VALUE) return;
+
+    const unsigned char bom[2]{0xFF, 0xFE};
+    DWORD written = 0;
+    bool writeOk = WriteFile(outFile, bom, sizeof(bom), &written, nullptr) && written == sizeof(bom);
+    if (writeOk && !compacted.empty()) {
+        const char* outPtr = reinterpret_cast<const char*>(compacted.data());
+        DWORD remaining = static_cast<DWORD>(compacted.size() * sizeof(wchar_t));
+        while (remaining > 0) {
+            DWORD chunk = 0;
+            if (!WriteFile(outFile, outPtr, remaining, &chunk, nullptr) || chunk == 0) {
+                writeOk = false;
+                break;
+            }
+            outPtr += chunk;
+            remaining -= chunk;
+        }
+    }
+    CloseHandle(outFile);
+
+    if (writeOk && MoveFileExW(tempPath.c_str(), configPath.c_str(),
+                               MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        whaledesk::text::FlushProfileCache(configPath);
+    } else {
+        DeleteFileW(tempPath.c_str());
+    }
+}
+
+} // namespace
+
 fs::path ConfigPath() {
     const fs::path directory = whaledesk::paths::EnsureStateRoot();
     return directory.empty() ? fs::path{} : directory / L"wallpaper.ini";
@@ -95,6 +235,7 @@ Config LoadConfig() {
     const auto path = configPath.wstring();
     whaledesk::text::ScopedProfileFileLock lock(configPath);
     whaledesk::text::EnsureUtf16LeProfileFile(configPath, nullptr);
+    CompactBloatedDiagnosticsLocked(configPath);
     whaledesk::text::FlushProfileCache(configPath);
     const UINT versionRaw = GetPrivateProfileIntW(L"Wallpaper", L"Version", 0, path.c_str());
     const int version = static_cast<int>(versionRaw);
@@ -160,20 +301,39 @@ void SaveMountDiagnostics(whaledesk::wallpaper::DesktopShellMode mode, const std
                           whaledesk::wallpaper::LayoutMode layout) {
     const fs::path configPath = ConfigPath();
     const auto path = configPath.wstring();
+    const wchar_t* modeKey = whaledesk::wallpaper::DesktopShellHost::ModeKey(mode);
+    const wchar_t* layoutKey = whaledesk::wallpaper::LayoutModeKey(layout);
+    const std::wstring cleanError = SanitizeIniValue(error);
+    std::wstring monitorCount;
+    std::wstring cleanTopology;
+    if (topology) {
+        monitorCount = std::to_wstring(topology->monitors.size());
+        cleanTopology = SanitizeIniValue(whaledesk::wallpaper::DescribeMonitorTopology(*topology));
+    }
+    std::wstring signature = std::wstring(modeKey) + L"|" + cleanError + L"|" +
+                             layoutKey + L"|" + monitorCount + L"|" + cleanTopology;
+    static std::wstring lastSignature;
+    static bool hasWritten = false;
+    std::error_code ec;
+    if (hasWritten && signature == lastSignature &&
+        fs::exists(configPath, ec) && !ec && fs::file_size(configPath, ec) <= 8192 && !ec) {
+        return;
+    }
+
     whaledesk::text::ScopedProfileFileLock lock(configPath);
     whaledesk::text::EnsureUtf16LeProfileFile(configPath, nullptr);
+    CompactBloatedDiagnosticsLocked(configPath);
     whaledesk::text::FlushProfileCache(configPath);
-    WritePrivateProfileStringW(L"Diagnostics", L"MountMode",
-                               whaledesk::wallpaper::DesktopShellHost::ModeKey(mode), path.c_str());
-    WritePrivateProfileStringW(L"Diagnostics", L"LastMountError", error.c_str(), path.c_str());
-    WritePrivateProfileStringW(L"Diagnostics", L"LayoutMode", whaledesk::wallpaper::LayoutModeKey(layout), path.c_str());
+    WritePrivateProfileStringW(L"Diagnostics", L"MountMode", modeKey, path.c_str());
+    WritePrivateProfileStringW(L"Diagnostics", L"LastMountError", cleanError.c_str(), path.c_str());
+    WritePrivateProfileStringW(L"Diagnostics", L"LayoutMode", layoutKey, path.c_str());
     if (topology) {
-        const auto monitorCount = std::to_wstring(topology->monitors.size());
-        const auto description = whaledesk::wallpaper::DescribeMonitorTopology(*topology);
         WritePrivateProfileStringW(L"Diagnostics", L"MonitorCount", monitorCount.c_str(), path.c_str());
-        WritePrivateProfileStringW(L"Diagnostics", L"MonitorTopology", description.c_str(), path.c_str());
+        WritePrivateProfileStringW(L"Diagnostics", L"MonitorTopology", cleanTopology.c_str(), path.c_str());
     }
     whaledesk::text::FlushProfileCache(configPath);
+    lastSignature = std::move(signature);
+    hasWritten = true;
 }
 
 } // namespace whaledesk::wallpaper::legacy

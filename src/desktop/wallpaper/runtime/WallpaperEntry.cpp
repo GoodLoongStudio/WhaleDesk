@@ -325,7 +325,8 @@ int RunDesktopShellSupervisor() {
 
     whaledesk::wallpaper::DesktopShellHost shell;
     ULONGLONG lastStackRepair = 0;
-    while (WaitForSingleObject(stopEvent, 250) == WAIT_TIMEOUT) {
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+    while (WaitForSingleObject(stopEvent, 1000) == WAIT_TIMEOUT) {
         std::wstring ignored;
         if (!shell.EnsureCurrent(&ignored)) continue;
         bool stackRepairNeeded = false;
@@ -369,7 +370,8 @@ int RunScopedWebCoordinator(whaledesk::wallpaper::WallpaperWebRuntimeScope scope
         CloseHandle(stopEvent);
         return 47;
     }
-    while (WaitForSingleObject(stopEvent, 500) == WAIT_TIMEOUT) {}
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+    WaitForSingleObject(stopEvent, INFINITE);
     coordinator.Stop();
     CloseHandle(stopEvent);
     return 0;

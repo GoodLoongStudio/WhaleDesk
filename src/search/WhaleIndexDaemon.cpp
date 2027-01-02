@@ -8,8 +8,8 @@
 #include <winioctl.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
-#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -31,14 +31,66 @@ std::string WideToUtf8(std::wstring_view value) {
     return whaledesk::utf8::WideToUtf8(value);
 }
 
+constexpr std::array<unsigned char, 256> MakeAsciiLowerTable() noexcept {
+    std::array<unsigned char, 256> table{};
+    for (std::size_t i = 0; i < 256; ++i) {
+        table[i] = (i >= 'A' && i <= 'Z')
+            ? static_cast<unsigned char>(i + ('a' - 'A'))
+            : static_cast<unsigned char>(i);
+    }
+    return table;
+}
+
+constexpr std::array<unsigned char, 256> kAsciiLowerTable = MakeAsciiLowerTable();
+
 std::string ToAsciiLower(std::string_view value) {
     std::string out(value);
     for (char& ch : out) {
-        if (static_cast<unsigned char>(ch) < 0x80) {
-            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        }
+        ch = static_cast<char>(kAsciiLowerTable[static_cast<unsigned char>(ch)]);
     }
     return out;
+}
+
+inline bool AsciiEqualsLower(std::string_view raw, std::string_view lowerTok) noexcept {
+    if (raw.size() != lowerTok.size()) return false;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (kAsciiLowerTable[static_cast<unsigned char>(raw[i])] !=
+            static_cast<unsigned char>(lowerTok[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool AsciiStartsWithLower(std::string_view raw, std::string_view lowerTok) noexcept {
+    if (lowerTok.size() > raw.size()) return false;
+    for (std::size_t i = 0; i < lowerTok.size(); ++i) {
+        if (kAsciiLowerTable[static_cast<unsigned char>(raw[i])] !=
+            static_cast<unsigned char>(lowerTok[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool AsciiContainsLower(std::string_view raw, std::string_view lowerTok) noexcept {
+    if (lowerTok.empty()) return true;
+    if (lowerTok.size() > raw.size()) return false;
+    const unsigned char first = static_cast<unsigned char>(lowerTok[0]);
+    const std::size_t limit = raw.size() - lowerTok.size();
+    for (std::size_t i = 0; i <= limit; ++i) {
+        if (kAsciiLowerTable[static_cast<unsigned char>(raw[i])] != first) continue;
+        bool match = true;
+        for (std::size_t j = 1; j < lowerTok.size(); ++j) {
+            if (kAsciiLowerTable[static_cast<unsigned char>(raw[i + j])] !=
+                static_cast<unsigned char>(lowerTok[j])) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
 }
 
 std::vector<std::string> SplitLowerTokens(std::string_view query) {
@@ -56,12 +108,26 @@ std::vector<std::string> SplitLowerTokens(std::string_view query) {
     return tokens;
 }
 
+constexpr std::uint32_t kParentUnresolved = 0xFFFFFFFFu;
+constexpr std::uint32_t kParentRoot = 0xFFFFFFFEu;
+
+#pragma pack(push, 4)
 struct IndexEntry {
+    std::uint64_t frn{};
+    std::uint32_t parentIdx{kParentUnresolved};
+    std::uint32_t nameOffset{};
+    std::uint16_t nameLen{};
+    std::uint16_t flags{}; // bit 0 = dir, bit 1 = deleted
+};
+#pragma pack(pop)
+static_assert(sizeof(IndexEntry) == 20, "IndexEntry must stay 20 bytes packed.");
+
+struct ScanRecord {
     std::uint64_t frn{};
     std::uint64_t parentFrn{};
     std::uint32_t nameOffset{};
     std::uint16_t nameLen{};
-    std::uint16_t flags{}; // bit 0 = dir, bit 1 = deleted
+    std::uint16_t flags{};
 };
 
 constexpr std::uint16_t kEntryDir = 0x1u;
@@ -79,9 +145,10 @@ struct VolumeIndex {
 
     std::shared_mutex mutex;
     std::vector<IndexEntry> entries;
+    std::size_t baseCount{0}; // entries[0..baseCount) strictly sorted by frn after initial scan
     std::string namePool;
-    std::string lowerPool;
-    std::unordered_map<std::uint64_t, std::uint32_t> frnToIdx;
+    std::unordered_map<std::uint64_t, std::uint32_t> liveOverlayFrnToIdx;
+    std::unordered_map<std::uint32_t, std::uint64_t> unresolvedParentFrns;
 
     ~VolumeIndex() {
         if (volumeHandle != INVALID_HANDLE_VALUE) {
@@ -90,28 +157,105 @@ struct VolumeIndex {
         }
     }
 
+    std::uint32_t FindIndexByFrnLocked(std::uint64_t frn, bool includeDeleted) const {
+        const auto ov = liveOverlayFrnToIdx.find(frn);
+        if (ov != liveOverlayFrnToIdx.end()) {
+            const std::uint32_t idx = ov->second;
+            if (idx < entries.size() &&
+                (includeDeleted || (entries[idx].flags & kEntryDeleted) == 0)) {
+                return idx;
+            }
+            return kParentUnresolved;
+        }
+        const auto begin = entries.begin();
+        const auto end = entries.begin() + static_cast<std::ptrdiff_t>(baseCount);
+        const auto it = std::lower_bound(
+            begin, end, frn,
+            [](const IndexEntry& e, std::uint64_t target) { return e.frn < target; });
+        if (it != end && it->frn == frn &&
+            (includeDeleted || (it->flags & kEntryDeleted) == 0)) {
+            return static_cast<std::uint32_t>(it - begin);
+        }
+        return kParentUnresolved;
+    }
+
+    std::uint32_t ResolveParentIdxLocked(std::uint64_t parentFrn) const {
+        if (parentFrn == 0 || parentFrn == rootFrn) return kParentRoot;
+        return FindIndexByFrnLocked(parentFrn, false);
+    }
+
+    void FinalizeInitialScanLocked(std::vector<ScanRecord>& scanRecords) {
+        std::sort(scanRecords.begin(), scanRecords.end(),
+                  [](const ScanRecord& a, const ScanRecord& b) {
+                      if (a.frn != b.frn) return a.frn < b.frn;
+                      return a.nameOffset < b.nameOffset;
+                  });
+        std::size_t uniqueCount = 0;
+        for (std::size_t i = 0; i < scanRecords.size(); ++i) {
+            if (i + 1 < scanRecords.size() && scanRecords[i].frn == scanRecords[i + 1].frn) {
+                continue; // keep last record for duplicate FRN
+            }
+            if (uniqueCount != i) scanRecords[uniqueCount] = scanRecords[i];
+            ++uniqueCount;
+        }
+        scanRecords.resize(uniqueCount);
+
+        entries.clear();
+        entries.resize(uniqueCount);
+        baseCount = uniqueCount;
+
+        for (std::size_t i = 0; i < uniqueCount; ++i) {
+            const ScanRecord& rec = scanRecords[i];
+            std::uint32_t parentIdx = kParentUnresolved;
+            if (rec.parentFrn == 0 || rec.parentFrn == rootFrn) {
+                parentIdx = kParentRoot;
+            } else {
+                const auto pit = std::lower_bound(
+                    scanRecords.begin(), scanRecords.end(), rec.parentFrn,
+                    [](const ScanRecord& r, std::uint64_t target) { return r.frn < target; });
+                if (pit != scanRecords.end() && pit->frn == rec.parentFrn) {
+                    parentIdx = static_cast<std::uint32_t>(pit - scanRecords.begin());
+                }
+            }
+            IndexEntry& out = entries[i];
+            out.frn = rec.frn;
+            out.parentIdx = parentIdx;
+            out.nameOffset = rec.nameOffset;
+            out.nameLen = rec.nameLen;
+            out.flags = rec.flags;
+        }
+
+        activeCount.store(static_cast<std::uint64_t>(uniqueCount), std::memory_order_relaxed);
+        std::vector<ScanRecord>{}.swap(scanRecords);
+        entries.shrink_to_fit();
+        namePool.shrink_to_fit();
+    }
+
     void UpsertLocked(std::uint64_t frn, std::uint64_t parentFrn,
                       std::string_view nameUtf8, bool isDir) {
         if (nameUtf8.empty() || nameUtf8.size() > 65535u) return;
-        const auto existing = frnToIdx.find(frn);
-        if (existing != frnToIdx.end()) {
-            IndexEntry& e = entries[existing->second];
+        const std::uint32_t existingIdx = FindIndexByFrnLocked(frn, true);
+        const std::uint32_t parentIdx = ResolveParentIdxLocked(parentFrn);
+        if (existingIdx != kParentUnresolved) {
+            IndexEntry& e = entries[existingIdx];
             if ((e.flags & kEntryDeleted) != 0) {
                 activeCount.fetch_add(1, std::memory_order_relaxed);
             }
-            e.parentFrn = parentFrn;
+            e.parentIdx = parentIdx;
             e.flags = isDir ? kEntryDir : 0;
+            if (parentIdx == kParentUnresolved && parentFrn != 0 && parentFrn != rootFrn) {
+                unresolvedParentFrns[existingIdx] = parentFrn;
+            } else {
+                unresolvedParentFrns.erase(existingIdx);
+            }
             // Reuse slot if new name fits; otherwise append to pool.
             if (nameUtf8.size() <= e.nameLen) {
                 std::memcpy(namePool.data() + e.nameOffset, nameUtf8.data(), nameUtf8.size());
-                const std::string lower = ToAsciiLower(nameUtf8);
-                std::memcpy(lowerPool.data() + e.nameOffset, lower.data(), lower.size());
                 e.nameLen = static_cast<std::uint16_t>(nameUtf8.size());
             } else {
                 e.nameOffset = static_cast<std::uint32_t>(namePool.size());
                 e.nameLen = static_cast<std::uint16_t>(nameUtf8.size());
                 namePool.append(nameUtf8);
-                lowerPool.append(ToAsciiLower(nameUtf8));
             }
             return;
         }
@@ -119,40 +263,59 @@ struct VolumeIndex {
         const std::uint32_t idx = static_cast<std::uint32_t>(entries.size());
         IndexEntry entry{};
         entry.frn = frn;
-        entry.parentFrn = parentFrn;
+        entry.parentIdx = parentIdx;
         entry.nameOffset = static_cast<std::uint32_t>(namePool.size());
         entry.nameLen = static_cast<std::uint16_t>(nameUtf8.size());
         entry.flags = isDir ? kEntryDir : 0;
         namePool.append(nameUtf8);
-        lowerPool.append(ToAsciiLower(nameUtf8));
         entries.push_back(entry);
-        frnToIdx.emplace(frn, idx);
+        liveOverlayFrnToIdx.emplace(frn, idx);
+        if (parentIdx == kParentUnresolved && parentFrn != 0 && parentFrn != rootFrn) {
+            unresolvedParentFrns[idx] = parentFrn;
+        }
         activeCount.fetch_add(1, std::memory_order_relaxed);
     }
 
     void DeleteLocked(std::uint64_t frn) {
-        const auto it = frnToIdx.find(frn);
-        if (it == frnToIdx.end()) return;
-        IndexEntry& e = entries[it->second];
+        std::uint32_t idx = kParentUnresolved;
+        const auto ov = liveOverlayFrnToIdx.find(frn);
+        if (ov != liveOverlayFrnToIdx.end()) {
+            idx = ov->second;
+            liveOverlayFrnToIdx.erase(ov);
+        } else {
+            idx = FindIndexByFrnLocked(frn, true);
+        }
+        if (idx == kParentUnresolved || idx >= entries.size()) return;
+        IndexEntry& e = entries[idx];
         if ((e.flags & kEntryDeleted) == 0) {
             e.flags |= kEntryDeleted;
             activeCount.fetch_sub(1, std::memory_order_relaxed);
         }
-        frnToIdx.erase(it);
+        unresolvedParentFrns.erase(idx);
     }
 
-    std::string ReconstructPathLocked(const IndexEntry& leaf) const {
+    std::string ReconstructPathLocked(std::uint32_t leafIdx) const {
+        if (leafIdx >= entries.size()) return rootPrefix;
         std::vector<std::string_view> parts;
         parts.reserve(16);
+        const IndexEntry& leaf = entries[leafIdx];
         parts.emplace_back(namePool.data() + leaf.nameOffset, leaf.nameLen);
-        std::uint64_t cur = leaf.parentFrn;
-        for (int depth = 0; depth < 64 && cur != 0 && cur != rootFrn; ++depth) {
-            const auto it = frnToIdx.find(cur);
-            if (it == frnToIdx.end()) break;
-            const IndexEntry& parent = entries[it->second];
+        std::uint32_t curIdx = leafIdx;
+        std::uint32_t parentIdx = leaf.parentIdx;
+        for (int depth = 0; depth < 64; ++depth) {
+            if (parentIdx == kParentRoot) break;
+            if (parentIdx == kParentUnresolved) {
+                const auto it = unresolvedParentFrns.find(curIdx);
+                if (it == unresolvedParentFrns.end()) break;
+                parentIdx = FindIndexByFrnLocked(it->second, false);
+                if (parentIdx == kParentUnresolved) break;
+            }
+            if (parentIdx >= entries.size() || parentIdx == curIdx) break;
+            const IndexEntry& parent = entries[parentIdx];
             if ((parent.flags & kEntryDeleted) != 0) break;
             parts.emplace_back(namePool.data() + parent.nameOffset, parent.nameLen);
-            cur = parent.parentFrn;
+            curIdx = parentIdx;
+            parentIdx = parent.parentIdx;
         }
         std::string full = rootPrefix;
         for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
@@ -171,17 +334,31 @@ struct SearchHit {
 
 class NtfsIndexEngine {
 public:
+    ~NtfsIndexEngine() {
+        Stop();
+    }
+
     void Start() {
         stopRequested_.store(false, std::memory_order_release);
+        if (!stopEvent_) {
+            stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        } else {
+            ResetEvent(stopEvent_);
+        }
         DiscoverAndStartVolumes();
     }
 
     void Stop() {
         stopRequested_.store(true, std::memory_order_release);
+        if (stopEvent_) SetEvent(stopEvent_);
         for (auto& t : threads_) {
             if (t.joinable()) t.join();
         }
         threads_.clear();
+        if (stopEvent_) {
+            CloseHandle(stopEvent_);
+            stopEvent_ = nullptr;
+        }
         std::lock_guard<std::mutex> lock(volumesMutex_);
         volumes_.clear();
     }
@@ -243,30 +420,30 @@ public:
             for (std::size_t i = 0; i < n; ++i) {
                 const IndexEntry& e = vol->entries[i];
                 if ((e.flags & kEntryDeleted) != 0) continue;
-                const std::string_view lowerName(vol->lowerPool.data() + e.nameOffset, e.nameLen);
+                const std::string_view rawName(vol->namePool.data() + e.nameOffset, e.nameLen);
 
                 if (!pathMode) {
                     bool allMatch = true;
                     for (const auto& tok : tokens) {
-                        if (lowerName.find(tok) == std::string_view::npos) {
+                        if (!AsciiContainsLower(rawName, tok)) {
                             allMatch = false;
                             break;
                         }
                     }
                     if (!allMatch) continue;
 
-                    std::string fullPath = vol->ReconstructPathLocked(e);
+                    std::string fullPath = vol->ReconstructPathLocked(static_cast<std::uint32_t>(i));
                     int score = 0;
                     if (tokens.size() == 1) {
-                        if (lowerName == tokens[0]) score += 100;
-                        else if (lowerName.starts_with(tokens[0])) score += 50;
+                        if (AsciiEqualsLower(rawName, tokens[0])) score += 100;
+                        else if (AsciiStartsWithLower(rawName, tokens[0])) score += 50;
                     }
                     if ((e.flags & kEntryDir) == 0) score += 10;
                     hits.push_back({std::move(fullPath), (e.flags & kEntryDir) ? kFlagDirectory : 0u, score});
                     if (hits.size() >= scanCap) break;
                 } else {
                     // Quick pre-filter on last path segment if possible
-                    std::string fullPath = vol->ReconstructPathLocked(e);
+                    std::string fullPath = vol->ReconstructPathLocked(static_cast<std::uint32_t>(i));
                     std::string lowerFull = ToAsciiLower(fullPath);
                     for (char& ch : lowerFull) {
                         if (ch == '/') ch = '\\';
@@ -351,8 +528,9 @@ private:
 
         {
             std::unique_lock<std::shared_mutex> ulock(vol->mutex);
-            vol->entries.reserve(250000);
-            vol->frnToIdx.reserve(250000);
+            std::vector<ScanRecord> scanRecords;
+            scanRecords.reserve(250000);
+            vol->namePool.reserve(4 * 1024 * 1024);
             while (!stopRequested_.load(std::memory_order_acquire)) {
                 DWORD retBytes = 0;
                 if (!DeviceIoControl(vol->volumeHandle, FSCTL_ENUM_USN_DATA, &med, sizeof(med),
@@ -375,20 +553,39 @@ private:
                                 reinterpret_cast<const std::byte*>(rec) + rec->FileNameOffset),
                             rec->FileNameLength / sizeof(wchar_t));
                         const std::string utf8 = WideToUtf8(wname);
-                        const bool isDir = (rec->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-                        vol->UpsertLocked(rec->FileReferenceNumber, rec->ParentFileReferenceNumber, utf8, isDir);
+                        if (!utf8.empty() && utf8.size() <= 65535u) {
+                            ScanRecord sr{};
+                            sr.frn = rec->FileReferenceNumber;
+                            sr.parentFrn = rec->ParentFileReferenceNumber;
+                            sr.nameOffset = static_cast<std::uint32_t>(vol->namePool.size());
+                            sr.nameLen = static_cast<std::uint16_t>(utf8.size());
+                            sr.flags = (rec->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? kEntryDir : 0;
+                            vol->namePool.append(utf8);
+                            scanRecords.push_back(sr);
+                        }
                     }
                     offset += rec->RecordLength;
                 }
                 med.StartFileReferenceNumber = static_cast<DWORDLONG>(nextStart);
             }
+            if (!stopRequested_.load(std::memory_order_acquire)) {
+                vol->FinalizeInitialScanLocked(scanRecords);
+            }
         }
 
         vol->ready.store(true, std::memory_order_release);
+        if (pendingInitialVolumes_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            HeapCompact(GetProcessHeap(), 0);
+            SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+        }
 
         // Incremental USN journal watcher
         while (!stopRequested_.load(std::memory_order_acquire)) {
-            Sleep(200);
+            if (stopEvent_) {
+                if (WaitForSingleObject(stopEvent_, 1000) != WAIT_TIMEOUT) break;
+            } else {
+                Sleep(1000);
+            }
             if (stopRequested_.load(std::memory_order_acquire)) break;
             if (vol->journalId == 0) continue;
 
@@ -442,6 +639,7 @@ private:
         const DWORD len = GetLogicalDriveStringsW(static_cast<DWORD>(std::size(drives)), drives);
         if (len == 0 || len >= std::size(drives)) return;
 
+        std::vector<std::shared_ptr<VolumeIndex>> discovered;
         for (const wchar_t* p = drives; *p; p += wcslen(p) + 1) {
             if (GetDriveTypeW(p) != DRIVE_FIXED) continue;
             wchar_t fsName[64]{};
@@ -455,15 +653,24 @@ private:
             vol->driveLetter = p[0];
             vol->rootPrefix.push_back(static_cast<char>(p[0]));
             vol->rootPrefix += ":\\";
-            {
-                std::lock_guard<std::mutex> lock(volumesMutex_);
+            discovered.push_back(std::move(vol));
+        }
+
+        pendingInitialVolumes_.store(static_cast<int>(discovered.size()), std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(volumesMutex_);
+            for (const auto& vol : discovered) {
                 volumes_.push_back(vol);
             }
+        }
+        for (const auto& vol : discovered) {
             threads_.emplace_back([this, vol]() { RunVolumeWorker(vol); });
         }
     }
 
     std::atomic<bool> stopRequested_{false};
+    HANDLE stopEvent_{nullptr};
+    std::atomic<int> pendingInitialVolumes_{0};
     std::mutex volumesMutex_;
     std::vector<std::shared_ptr<VolumeIndex>> volumes_;
     std::vector<std::thread> threads_;

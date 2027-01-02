@@ -2,7 +2,7 @@
 #include "whaledesk/ContentCreatorDialog.h"
 #include "whaledesk/GeneratedDesktopPreview.h"
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <d2d1_1.h>
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/BuiltinWallpaperCatalog.h"
@@ -1054,12 +1054,22 @@ void SearchWindow::SetExpanded(bool expanded, bool redraw) {
         // 展开时保持屏幕位置。直接把 GetWindowRect 当父客户区用，会再跳一次。
         PlaceBandChild(rect.left, rect.top, kWindowWidth, height);
         if (redraw) Draw();
+        if (!expanded_) TrimIdleMemory();
         return;
     }
     SetWindowPos(hwnd_, nullptr, rect.left, rect.top, kWindowWidth, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     ApplySearchWindowRegion();
     if (redraw) Draw();
+    if (!expanded_) TrimIdleMemory();
+}
+
+void SearchWindow::TrimIdleMemory() {
+    Microsoft::WRL::ComPtr<IDXGIDevice3> dxgi3;
+    if (dxgiDevice_ && SUCCEEDED(dxgiDevice_.As(&dxgi3))) {
+        dxgi3->Trim();
+    }
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
 }
 
 void SearchWindow::LoadPosition() {
@@ -1712,6 +1722,10 @@ LRESULT SearchWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
             // 不空转,也不每 tick 做全量 snapshot 刷新。
             ++bandProbeTicks_;
             if ((bandProbeTicks_ % kBandProbeTickInterval) == 0u) {
+                if (!startupTrimmed_ && !expanded_ && !editFocused_) {
+                    startupTrimmed_ = true;
+                    TrimIdleMemory();
+                }
                 if (bandAttached_) {
                     const HWND currentParent = GetParent(hwnd_);
                     if (!currentParent || !IsWindow(currentParent) ||
@@ -2307,9 +2321,27 @@ void SearchWindow::EnsureWallpaperGlassBrush(ID2D1RenderTarget* target,
                         WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf()))) return false;
         Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
         if (FAILED(decoder->GetFrame(0, frame.GetAddressOf()))) return false;
+        IWICBitmapSource* source = frame.Get();
+        Microsoft::WRL::ComPtr<IWICBitmapScaler> scaler;
+        UINT srcW = 0;
+        UINT srcH = 0;
+        if (SUCCEEDED(frame->GetSize(&srcW, &srcH)) && (srcW > 1280u || srcH > 1280u)) {
+            const UINT dstW = (srcW >= srcH)
+                ? 1280u
+                : std::max(1u, static_cast<UINT>(
+                      static_cast<std::uint64_t>(srcW) * 1280u / std::max(1u, srcH)));
+            const UINT dstH = (srcH > srcW)
+                ? 1280u
+                : std::max(1u, static_cast<UINT>(
+                      static_cast<std::uint64_t>(srcH) * 1280u / std::max(1u, srcW)));
+            if (SUCCEEDED(wic->CreateBitmapScaler(scaler.GetAddressOf())) &&
+                SUCCEEDED(scaler->Initialize(frame.Get(), dstW, dstH, WICBitmapInterpolationModeFant))) {
+                source = scaler.Get();
+            }
+        }
         Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
         if (FAILED(wic->CreateFormatConverter(converter.GetAddressOf()))) return false;
-        if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
+        if (FAILED(converter->Initialize(source, GUID_WICPixelFormat32bppPBGRA,
                 WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return false;
         if (FAILED(target->CreateBitmapFromWicBitmap(
                 converter.Get(), nullptr, wallpaperGlassBitmap_.ReleaseAndGetAddressOf()))) return false;
@@ -2970,6 +3002,9 @@ void SearchWindow::Draw() {
     // B-real 没有 GDI 面:图标走 D2D 位图,必须在 EndDraw 之前提交到 device
     // context。绘制内容与 mode 0 的 DrawIconEx(22, iconY+9, 28x28)一致。
     if (renderMode_ == 1 && expanded_) {
+        Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                         IID_PPV_ARGS(wic.GetAddressOf()));
         float iconY = 70.0f;
         for (const auto& result : results_) {
             const float rowHeight = result.kind == ResultKind::Status ? 64.0f : 56.0f;
@@ -2978,10 +3013,7 @@ void SearchWindow::Draw() {
                     // D2D has no CreateBitmapFromHICON. Convert via WIC:
                     // IWICImagingFactory::CreateBitmapFromHICON -> IWICBitmap ->
                     // ID2D1RenderTarget::CreateBitmapFromWicBitmap.
-                    Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
-                    if (SUCCEEDED(CoCreateInstance(
-                            CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                            IID_PPV_ARGS(wic.GetAddressOf())))) {
+                    if (wic) {
                         Microsoft::WRL::ComPtr<IWICBitmap> wicBitmap;
                         if (SUCCEEDED(wic->CreateBitmapFromHICON(icon, wicBitmap.GetAddressOf()))) {
                             Microsoft::WRL::ComPtr<ID2D1Bitmap> iconBitmap;

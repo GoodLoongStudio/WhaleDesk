@@ -70,6 +70,7 @@ private:
     void EnsureWallpaperGlassBrush(ID2D1RenderTarget* target, float width, float height);
     bool EnsureLayerSurface(UINT width, UINT height);
     void ReleaseLayerSurface();
+    void TrimIdleMemory();
     bool PresentLayerSurface(UINT width, UINT height);
     void ResizeRenderTarget(UINT width, UINT height);
     void PositionWindow();
@@ -131,6 +132,7 @@ private:
         ::whaledesk::goz_recovery::GozRecoveryOutcome::NotNeeded};
     bool expanded_{false};
     bool exiting_{false};
+    bool startupTrimmed_{false};
     bool positionLoaded_{false};
     bool editFocused_{false};
     bool hovered_{false};

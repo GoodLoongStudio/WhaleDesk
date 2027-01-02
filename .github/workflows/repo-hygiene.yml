@@ -596,3 +596,13 @@ jobs:
             done
             exit 1
           }
+
+      - name: Verify Phase 4 compact NTFS index, INI bloat fix, and idle CPU/RAM optimizations
+        shell: bash
+        run: |
+          out=$(node tests/phase4-perf-and-memory.mjs 2>&1) || {
+            echo "$out" | tail -20 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
