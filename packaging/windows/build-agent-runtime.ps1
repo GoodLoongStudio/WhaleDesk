@@ -21,10 +21,9 @@ if ([string]$runtimeLock.architecture -ne $Architecture) {
     throw "Runtime lock architecture mismatch: expected=$Architecture actual=$($runtimeLock.architecture)"
 }
 $package = Get-Content $AgentPackage -Raw | ConvertFrom-Json
-$dshVersion = [string]$package.dependencies.'@deepseek-ai/dsh'
 $piVersion = [string]$package.dependencies.'@earendil-works/pi-coding-agent'
-if ([string]::IsNullOrWhiteSpace($dshVersion) -or [string]::IsNullOrWhiteSpace($piVersion)) {
-    throw 'runtime/agent/package.json must pin DSH and Pi.'
+if ([string]::IsNullOrWhiteSpace($piVersion)) {
+    throw 'runtime/agent/package.json must pin Pi.'
 }
 
 function Read-PackageVersion([string]$PackageRoot) {
@@ -96,19 +95,15 @@ try {
 
 $agentModules = Join-Path $agentRoot 'node_modules'
 $piInstalledRoot = Join-Path $agentModules '@earendil-works\pi-coding-agent'
-$dshBin = Join-Path $agentModules '@deepseek-ai\dsh\lib\bin.js'
 $piInstalledCli = Join-Path $piInstalledRoot 'dist\cli.js'
-foreach ($required in @($dshBin,$piInstalledCli)) {
-    if (-not (Test-Path $required -PathType Leaf)) { throw "Agent runtime is incomplete: $required" }
-}
+if (-not (Test-Path $piInstalledCli -PathType Leaf)) { throw "Agent runtime is incomplete: $piInstalledCli" }
 
 # pi-coding-agent publishes an npm shrinkwrap, so npm can legally leave exact
 # package copies nested below the Pi package even in a hoisted workspace. Move a
 # nested package only when the shallow slot is empty; remove it only when an
 # identical version already exists. Version conflicts stay nested.
-# Also hoist/dedupe nested node_modules under @deepseek-ai\dsh if any exist.
 $conflicts = New-Object System.Collections.Generic.List[string]
-$hoistRoots = @($piInstalledRoot, (Join-Path $agentModules '@deepseek-ai\dsh')) | Where-Object { Test-Path $_ -PathType Container }
+$hoistRoots = @($piInstalledRoot) | Where-Object { Test-Path $_ -PathType Container }
 for ($pass = 1; $pass -le 8; $pass++) {
     $changed = $false
     foreach ($hoistRoot in $hoistRoots) {
@@ -179,6 +174,15 @@ $runtimeMetadata = @(Get-ChildItem $agentModules -Recurse -Force -File -ErrorAct
         $_.Name -eq '.gitattributes'
     })
 foreach ($metadata in $runtimeMetadata) { Remove-Item $metadata.FullName -Force -ErrorAction SilentlyContinue }
+# Remove non-Windows native optional binary packages (e.g. macOS/Linux clipboard prebuilds).
+foreach ($foreignDir in @(Get-ChildItem $agentModules -Directory -Recurse -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '-(darwin|linux)-' -and $_.FullName -notmatch '\\node_modules\\pi\\dist' } |
+    Sort-Object { $_.FullName.Length } -Descending)) {
+    if (Test-Path $foreignDir.FullName -PathType Container) {
+        Remove-Item $foreignDir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        $prunedDirs++
+    }
+}
 Remove-EmptyDirectories $agentModules
 if ($prunedDirs -gt 0 -or $runtimeMetadata.Count -gt 0) {
     Write-Host "Pruned $prunedDirs non-runtime dir(s) and $($runtimeMetadata.Count) metadata file(s)." -ForegroundColor DarkGray
@@ -207,13 +211,11 @@ foreach ($name in @('pi','pi.cmd','pi.ps1')) {
     }
 }
 
-& $nodeExe $dshBin --help | Out-Host
-if ($LASTEXITCODE -ne 0) { throw 'DeepSeek Harness CLI probe failed after dependency normalization.' }
 & $nodeExe $piCli --version | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Pi CLI probe failed after dependency normalization.' }
 
-# Temporary compatibility entrypoints for native code that still understands V2
-# locations. They contain no dependency tree and will be removed after native
+# Temporary compatibility entrypoint for native code that still resolves Pi at V2
+# location. It contains no dependency tree and will be removed after native
 # path resolution is switched fully to AI.
 foreach ($legacy in @(
     (Join-Path $Root 'Pi'),
@@ -222,17 +224,6 @@ foreach ($legacy in @(
 )) {
     Remove-Item $legacy -Recurse -Force -ErrorAction SilentlyContinue
 }
-
-$legacyDsh = Join-Path $Root 'Runtime\Node\node_modules\@deepseek-ai\dsh\lib\bin.js'
-New-Item -ItemType Directory -Force -Path (Split-Path $legacyDsh -Parent) | Out-Null
-Set-Content -Path $legacyDsh -Encoding UTF8 -Value @'
-(async () => {
-  await import('../../../../../../AI/node_modules/@deepseek-ai/dsh/lib/bin.js');
-})().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
-'@
 
 $legacyPi = Join-Path $Root 'Pi\node_modules\@earendil-works\pi-coding-agent\dist\cli.js'
 New-Item -ItemType Directory -Force -Path (Split-Path $legacyPi -Parent) | Out-Null
@@ -245,8 +236,6 @@ Set-Content -Path $legacyPi -Encoding UTF8 -Value @'
 });
 '@
 
-& $nodeExe $legacyDsh --help | Out-Host
-if ($LASTEXITCODE -ne 0) { throw 'DSH transition shim failed.' }
 & $nodeExe $legacyPi --version | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Pi transition shim failed.' }
 
@@ -269,4 +258,4 @@ if ($overBudget.Count -gt 0) {
 $fileCount = @(Get-ChildItem $agentRoot -File -Recurse -Force).Count
 $directoryCount = @(Get-ChildItem $agentRoot -Directory -Recurse -Force).Count
 $lockHash = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $agentRoot 'package-lock.json')).Hash.ToLowerInvariant()
-Write-Host "Agent runtime ready: files=$fileCount directories=$directoryCount lock=$lockHash DSH=$dshVersion Pi=$piVersion" -ForegroundColor Green
+Write-Host "Agent runtime ready: files=$fileCount directories=$directoryCount lock=$lockHash Pi=$piVersion" -ForegroundColor Green

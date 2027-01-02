@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [string]$ProductRoot
 )
@@ -163,7 +163,7 @@ function Stop-WhaleDesKWallpaperFamily {
     throw 'WhaleDesKWallpaper process family did not stop before cold-start probe.'
 }
 
-$debugLog = Join-Path ([Environment]::GetFolderPath('Desktop')) 'WhaleDesK-Logs\desktop-debug.log'
+$debugLog = Join-Path $env:LOCALAPPDATA 'WhaleDesK\Logs\desktop-debug.log'
 Stop-WhaleDesKWallpaperFamily
 Remove-Item $debugLog -Force -ErrorAction SilentlyContinue
 
@@ -308,7 +308,7 @@ Enabled=1
             $details += "`n[wallpaper.ini unavailable while collecting failure diagnostics: $($_.Exception.Message)]"
         }
     }
-    $debugLog = Join-Path ([Environment]::GetFolderPath('Desktop')) 'WhaleDesK-Logs\desktop-debug.log'
+    $debugLog = Join-Path $env:LOCALAPPDATA 'WhaleDesK\Logs\desktop-debug.log'
     if (Test-Path $debugLog -PathType Leaf) {
         $details += "`n[desktop-debug.log tail]`n" +
             ((Get-Content $debugLog -Encoding UTF8 | Select-Object -Last 60 | Out-String).Trim())

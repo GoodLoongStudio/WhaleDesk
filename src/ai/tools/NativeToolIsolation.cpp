@@ -1,5 +1,5 @@
 #include "whaledesk/NativeTools.h"
-#include "whaledesk/RuntimeLogPaths.h"
+#include "whaledesk/RuntimeLogger.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -79,10 +79,7 @@ std::string ReadBytes(const fs::path& path) {
 
 void AppendToolLog(const std::wstring& text) {
     const auto path = RuntimeLogPath(L"pi-runtime.log");
-    HANDLE handle = CreateFileW(path.c_str(), FILE_APPEND_DATA,
-                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (!handle || handle == INVALID_HANDLE_VALUE) return;
+    if (path.empty()) return;
 
     SYSTEMTIME now{};
     GetLocalTime(&now);
@@ -90,16 +87,7 @@ void AppendToolLog(const std::wstring& text) {
     swprintf_s(prefix, L"[%04u-%02u-%02u %02u:%02u:%02u] ",
                now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
     const std::wstring line = std::wstring(prefix) + text + L"\r\n";
-    const int count = WideCharToMultiByte(CP_UTF8, 0, line.data(), static_cast<int>(line.size()),
-                                          nullptr, 0, nullptr, nullptr);
-    if (count > 0) {
-        std::string utf8(static_cast<std::size_t>(count), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, line.data(), static_cast<int>(line.size()),
-                            utf8.data(), count, nullptr, nullptr);
-        DWORD written = 0;
-        WriteFile(handle, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    }
-    CloseHandle(handle);
+    whaledesk::log::AppendRotatingLineUtf8(path, whaledesk::log::WideToUtf8(line));
 }
 
 } // namespace

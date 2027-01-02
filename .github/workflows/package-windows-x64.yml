@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - CMakeLists.txt
+      - VERSION
       - CMakePresets.json
       - src/**
       - assets/app/**
@@ -84,7 +85,7 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          $gateOut = cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness WhaleDesKIndex WhaleDesKIndexd --parallel 2>&1
+          $gateOut = cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKIndex WhaleDesKIndexd --parallel 2>&1
           $gateExit = $LASTEXITCODE
           $gateOut | Write-Host
           if ($gateExit -ne 0) {
@@ -112,6 +113,18 @@ jobs:
               Write-Host "::error::exit code $gateExit"
               throw 'cmake --install failed.'
           }
+
+      - name: Upload x64 PDB symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhaleDesK-windows-x64-symbols-${{ github.sha }}
+          path: |
+            C:/b/WhaleDesK/x64/src/Release/WhaleDesK.pdb
+            C:/b/WhaleDesK/x64/src/Release/WhaleDesKWallpaper.pdb
+            C:/b/WhaleDesK/x64/src/Release/WhaleDesKIndex.pdb
+            C:/b/WhaleDesK/x64/src/Release/WhaleDesKIndexd.pdb
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Stage Runtime
         env:
@@ -152,35 +165,26 @@ jobs:
           foreach ($relative in @(
             'WhaleDesK.exe',
             'WhaleDesKWallpaper.exe',
-            'WhaleDesKHarness.exe',
             'Assets\WhaleWhale.ico',
             'LICENSE',
             'THIRD-PARTY-NOTICES.md',
             'Config\product.ini',
             'Runtime\Node\node.exe',
             'AI\package-lock.json',
-            'AI\node_modules\@deepseek-ai\dsh\lib\bin.js',
             'AI\node_modules\pi\dist\cli.js',
-            'AI\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json',
-            'AI\node_modules\pi\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json',
             'Index\WhaleDesKIndex.exe',
             'Index\WhaleDesKIndexd.exe'
           )) {
             if (-not (Test-Path (Join-Path $root $relative) -PathType Leaf)) { throw "Missing package file: $relative" }
           }
-
-          $gateOut = & "$root\Runtime\Node\node.exe" "$root\AI\node_modules\@deepseek-ai\dsh\lib\bin.js" --help | Out-Host 2>&1
-          $gateExit = $LASTEXITCODE
-          $gateOut | Write-Host
-          if ($gateExit -ne 0) {
-              $gateOut | Select-String -Pattern 'FAIL|rror|xception|not found|missing|rejected|Error' | Select-Object -First 12 | ForEach-Object {
-                  $line = $_.Line.Trim()
-                  if ($line.Length -gt 400) { $line = $line.Substring(0, 400) }
-                  Write-Host "::error::$line"
-              }
-              Write-Host "::error::exit code $gateExit"
-              throw 'DSH probe failed.'
+          $piManifestCandidates = @(
+            'AI\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json',
+            'AI\node_modules\pi\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json'
+          )
+          if (-not ($piManifestCandidates | Where-Object { Test-Path (Join-Path $root $_) -PathType Leaf })) {
+            throw "Missing pi-ai providers manifest in AI\node_modules (checked hoisted and nested paths)."
           }
+
           $gateOut = & "$root\Runtime\Node\node.exe" "$root\AI\node_modules\pi\dist\cli.js" --version | Out-Host 2>&1
           $gateExit = $LASTEXITCODE
           $gateOut | Write-Host
@@ -194,7 +198,7 @@ jobs:
               throw 'Pi probe failed.'
           }
 
-          foreach ($exe in @('WhaleDesKHarness.exe','WhaleDesKWallpaper.exe','WhaleDesK.exe')) {
+          foreach ($exe in @('WhaleDesKWallpaper.exe','WhaleDesK.exe')) {
             $p = Start-Process -FilePath (Join-Path $root $exe) -ArgumentList '--self-test' -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "$exe self-test failed: $($p.ExitCode)" }
           }
@@ -211,7 +215,7 @@ jobs:
         shell: pwsh
         run: .\packaging\windows\verify-widget-visibility.ps1 -ProductRoot $env:WHALEDESK_STAGE_ROOT
 
-      - name: Verify movable install and DSH Web
+      - name: Verify movable install
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -222,9 +226,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path $testParent | Out-Null
           try {
             Move-Item $original $testRoot
-            $p = Start-Process -FilePath (Join-Path $testRoot 'WhaleDesKHarness.exe') `
-                -ArgumentList '--harness-smoke-test' -WorkingDirectory $testRoot -Wait -PassThru
-            if ($p.ExitCode -ne 0) { throw "DSH Web smoke failed from moved install, exit=$($p.ExitCode)" }
+            foreach ($exe in @('WhaleDesK.exe','WhaleDesKWallpaper.exe')) {
+              $p = Start-Process -FilePath (Join-Path $testRoot $exe) `
+                  -ArgumentList '--self-test' -WorkingDirectory $testRoot -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "$exe self-test failed from moved install, exit=$($p.ExitCode)" }
+            }
           } finally {
             if (Test-Path $testRoot -PathType Container) {
               New-Item -ItemType Directory -Force -Path (Split-Path $original -Parent) | Out-Null
@@ -260,9 +266,11 @@ jobs:
             if (-not $makensis) { throw 'makensis.exe is missing after NSIS installation.' }
 
             Remove-Item $env:WHALEDESK_INSTALLER_PATH -Force -ErrorAction SilentlyContinue
+            $productVer = (Get-Content 'VERSION' -Raw).Trim()
             $compilerOutput = @(& $makensis `
               "/DSTAGE_DIR=$env:WHALEDESK_STAGE_ROOT" `
               "/DOUTPUT_FILE=$env:WHALEDESK_INSTALLER_PATH" `
+              "/DPRODUCT_VERSION=$productVer" `
               .\packaging\windows\installer.nsi 2>&1)
             $compilerOutput | Out-Host
             if ($LASTEXITCODE -ne 0) {
@@ -297,13 +305,18 @@ jobs:
                 'Config\product.ini',
                 'Runtime\Node\node.exe',
                 'AI\node_modules\pi\dist\cli.js',
-                'AI\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json',
-                'AI\node_modules\pi\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json',
                 'Uninstall.exe'
               )) {
                 if (-not (Test-Path (Join-Path $testRoot $relative) -PathType Leaf)) {
                   throw "Installed file is missing: $relative"
                 }
+              }
+              $piManifestCandidates = @(
+                'AI\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json',
+                'AI\node_modules\pi\node_modules\@earendil-works\pi-ai\dist\providers\data\.manifest.json'
+              )
+              if (-not ($piManifestCandidates | Where-Object { Test-Path (Join-Path $testRoot $_) -PathType Leaf })) {
+                throw "Installed package is missing pi-ai providers manifest."
               }
 
               $gateOut = & "$testRoot\Runtime\Node\node.exe" "$testRoot\AI\node_modules\pi\dist\cli.js" --version | Out-Host 2>&1

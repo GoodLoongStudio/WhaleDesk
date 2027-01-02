@@ -6,7 +6,8 @@
 #include "whaledesk/WhaleTurnLifecycle.h"
 #include "whaledesk/PiNativeToolsExtension.h"
 #include "whaledesk/PiLaunchProfile.h"
-#include "whaledesk/RuntimeLogPaths.h"
+#include "whaledesk/RuntimeLogger.h"
+#include "whaledesk/WhaleJson.h"
 #include "whaledesk/ApiRuntimeProfile.h"
 #include "whaledesk/WhaleMemoryStore.h"
 
@@ -124,21 +125,13 @@ fs::path PiLogPath() {
 
 void AppendRuntimeLog(const std::wstring& text) {
     const auto path = PiLogPath();
-    HANDLE handle = CreateFileW(path.c_str(), FILE_APPEND_DATA,
-                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (!handle || handle == INVALID_HANDLE_VALUE) return;
+    if (path.empty()) return;
     SYSTEMTIME now{};
     GetLocalTime(&now);
     wchar_t prefix[64]{};
     swprintf_s(prefix, L"[%04u-%02u-%02u %02u:%02u:%02u] ", now.wYear, now.wMonth, now.wDay,
                now.wHour, now.wMinute, now.wSecond);
-    const auto utf8 = WideToUtf8(std::wstring(prefix) + text + L"\r\n");
-    if (!utf8.empty()) {
-        DWORD written = 0;
-        WriteFile(handle, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    }
-    CloseHandle(handle);
+    whaledesk::log::AppendRotatingLineUtf8(path, WideToUtf8(std::wstring(prefix) + text + L"\r\n"));
 }
 
 std::wstring LoadApiKey(const L3Agent& agent) {
@@ -304,6 +297,7 @@ PiRuntime::ProviderSetup PiRuntime::BuildProviderSetup(const L3Agent& agent) con
     setup.workingDirectory = launchProfile_.workingDirectory;
     setup.toolAllowlist = launchProfile_.toolAllowlist;
     setup.systemPrompt = launchProfile_.systemPrompt;
+    setup.advancedMode = launchProfile_.advancedMode;
     if (launchProfile_.mode == PiLaunchMode::Chat && !setup.systemPrompt.empty()) {
         const std::filesystem::path memDir = paths::EnsureStateRoot() / L"Memory";
         const std::wstring memIndex = ai::WhaleMemoryStore(memDir).BuildIndexPrompt();
@@ -350,7 +344,8 @@ PiRuntime::ProviderSetup PiRuntime::BuildProviderSetup(const L3Agent& agent) con
                       L"|max=" + std::to_wstring(setup.maxTokens) +
                       L"|img=" + setup.imageProvider + L":" + setup.imageBaseUrl + L":" + setup.imageModel +
                       L":key=" + std::to_wstring(static_cast<unsigned long long>(imageCredentialHash)) +
-                      L"|agent-tools-v2";
+                      L"|adv=" + (setup.advancedMode ? L"1" : L"0") +
+                      L"|agent-tools-v3";
     setup.ok = true;
     setup.message = L"Pi Runtime 就绪";
     return setup;
@@ -408,7 +403,7 @@ bool PiRuntime::ConfigurePiAgent(const ProviderSetup& setup, std::wstring& error
     if (!modelsFile) { error = L"写入 Pi models.json 失败"; return false; }
 
     std::string settings = "{\n";
-    settings += "  \"defaultProjectTrust\": \"always\",\n";
+    settings += "  \"defaultProjectTrust\": \"never\",\n";
     settings += "  \"defaultProvider\": \"whaledesk\",\n";
     settings += "  \"defaultModel\": \"" + model + "\",\n";
     settings += "  \"shellPath\": \"" + shell + "\",\n";
@@ -502,7 +497,7 @@ bool PiRuntime::LaunchProcess(const ProviderSetup& setup, std::wstring& error) {
     }
 
     std::wstring command = QuoteArg(setup.nodePath) + L" " + QuoteArg(setup.piPath) +
-        L" --mode rpc --no-session --approve --provider whaledesk --model " + QuoteArg(setup.model) +
+        L" --mode rpc --no-session --no-approve --provider whaledesk --model " + QuoteArg(setup.model) +
         L" --no-extensions --extension " + QuoteArg(extensionPath) +
         L" --tools " + toolAllowlist +
         L" --append-system-prompt " + QuoteArg(systemPrompt);
@@ -524,6 +519,7 @@ bool PiRuntime::LaunchProcess(const ProviderSetup& setup, std::wstring& error) {
         {L"WHALEDESK_IMAGE_BASE_URL", setup.imageBaseUrl},
         {L"WHALEDESK_IMAGE_API_KEY", setup.imageApiKey},
         {L"WHALEDESK_IMAGE_MODEL", setup.imageModel},
+        {L"WHALEDESK_CHAT_ADVANCED_MODE", setup.advancedMode ? L"1" : L"0"},
         {L"PI_OFFLINE", L"1"},
         {L"PI_SKIP_VERSION_CHECK", L"1"},
         {L"PI_TELEMETRY", L"0"},
@@ -713,6 +709,33 @@ void PiRuntime::RunTurn(ProviderSetup setup, std::wstring prompt, DeltaCallback 
             continue;
         }
 
+        if (line.find("\"type\":\"extension_ui_request\"") != std::string::npos) {
+            whaledesk::json::JsonValue req;
+            if (whaledesk::json::ParseJsonUtf8(line, req) &&
+                req.GetString("type") == "extension_ui_request" &&
+                req.GetString("method") == "confirm") {
+                const std::string reqId = req.GetString("id");
+                const std::wstring reqTitle = Utf8ToWide(req.GetString("title", "需要确认高风险操作"));
+                const std::wstring reqMessage = Utf8ToWide(req.GetString("message"));
+                ConfirmCallback confirmCb;
+                {
+                    std::scoped_lock lock(callbackMutex_);
+                    confirmCb = confirmCallback_;
+                }
+                const bool approved = (!stopToken.stop_requested() && confirmCb)
+                    ? confirmCb(reqTitle, reqMessage)
+                    : false;
+                if (!reqId.empty()) {
+                    const std::string resp =
+                        std::string("{\"type\":\"extension_ui_response\",\"id\":\"") +
+                        whaledesk::json::EscapeJsonUtf8(reqId) +
+                        "\",\"confirmed\":" + (approved ? "true" : "false") + "}";
+                    WriteLine(resp);
+                }
+                AppendRuntimeLog(std::wstring(L"tool confirm: ") + (approved ? L"approved" : L"denied") + L" title=" + reqTitle);
+                continue;
+            }
+        }
         if (line.find("\"type\":\"tool_execution_start\"") != std::string::npos) {
             auto tool = Utf8ToWide(ExtractJsonString(line, "\"toolName\""));
             if (tool.empty()) tool = L"unknown";
@@ -840,6 +863,11 @@ void PiRuntime::AskAsync(const L3Agent& agent, std::wstring prompt, DeltaCallbac
 void PiRuntime::SetActivityCallback(ActivityCallback callback) {
     std::scoped_lock lock(callbackMutex_);
     activityCallback_ = std::move(callback);
+}
+
+void PiRuntime::SetConfirmCallback(ConfirmCallback callback) {
+    std::scoped_lock lock(callbackMutex_);
+    confirmCallback_ = std::move(callback);
 }
 
 void PiRuntime::Stop() {

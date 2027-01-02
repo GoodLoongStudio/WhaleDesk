@@ -1,7 +1,7 @@
 #pragma once
 
 #include "whaledesk/ApiRuntimeProfile.h"
-#include "whaledesk/RuntimeLogPaths.h"
+#include "whaledesk/RuntimeLogger.h"
 
 #include <windows.h>
 #include <wincred.h>
@@ -34,11 +34,6 @@ inline void AppendCredentialLog(const std::wstring& message) {
     const auto path = RuntimeLogPath(L"model-credential.log");
     if (path.empty()) return;
 
-    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (!file || file == INVALID_HANDLE_VALUE) return;
-
     const DWORD originalError = GetLastError();
     SYSTEMTIME now{};
     GetLocalTime(&now);
@@ -48,16 +43,7 @@ inline void AppendCredentialLog(const std::wstring& message) {
                now.wHour, now.wMinute, now.wSecond);
 
     const std::wstring line = std::wstring(prefix) + message + L"\r\n";
-    const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.data(), static_cast<int>(line.size()),
-                                          nullptr, 0, nullptr, nullptr);
-    if (bytes > 0) {
-        std::string utf8(static_cast<std::size_t>(bytes), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, line.data(), static_cast<int>(line.size()),
-                            utf8.data(), bytes, nullptr, nullptr);
-        DWORD written = 0;
-        WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    }
-    CloseHandle(file);
+    whaledesk::log::AppendRotatingLineUtf8(path, whaledesk::log::WideToUtf8(line));
     SetLastError(originalError);
 }
 

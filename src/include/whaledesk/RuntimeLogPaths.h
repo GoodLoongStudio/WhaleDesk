@@ -1,7 +1,8 @@
 #pragma once
 
+#include "whaledesk/AppPaths.h"
+
 #include <windows.h>
-#include <shlobj.h>
 
 #include <filesystem>
 #include <iterator>
@@ -10,28 +11,17 @@
 namespace whaledesk {
 
 inline std::filesystem::path RuntimeLogDirectory() {
-    std::filesystem::path desktop;
-
-    PWSTR knownDesktop = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, KF_FLAG_DEFAULT, nullptr, &knownDesktop)) && knownDesktop) {
-        desktop = knownDesktop;
-        CoTaskMemFree(knownDesktop);
-    } else {
-        if (knownDesktop) CoTaskMemFree(knownDesktop);
-        wchar_t profile[32768]{};
-        const DWORD count = GetEnvironmentVariableW(L"USERPROFILE", profile, static_cast<DWORD>(std::size(profile)));
-        if (count > 0 && count < std::size(profile)) {
-            desktop = std::filesystem::path(std::wstring(profile, count)) / L"Desktop";
-        }
+    wchar_t overrideDir[32768]{};
+    const DWORD overrideLen = GetEnvironmentVariableW(
+        L"WHALEDESK_LOG_DIR", overrideDir, static_cast<DWORD>(std::size(overrideDir)));
+    if (overrideLen > 0 && overrideLen < std::size(overrideDir)) {
+        const std::filesystem::path explicitDir(std::wstring(overrideDir, overrideLen));
+        return paths::EnsureDirectory(explicitDir);
     }
 
-    if (desktop.empty()) return {};
-
-    const auto logs = desktop / L"WhaleDesK-Logs";
-    std::error_code ec;
-    std::filesystem::create_directories(logs, ec);
-    if (ec) return {};
-    return logs;
+    const auto stateRoot = paths::StateRoot();
+    if (stateRoot.empty()) return {};
+    return paths::EnsureDirectory(stateRoot / L"Logs");
 }
 
 inline std::filesystem::path RuntimeLogPath(const wchar_t* filename) {

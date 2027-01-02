@@ -249,29 +249,6 @@ set(WHALEDESK_APP_SOURCES
     ai/agent/L3PersistenceSelfTest.cpp
 )
 
-set(WHALEDESK_HARNESS_CORE_SOURCES
-    harness/HarnessProcessManager.cpp
-    harness/HarnessSettingsBridge.cpp
-)
-
-# The 2D scene renderer is a library, not part of the wallpaper EXE's source list, so
-# that the D2D renderer SelfTest target can link it. Two CMake owners for one .cpp is
-# a path-layout-contract violation (scripts/verify-path-layout-contract.ps1), and the
-# contract's own prescribed remedy is a library target.
-# P0-08 后半句:锁持有权记录、裁决,以及宿主侧那个合流点。**独立成库,不是塞进
-# WHALEDESK_CORE_SOURCES** —— 塞错 list 的后果已经真发生过一次:`HarnessHost.cpp`
-# 调 `lock_host::ExistingOwnerIsHealthy`,而 `WhaleDesKHarness` 链的是
-# `WhaleDesKHarnessCore` 而不是 `WhaleDesKCore`,于是
-#   HarnessHost.obj : error LNK2019: unresolved external symbol
-#     whaledesk::lock_host::ExistingOwnerIsHealthy(...)  [WhaleDesKHarness.vcxproj]
-#   WhaleDesKHarness.exe : fatal error LNK1120: 1 unresolved externals
-# `WhaleDesKHarness.exe` 装不出来,`cmake --install` 报 `file INSTALL cannot find`,
-# ARM64 Fast Dev 与 x64 Package 两条 CI 连红六次。
-#
-# 做成库而不是把三个 .cpp 同时写进两个 list:写进两个 list 就是一个 .cpp 两个
-# CMake owner,那是 path-layout-contract 违规;而 `WhaleDesK` 同时链 WhaleDesKCore 与
-# WhaleDesKHarnessCore,重复定义会直接在链接期炸掉。库是这个契约自己规定的解法
-# (见下面 WHALEDESK_SCENE2D_SOURCES 的同一段说明)。
 set(WHALEDESK_LOCK_OWNERSHIP_SOURCES
     ai/agent/WhaleLockOwnership.cpp
     ai/agent/WhaleLockRecord.cpp
@@ -371,31 +348,28 @@ set(WHALEDESK_WALLPAPER_SOURCES
     ui/settings/DesktopAiSettingsPage.cpp
 )
 
-set(WHALEDESK_HARNESS_SOURCES
-    harness/HarnessHost.cpp
-    harness/HarnessBundledRuntimeBootstrap.cpp
-)
-
 set(WHALEDESK_WINDOWS_RESOURCES)
+set(WHALEDESK_VERSION_RESOURCES)
 if(WIN32)
     enable_language(RC)
     list(APPEND WHALEDESK_WINDOWS_RESOURCES
         "${CMAKE_SOURCE_DIR}/assets/app/WhaleDesK.rc"
         "${CMAKE_SOURCE_DIR}/assets/app/WhaleDesK.manifest"
     )
+    list(APPEND WHALEDESK_VERSION_RESOURCES
+        "${CMAKE_SOURCE_DIR}/assets/app/WhaleDesKVersion.rc"
+    )
 endif()
 
 add_library(WhaleDesKCore STATIC ${WHALEDESK_CORE_SOURCES})
-add_library(WhaleDesKHarnessCore STATIC ${WHALEDESK_HARNESS_CORE_SOURCES})
 add_library(WhaleDesKLockOwnership STATIC ${WHALEDESK_LOCK_OWNERSHIP_SOURCES})
 add_library(WhaleDesKScene2D STATIC ${WHALEDESK_SCENE2D_SOURCES})
 add_library(WhaleDesKSceneD3D11 STATIC ${WHALEDESK_SCENE_D3D11_SOURCES})
 add_library(WhaleDesKWallpaperAudio STATIC ${WHALEDESK_WALLPAPER_AUDIO_SOURCES})
 add_executable(WhaleDesK WIN32 ${WHALEDESK_APP_SOURCES} ${WHALEDESK_WINDOWS_RESOURCES})
 add_executable(WhaleDesKWallpaper WIN32 ${WHALEDESK_WALLPAPER_SOURCES} ${WHALEDESK_WINDOWS_RESOURCES})
-add_executable(WhaleDesKHarness WIN32 ${WHALEDESK_HARNESS_SOURCES} ${WHALEDESK_WINDOWS_RESOURCES})
-add_executable(WhaleDesKIndex search/WhaleIndexCli.cpp)
-add_executable(WhaleDesKIndexd search/WhaleIndexDaemon.cpp)
+add_executable(WhaleDesKIndex search/WhaleIndexCli.cpp ${WHALEDESK_VERSION_RESOURCES})
+add_executable(WhaleDesKIndexd search/WhaleIndexDaemon.cpp ${WHALEDESK_VERSION_RESOURCES})
 add_executable(WhaleDesKContentWebReplacementTest tests/ContentWebReplacementContinuity.cpp)
 add_executable(WhaleDesKContentSkillLoadingTest tests/ContentSkillLoading.cpp)
 add_executable(WhaleDesKMediaPackageTest tests/MediaWallpaperPackage.cpp)
@@ -613,13 +587,11 @@ add_custom_command(TARGET WhaleDesKWallpaper POST_BUILD
 )
 
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_CORE_SOURCES})
-source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_HARNESS_CORE_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_APP_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_WALLPAPER_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_SCENE2D_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_SCENE_D3D11_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_WALLPAPER_AUDIO_SOURCES})
-source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "Source Files" FILES ${WHALEDESK_HARNESS_SOURCES})
 
 set_source_files_properties(ai/tools/NativeTools.cpp PROPERTIES
     COMPILE_DEFINITIONS "WHALEDESK_NATIVE_TOOLS_IMPL"
@@ -634,32 +606,34 @@ set_source_files_properties(desktop/wallpaper/legacy/WallpaperEngineProduction.c
     COMPILE_DEFINITIONS "wWinMain=WhaleDesKWallpaperMain"
 )
 
-foreach(target WhaleDesKCore WhaleDesKHarnessCore WhaleDesKLockOwnership WhaleDesKScene2D WhaleDesKSceneD3D11 WhaleDesK WhaleDesKWallpaper WhaleDesKHarness WhaleDesKIndex WhaleDesKIndexd WhaleDesKContentWebReplacementTest WhaleDesKContentSkillLoadingTest WhaleDesKMediaPackageTest WhaleDesKInputBusCoreTest WhaleDesKInputBusPublisherTest WhaleDesKAudioIngressTest WhaleDesKBindingResponseTest WhaleDesKSceneRuntimeTest WhaleDesKSceneSpatial3DTest WhaleDesKPointerAttributionTest WhaleDesKSpriteTextureContractTest WhaleDesKSceneD2DRendererTest WhaleDesKSceneTextureFixtureTest WhaleDesKBuiltinWallpaperPackagesTest WhaleDesKSpriteMaterialPolicyTest WhaleDesKSceneSerializerSelfTest WhaleDesKContentSelfTests WhaleDesKWebAudioEnvelopeTest WhaleDesKSceneD3D11Test WhaleDesKSceneD3D11TexturedSpriteTest WhaleDesKWallpaperAudioTapTest WhaleDesKCreationWorkflowStateTest WhaleDesKContentCandidateDigestTest WhaleDesKCreatorWorkspacePolicyTest WhaleDesKContentCandidateLedgerTest WhaleDesKCreatorPackageTransactionTest WhaleDesKCreatorToolRegistryTest WhaleDesKCreatorToolWorkerTest WhaleDesKCreatorRuntimeSchedulerTest WhaleDesKContentPackageValidatorTest WhaleDesKJsonStringFieldTest WhaleDesKContentCandidateReceiptTest WhaleDesKCreationRepairPlannerTest WhaleDesKRenderEvidenceTest WhaleDesKRenderEvidenceSampleBindingTest WhaleDesKCapabilityCatalogTest WhaleDesKTodayTaskPresentationTest WhaleDesKWidgetDataActionContractTest WhaleDesKShippedPackagesValidate WhaleDesKSearchRankingBaselineTest WhaleDesKExamplePackagesLoad WhaleDesKWhaleSceneTimelinePolicyTest WhaleDesKWhaleSceneBehaviorPolicyTest WhaleDesKShippedAnimationContinuity WhaleDesKWidgetGeometryTest WhaleDesKShippedWidgetGeometry WhaleDesKWidgetRefreshPolicyTest WhaleDesKShippedPackageAssets WhaleDesKAgentConfigAuthorityTest WhaleDesKTurnLifecycleTest WhaleDesKSessionMigrationTest WhaleDesKLockOwnershipTest WhaleDesKLockRecordTest WhaleDesKLibraryRowFilterTest WhaleDesKWallpaperCyclePolicyTest WhaleDesKCreatorReplyInterpreterTest WhaleDesKContentApplyRecoveryTest WhaleDesKCreationDraftStoreTest WhaleDesKVisualReviewGateTest WhaleDesKContentReleaseGateTest WhaleDesKWallpaperAudio WhaleDesKSearchDedupPolicyTest WhaleDesKSearchGenerationTest WhaleDesKFileSearchNoticeTest WhaleDesKGozRecoveryTest WhaleDesKSearchHandoffTest WhaleDesKTurnReplyScopeTest WhaleDesKDesktopBandOrderTest WhaleDesKLibraryRestoreMergeTest WhaleDesKWidgetRowAdmissionTest WhaleDesKIniReadLimitTest WhaleDesKCreatorPathScopeTest WhaleDesKProfileSwitchGuardTest WhaleDesKSceneBackendGapTest WhaleDesKAiFailureClassifierTest WhaleDesKSearchIsolationPolicyTest WhaleDesKApplyRestorePlanTest WhaleDesKConversationCompactionTest WhaleDesKAttachmentPolicyTest WhaleDesKContentPackageDependencyTest WhaleDesKScenePrimitivePolicyTest WhaleDesKWebSourcePolicyTest)
-    target_include_directories(${target} PRIVATE include)
+foreach(target WhaleDesKCore WhaleDesKLockOwnership WhaleDesKScene2D WhaleDesKSceneD3D11 WhaleDesK WhaleDesKWallpaper WhaleDesKIndex WhaleDesKIndexd WhaleDesKContentWebReplacementTest WhaleDesKContentSkillLoadingTest WhaleDesKMediaPackageTest WhaleDesKInputBusCoreTest WhaleDesKInputBusPublisherTest WhaleDesKAudioIngressTest WhaleDesKBindingResponseTest WhaleDesKSceneRuntimeTest WhaleDesKSceneSpatial3DTest WhaleDesKPointerAttributionTest WhaleDesKSpriteTextureContractTest WhaleDesKSceneD2DRendererTest WhaleDesKSceneTextureFixtureTest WhaleDesKBuiltinWallpaperPackagesTest WhaleDesKSpriteMaterialPolicyTest WhaleDesKSceneSerializerSelfTest WhaleDesKContentSelfTests WhaleDesKWebAudioEnvelopeTest WhaleDesKSceneD3D11Test WhaleDesKSceneD3D11TexturedSpriteTest WhaleDesKWallpaperAudioTapTest WhaleDesKCreationWorkflowStateTest WhaleDesKContentCandidateDigestTest WhaleDesKCreatorWorkspacePolicyTest WhaleDesKContentCandidateLedgerTest WhaleDesKCreatorPackageTransactionTest WhaleDesKCreatorToolRegistryTest WhaleDesKCreatorToolWorkerTest WhaleDesKCreatorRuntimeSchedulerTest WhaleDesKContentPackageValidatorTest WhaleDesKJsonStringFieldTest WhaleDesKContentCandidateReceiptTest WhaleDesKCreationRepairPlannerTest WhaleDesKRenderEvidenceTest WhaleDesKRenderEvidenceSampleBindingTest WhaleDesKCapabilityCatalogTest WhaleDesKTodayTaskPresentationTest WhaleDesKWidgetDataActionContractTest WhaleDesKShippedPackagesValidate WhaleDesKSearchRankingBaselineTest WhaleDesKExamplePackagesLoad WhaleDesKWhaleSceneTimelinePolicyTest WhaleDesKWhaleSceneBehaviorPolicyTest WhaleDesKShippedAnimationContinuity WhaleDesKWidgetGeometryTest WhaleDesKShippedWidgetGeometry WhaleDesKWidgetRefreshPolicyTest WhaleDesKShippedPackageAssets WhaleDesKAgentConfigAuthorityTest WhaleDesKTurnLifecycleTest WhaleDesKSessionMigrationTest WhaleDesKLockOwnershipTest WhaleDesKLockRecordTest WhaleDesKLibraryRowFilterTest WhaleDesKWallpaperCyclePolicyTest WhaleDesKCreatorReplyInterpreterTest WhaleDesKContentApplyRecoveryTest WhaleDesKCreationDraftStoreTest WhaleDesKVisualReviewGateTest WhaleDesKContentReleaseGateTest WhaleDesKWallpaperAudio WhaleDesKSearchDedupPolicyTest WhaleDesKSearchGenerationTest WhaleDesKFileSearchNoticeTest WhaleDesKGozRecoveryTest WhaleDesKSearchHandoffTest WhaleDesKTurnReplyScopeTest WhaleDesKDesktopBandOrderTest WhaleDesKLibraryRestoreMergeTest WhaleDesKWidgetRowAdmissionTest WhaleDesKIniReadLimitTest WhaleDesKCreatorPathScopeTest WhaleDesKProfileSwitchGuardTest WhaleDesKSceneBackendGapTest WhaleDesKAiFailureClassifierTest WhaleDesKSearchIsolationPolicyTest WhaleDesKApplyRestorePlanTest WhaleDesKConversationCompactionTest WhaleDesKAttachmentPolicyTest WhaleDesKContentPackageDependencyTest WhaleDesKScenePrimitivePolicyTest WhaleDesKWebSourcePolicyTest)
+    target_include_directories(${target} PRIVATE include "${CMAKE_BINARY_DIR}/generated")
     target_compile_features(${target} PRIVATE cxx_std_23)
     target_compile_definitions(${target} PRIVATE
         UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
         WINVER=0x0A00 _WIN32_WINNT=0x0A00
+        WHALEDESK_HAS_GENERATED_VERSION=1
     )
 endforeach()
 
 target_include_directories(WhaleDesK SYSTEM PRIVATE "${WEBVIEW2_INCLUDE_DIR}")
 target_include_directories(WhaleDesKWallpaper SYSTEM PRIVATE "${WEBVIEW2_INCLUDE_DIR}")
-target_include_directories(WhaleDesKHarness SYSTEM PRIVATE "${WEBVIEW2_INCLUDE_DIR}")
 target_include_directories(WhaleDesKCore SYSTEM PRIVATE "${WEBVIEW2_INCLUDE_DIR}")
 
 if (MSVC)
-    target_compile_options(WhaleDesKCore PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesKIndex PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesKIndexd PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesKHarnessCore PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesKLockOwnership PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesKScene2D PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesKSceneD3D11 PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesKWallpaperAudio PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesK PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesKWallpaper PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_compile_options(WhaleDesKHarness PRIVATE /W4 /permissive- /utf-8 /EHsc)
+    target_compile_options(WhaleDesKCore PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Release>:/Zi>)
+    target_compile_options(WhaleDesKIndex PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Release>:/Zi>)
+    target_compile_options(WhaleDesKIndexd PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Release>:/Zi>)
+    target_compile_options(WhaleDesKLockOwnership PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Release>:/Zi>)
+    target_compile_options(WhaleDesKScene2D PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Release>:/Zi>)
+    target_compile_options(WhaleDesKSceneD3D11 PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Release>:/Zi>)
+    target_compile_options(WhaleDesKWallpaperAudio PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Release>:/Zi>)
+    target_compile_options(WhaleDesK PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Release>:/Zi>)
+    target_compile_options(WhaleDesKWallpaper PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Release>:/Zi>)
+    target_link_options(WhaleDesK PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL /OPT:REF /OPT:ICF>)
+    target_link_options(WhaleDesKWallpaper PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL /OPT:REF /OPT:ICF>)
+    target_link_options(WhaleDesKIndex PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL /OPT:REF /OPT:ICF>)
+    target_link_options(WhaleDesKIndexd PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL /OPT:REF /OPT:ICF>)
     target_compile_options(WhaleDesKContentWebReplacementTest PRIVATE /W4 /permissive- /utf-8 /EHsc)
     target_compile_options(WhaleDesKContentSkillLoadingTest PRIVATE /W4 /permissive- /utf-8 /EHsc)
     target_compile_options(WhaleDesKMediaPackageTest PRIVATE /W4 /permissive- /utf-8 /EHsc)
@@ -746,14 +720,12 @@ endif()
 # 锁持有权链两面都要:WhaleDesKCore 供 app 与 wallpaper,WhaleDesKHarnessCore 供
 # harness EXE —— 后者只链 harness core,这也是上面那个 LNK2019 的来处。
 target_link_libraries(WhaleDesKCore PUBLIC WhaleDesKLockOwnership)
-target_link_libraries(WhaleDesKHarnessCore PUBLIC WhaleDesKLockOwnership)
 target_link_libraries(WhaleDesKIndex PRIVATE kernel32)
 target_link_libraries(WhaleDesKIndexd PRIVATE advapi32)
 target_link_libraries(WhaleDesK PRIVATE
     WhaleDesKCore
     WhaleDesKScene2D
     WhaleDesKSceneD3D11
-    WhaleDesKHarnessCore
     user32
     gdi32
     shell32
@@ -802,19 +774,6 @@ target_link_libraries(WhaleDesKWallpaper PRIVATE
     version
     winhttp
     windowsapp
-    "${WEBVIEW2_LOADER_STATIC}"
-)
-
-target_link_libraries(WhaleDesKHarness PRIVATE
-    WhaleDesKHarnessCore
-    user32
-    gdi32
-    shell32
-    ole32
-    advapi32
-    winhttp
-    shlwapi
-    version
     "${WEBVIEW2_LOADER_STATIC}"
 )
 

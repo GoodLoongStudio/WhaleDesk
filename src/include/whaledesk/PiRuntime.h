@@ -44,6 +44,7 @@ public:
     using DeltaCallback = std::function<void(std::wstring)>;
     using DoneCallback = std::function<void(std::wstring)>;
     using ActivityCallback = std::function<void(PiActivityEvent)>;
+    using ConfirmCallback = std::function<bool(std::wstring title, std::wstring detail)>;
 
     PiRuntime() = default;
     ~PiRuntime();
@@ -61,6 +62,7 @@ public:
     void AskAsync(const L3Agent& agent, std::wstring prompt, DeltaCallback onDelta, DoneCallback onDone,
                   ActivityCallback onActivity = {});
     void SetActivityCallback(ActivityCallback callback);
+    void SetConfirmCallback(ConfirmCallback callback);
     void Stop();
     void ResetSession();
     // 忙不忙看相位,不看一个孤立的 bool。"已请求取消、worker 还没退"也算忙 ——
@@ -105,6 +107,7 @@ private:
         std::wstring workingDirectory;
         std::wstring toolAllowlist;
         std::wstring systemPrompt;
+        bool advancedMode{false};
     };
 
     ProviderSetup BuildProviderSetup(const L3Agent& agent) const;
@@ -124,6 +127,7 @@ private:
     mutable std::mutex processMutex_;
     mutable std::mutex callbackMutex_;
     ActivityCallback activityCallback_;
+    ConfirmCallback confirmCallback_;
     HANDLE process_{};
     HANDLE processThread_{};
     HANDLE inputWrite_{};

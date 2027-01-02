@@ -27,7 +27,6 @@ src/
 │  ├─ serialization/
 │  └─ shader/
 ├─ search/
-├─ harness/
 ├─ desktop/
 │  ├─ control/
 │  ├─ demo/
@@ -68,7 +67,6 @@ installed as `Config/`. They are not mutable user state.
 - `desktop/wallpaper/legacy/` is migration-only by intent but currently load-bearing. No new product behavior may be added there; the exit is decomposition, not expansion.
 - `desktop/widgets/`, `desktop/automation/` and `desktop/performance/` own their domain services/runtime state.
 - `ui/wallpaper/`, `ui/automation/`, `ui/performance/`, `ui/ai/`, `ui/search/` and `ui/settings/` own presentation/intent translation only.
-- `harness/` owns the Advanced Workbench process/runtime bridge.
 - `search/` owns native search/index integration shared by executables.
 - `tests/` owns regression and acceptance test sources. Tests are not a product domain: they must not be added to a product executable's source list, and they never own product behavior.
 
@@ -87,7 +85,7 @@ Existing shared headers remain under `include/whaledesk/` so `#include <whaledes
 `src/CMakeLists.txt` mirrors the physical tree. It is forbidden to reintroduce `src/native/`, a second nested source root, or implementation `.cpp` files directly under `src/`.
 
 Sources shared by the product executables are compiled through the typed static
-library targets `WhaleDesKCore` and `WhaleDesKHarnessCore`. A `.cpp` file must have
+library targets `WhaleDesKCore` and `WhaleDesKLockOwnership`. A `.cpp` file must have
 one build owner rather than being repeated in multiple executable source lists.
 
 The path-layout contract enforces the canonical source domains and rejects the obsolete `src/native` container.

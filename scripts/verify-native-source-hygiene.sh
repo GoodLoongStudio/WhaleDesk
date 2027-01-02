@@ -53,7 +53,7 @@ appdata_allow = {
     'src/desktop/wallpaper/runtime/WallpaperEntry.cpp',
 }
 
-CANONICAL_DOMAINS = {'app', 'ai', 'content', 'desktop', 'harness', 'search', 'tests', 'ui', 'include'}
+CANONICAL_DOMAINS = {'app', 'ai', 'content', 'desktop', 'search', 'tests', 'ui', 'include'}
 BUILD_ARTIFACT_DIRS = {'CMakeFiles', 'CMakeScripts', 'out', 'build', 'x64', 'arm64',
                        'Debug', 'Release', 'RelWithDebInfo', 'MinSizeRel', '.vs', '.cache'}
 

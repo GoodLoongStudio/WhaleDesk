@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [string]$ProductRoot
 )
@@ -55,10 +55,10 @@ $env:LOCALAPPDATA = Join-Path $stateBase 'LocalAppData'
 Remove-Item $stateBase -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
 
-# RuntimeLogger currently writes the user-visible diagnostic log under Desktop.
+# RuntimeLogger writes diagnostic logs under %LOCALAPPDATA%\WhaleDesK\Logs.
 # Hosted Windows runners can make FindWindow unreliable for hidden WS_EX_TOOLWINDOW
 # windows, so readiness is proved by the product's own post-Create startup marker.
-$logPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'WhaleDesK-Logs\desktop-debug.log'
+$logPath = Join-Path $env:LOCALAPPDATA 'WhaleDesK\Logs\desktop-debug.log'
 $startupMarker = 'WhaleDesK 登录启动成功，已静默驻留托盘'
 
 try {
@@ -108,7 +108,7 @@ try {
     Write-Host "::error title=Login startup smoke failed::$details"
     throw
 } finally {
-    Get-Process WhaleDesK,WhaleDesKWallpaper,WhaleDesKHarness -ErrorAction SilentlyContinue |
+    Get-Process WhaleDesK,WhaleDesKWallpaper -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
     $env:LOCALAPPDATA = $previousLocalAppData
     Remove-Item $stateBase -Recurse -Force -ErrorAction SilentlyContinue

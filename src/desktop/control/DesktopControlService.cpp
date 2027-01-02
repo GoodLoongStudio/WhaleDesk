@@ -144,7 +144,7 @@ DesktopControlResult DesktopControlService::EnsureRuntime() const {
     if (!launched && !RuntimeInfrastructureReady())
         return {false, L"无法启动或修复桌面运行时。"};
     if (!WaitForRuntimeControl())
-        return {false, L"桌面运行时进程已启动，但 Native/Shell/Web/Widget 故障域在 5 秒内没有全部就绪。请查看 WhaleDesK-Logs。"};
+        return {false, L"桌面运行时进程已启动，但 Native/Shell/Web/Widget 故障域在 5 秒内没有全部就绪。请在控制中心「日志」页查看运行日志。"};
     return {true, L"桌面运行时与隔离 Shell/Web/Widget helper 已启动并就绪。"};
 }
 

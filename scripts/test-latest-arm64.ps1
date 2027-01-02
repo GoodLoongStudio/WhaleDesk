@@ -46,13 +46,13 @@ try {
   $p=Start-Process $installer -ArgumentList @('/S',"/D=$InstallDir") -Verb RunAs -Wait -PassThru
   if($p.ExitCode -ne 0){ Fail "Installer exit code $($p.ExitCode)" }
 
-  foreach($f in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','WhaleDesKHarness.exe','Goz\goz.exe','Goz\gozd.exe','Uninstall.exe')){
+  foreach($f in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','Goz\goz.exe','Goz\gozd.exe','Uninstall.exe')){
     if(-not(Test-Path (Join-Path $InstallDir $f) -PathType Leaf)){ Fail "Missing installed file: $f" }
   }
   Pass "Core installed files"
 
   Step "Product self-tests"
-  foreach($e in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','WhaleDesKHarness.exe')){
+  foreach($e in @('WhaleDesK.exe','WhaleDesKWallpaper.exe')){
     $p=Start-Process (Join-Path $InstallDir $e) -ArgumentList '--self-test' -Wait -PassThru
     if($p.ExitCode -ne 0){ Fail "$e self-test exit $($p.ExitCode)" }
     Pass "$e --self-test"

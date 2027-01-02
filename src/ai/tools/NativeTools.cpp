@@ -1,8 +1,10 @@
 #include "whaledesk/NativeTools.h"
 #include "whaledesk/AppPaths.h"
 #include "whaledesk/WallpaperPackage.h"
+#include "whaledesk/WhaleJson.h"
 #include "whaledesk/WhaleMemoryStore.h"
 #include "whaledesk/WhaleSearchBandPolicy.h"  // T05:helper 类名
+#include "whaledesk/WhaleToolSafetyPolicy.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -41,99 +43,16 @@ std::string WideToUtf8(std::wstring_view value) {
     return out;
 }
 
-int Hex(char ch) {
-    if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
-    return -1;
-}
-
-void AppendCodepoint(std::string& out, unsigned cp) {
-    if (cp <= 0x7f) out.push_back(static_cast<char>(cp));
-    else if (cp <= 0x7ff) {
-        out.push_back(static_cast<char>(0xc0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
-    } else if (cp <= 0xffff) {
-        out.push_back(static_cast<char>(0xe0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
-    } else {
-        out.push_back(static_cast<char>(0xf0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3f)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
-    }
-}
-
 std::string ExtractJsonString(std::string_view json, std::string_view key) {
-    auto pos = json.find('"' + std::string(key) + '"');
-    if (pos == std::string_view::npos) return {};
-    pos = json.find(':', pos + key.size() + 2);
-    if (pos == std::string_view::npos) return {};
-    ++pos;
-    while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) ++pos;
-    if (pos >= json.size() || json[pos] != '"') return {};
-    ++pos;
-
-    std::string out;
-    while (pos < json.size()) {
-        const char ch = json[pos++];
-        if (ch == '"') break;
-        if (ch != '\\') { out.push_back(ch); continue; }
-        if (pos >= json.size()) break;
-        const char esc = json[pos++];
-        switch (esc) {
-        case '"': out.push_back('"'); break;
-        case '\\': out.push_back('\\'); break;
-        case '/': out.push_back('/'); break;
-        case 'b': out.push_back('\b'); break;
-        case 'f': out.push_back('\f'); break;
-        case 'n': out.push_back('\n'); break;
-        case 'r': out.push_back('\r'); break;
-        case 't': out.push_back('\t'); break;
-        case 'u': {
-            if (pos + 4 > json.size()) break;
-            unsigned cp = 0;
-            bool valid = true;
-            for (int i = 0; i < 4; ++i) {
-                const int value = Hex(json[pos + static_cast<std::size_t>(i)]);
-                if (value < 0) { valid = false; break; }
-                cp = (cp << 4) | static_cast<unsigned>(value);
-            }
-            if (!valid) break;
-            pos += 4;
-            if (cp >= 0xd800 && cp <= 0xdbff && pos + 6 <= json.size() && json[pos] == '\\' && json[pos + 1] == 'u') {
-                unsigned low = 0;
-                bool lowValid = true;
-                for (int i = 0; i < 4; ++i) {
-                    const int value = Hex(json[pos + 2 + static_cast<std::size_t>(i)]);
-                    if (value < 0) { lowValid = false; break; }
-                    low = (low << 4) | static_cast<unsigned>(value);
-                }
-                if (lowValid && low >= 0xdc00 && low <= 0xdfff) {
-                    cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
-                    pos += 6;
-                }
-            }
-            AppendCodepoint(out, cp);
-            break;
-        }
-        default: out.push_back(esc); break;
-        }
-    }
-    return out;
+    whaledesk::json::JsonValue root;
+    if (!whaledesk::json::ParseJsonUtf8(json, root)) return {};
+    return root.GetString(key);
 }
 
 bool ExtractJsonBool(std::string_view json, std::string_view key, bool fallback) {
-    auto pos = json.find('"' + std::string(key) + '"');
-    if (pos == std::string_view::npos) return fallback;
-    pos = json.find(':', pos + key.size() + 2);
-    if (pos == std::string_view::npos) return fallback;
-    ++pos;
-    while (pos < json.size() && std::isspace(static_cast<unsigned char>(json[pos]))) ++pos;
-    if (json.substr(pos, 4) == "true") return true;
-    if (json.substr(pos, 5) == "false") return false;
-    return fallback;
+    whaledesk::json::JsonValue root;
+    if (!whaledesk::json::ParseJsonUtf8(json, root)) return fallback;
+    return root.GetBool(key, fallback);
 }
 
 fs::path KnownFolder(REFKNOWNFOLDERID id) {
@@ -467,9 +386,21 @@ NativeToolResult CreateFile(std::string_view arguments) {
     fs::create_directories(folder, ec);
     if (ec) return {false, L"无法访问目标目录。"};
 
-    auto name = SanitizeFileName(Utf8ToWide(ExtractJsonString(arguments, "file_name")), L"WhaleDesK.txt");
+    const auto rawName = Utf8ToWide(ExtractJsonString(arguments, "file_name"));
+    const bool allowOverwrite = ExtractJsonBool(arguments, "overwrite", false);
+    if (const auto rawCheck = tool_safety::ShouldBlockFileCreate(rawName, false, allowOverwrite);
+        rawCheck.blocked) {
+        return {false, rawCheck.reason};
+    }
+    auto name = SanitizeFileName(rawName, L"WhaleDesK.txt");
     const auto content = ExtractJsonString(arguments, "content");
     const auto path = folder / name;
+    const bool targetExists = fs::exists(path, ec);
+    ec.clear();
+    if (const auto check = tool_safety::ShouldBlockFileCreate(name, targetExists, allowOverwrite);
+        check.blocked) {
+        return {false, check.reason};
+    }
     std::ofstream stream(path, std::ios::binary | std::ios::trunc);
     if (!stream) return {false, L"无法创建文件：" + path.wstring()};
     stream.write(content.data(), static_cast<std::streamsize>(content.size()));
@@ -501,7 +432,13 @@ NativeToolResult OpenFile(std::string_view arguments) {
     if (folder.empty()) return {false, L"只允许从 desktop / documents / downloads 打开文件。"};
     const auto rawName = Utf8ToWide(ExtractJsonString(arguments, "file_name"));
     if (rawName.empty()) return {false, L"缺少 file_name。"};
+    if (const auto rawCheck = tool_safety::ShouldBlockFileOpen(rawName); rawCheck.blocked) {
+        return {false, rawCheck.reason};
+    }
     const auto name = SanitizeFileName(rawName, L"");
+    if (const auto check = tool_safety::ShouldBlockFileOpen(name); check.blocked) {
+        return {false, check.reason};
+    }
     const auto path = folder / name;
     std::error_code ec;
     if (!fs::exists(path, ec)) return {false, L"文件不存在：" + path.wstring()};
@@ -685,7 +622,7 @@ std::string NativeToolDefinitionsJson() {
     return R"JSON([
 {"type":"function","name":"settings_open","description":"Open the native WhaleDesK Settings Center. Use this for requests to open settings, desktop settings, wallpaper settings, configuration, preferences, or the WhaleDesK setting panel. Do not use shell commands for this action.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
 {"type":"function","name":"ppt_create","description":"Create a real .pptx PowerPoint presentation on the Windows desktop. Use this instead of merely writing a presentation outline when the user asks for a PPT or presentation.","inputSchema":{"type":"object","properties":{"file_name":{"type":"string","description":"Output filename, preferably ending in .pptx"},"title":{"type":"string"},"subtitle":{"type":"string"},"slides_markdown":{"type":"string","description":"Content slides. Start each slide with '# Slide title'; following lines are bullet points."},"open_after_create":{"type":"boolean","description":"Open the generated presentation after saving"}},"required":["file_name","title","slides_markdown"],"additionalProperties":false}},
-{"type":"function","name":"file_create","description":"Create a UTF-8 text file in one of the user's safe folders.","inputSchema":{"type":"object","properties":{"location":{"type":"string","enum":["desktop","documents","downloads"]},"file_name":{"type":"string"},"content":{"type":"string"}},"required":["location","file_name","content"],"additionalProperties":false}},
+{"type":"function","name":"file_create","description":"Create a UTF-8 text file in one of the user's safe folders. Executable/script extensions are blocked and existing files are not overwritten unless overwrite=true.","inputSchema":{"type":"object","properties":{"location":{"type":"string","enum":["desktop","documents","downloads"]},"file_name":{"type":"string"},"content":{"type":"string"},"overwrite":{"type":"boolean"}},"required":["location","file_name","content"],"additionalProperties":false}},
 {"type":"function","name":"folder_list","description":"List files and folders from Desktop, Documents, or Downloads.","inputSchema":{"type":"object","properties":{"location":{"type":"string","enum":["desktop","documents","downloads"]}},"required":["location"],"additionalProperties":false}},
 {"type":"function","name":"file_open","description":"Open an existing file from Desktop, Documents, or Downloads with its registered Windows application. No command-line arguments are allowed.","inputSchema":{"type":"object","properties":{"location":{"type":"string","enum":["desktop","documents","downloads"]},"file_name":{"type":"string"}},"required":["location","file_name"],"additionalProperties":false}},
 {"type":"function","name":"wallpaper_validate_package","description":"Validate an existing WhaleDesK .wdwall/.mdwall package file or directory and report its manifest type and entry point.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}},

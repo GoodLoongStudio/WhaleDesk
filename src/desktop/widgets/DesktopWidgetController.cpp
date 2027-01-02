@@ -134,15 +134,7 @@ bool MatchesWidgetPreset(const wallpaper::DesktopWidget& widget,
 
 void AppendUtf8Log(const std::filesystem::path& path, std::wstring_view text) {
     if (path.empty() || text.empty()) return;
-    const std::string utf8 = whaledesk::log::WideToUtf8(text);
-    if (utf8.empty()) return;
-    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return;
-    DWORD written = 0;
-    WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    CloseHandle(file);
+    whaledesk::log::AppendRotatingLineUtf8(path, whaledesk::log::WideToUtf8(text));
 }
 
 void AppendControllerErrorLog(std::wstring_view message) {

@@ -107,11 +107,6 @@ inline fs::path PiAgentRoot() {
     return root.empty() ? fs::path{} : root / L"PiAgent";
 }
 
-inline fs::path HarnessStateRoot() {
-    const fs::path root = StateRoot();
-    return root.empty() ? fs::path{} : root / L"HarnessState";
-}
-
 inline fs::path WebView2Root() {
     const fs::path root = StateRoot();
     return root.empty() ? fs::path{} : root / L"WebView2";

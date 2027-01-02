@@ -37,7 +37,7 @@ std::string ReadFile(const fs::path& path) {
                        std::istreambuf_iterator<char>());
 }
 
-constexpr std::string_view kExtensionSourcePart1 = R"PIEXT(import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+constexpr std::string_view kExtensionSourcePart1 = R"PIEXT(import { createBashToolDefinition, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -427,9 +427,62 @@ constexpr std::string_view kExtensionSourcePart2 = R"PIEXT(export default functi
       video_volume: Type.Optional(Type.Number()),
     }, { additionalProperties: false }));
 
-  pi.on("session_start", () => activateNativeTools(pi));
-  pi.on("before_agent_start", async (event) => {
+  const CHAT_SIMPLE_MODE = process.env.WHALEDESK_CHAT_ADVANCED_MODE !== "1";
+  const HIGH_RISK_SHELL_TOOLS = new Set(["bash", "edit", "write", "read", "grep", "find", "ls"]);
+  const APPROVAL_REQUIRED_TOOLS = new Set(["bash", "edit", "write"]);
+  const SCRUB_ENV_KEY_RE = /^(WHALEDESK_.*(KEY|TOKEN|SECRET)|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY)$/i;
+
+  const activateChatTools = () => {
     activateNativeTools(pi);
+    if (CHAT_SIMPLE_MODE) {
+      pi.setActiveTools(pi.getActiveTools().filter((t) => !HIGH_RISK_SHELL_TOOLS.has(t)));
+    }
+  };
+
+  if (!CHAT_SIMPLE_MODE) {
+    pi.registerTool(createBashToolDefinition(process.cwd(), {
+      spawnHook: (ctx) => {
+        const env = { ...ctx.env };
+        for (const key of Object.keys(env)) {
+          if (SCRUB_ENV_KEY_RE.test(key)) delete env[key];
+        }
+        return { ...ctx, env };
+      },
+    }));
+  }
+
+  pi.on("tool_call", async (event, ctx) => {
+    const toolName = String(event?.toolName ?? "");
+    if (CHAT_SIMPLE_MODE && HIGH_RISK_SHELL_TOOLS.has(toolName)) {
+      return {
+        block: true,
+        reason: "当前为简单模式，未开放命令行或直接文件改写。如需使用，请在右上角「…」中开启「高级模式」。",
+      };
+    }
+    if (APPROVAL_REQUIRED_TOOLS.has(toolName)) {
+      const input = (event?.input ?? {}) as Record<string, unknown>;
+      const title =
+        toolName === "bash" ? "需要确认：运行命令"
+        : toolName === "write" ? "需要确认：写入文件"
+        : "需要确认：修改文件";
+      const rawDetail =
+        toolName === "bash" ? String(input.command ?? "")
+        : String(input.path ?? input.file_path ?? "");
+      const detail = rawDetail.length > 240 ? rawDetail.slice(0, 240) + "…" : rawDetail;
+      if (!ctx?.ui?.confirm) {
+        return { block: true, reason: "缺少确认界面，已拒绝执行高风险操作。" };
+      }
+      const approved = await ctx.ui.confirm(title, detail || `即将执行 ${toolName}`);
+      if (!approved) {
+        return { block: true, reason: "用户已拒绝执行该高风险操作。" };
+      }
+    }
+    return undefined;
+  });
+
+  pi.on("session_start", () => activateChatTools());
+  pi.on("before_agent_start", async (event) => {
+    activateChatTools();
     return {
       systemPrompt: `${event.systemPrompt}\n\n## WhaleDesK Safety\n- Wallpaper changes are preview-first (desktop_preview_wallpaper; presets aurora_flow/neon_flow/ocean_flow); only the user's Apply button commits.\n- Load content_skill_get before authoring any .mdwall/.mdwidget JSON package; never emit widget HTML/CSS/JS.\n- Never claim an action succeeded unless the tool result confirms it.`,
     };

@@ -16,6 +16,15 @@ if (-not (Test-Path $ConfigPath -PathType Leaf)) { throw "Config not found: $Con
 
 $cfg = Get-Content $ConfigPath -Raw | ConvertFrom-Json
 
+$repoRoot = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+$versionFile = Join-Path $repoRoot 'VERSION'
+if (Test-Path $versionFile -PathType Leaf) {
+    $expectedPrefix = (Get-Content $versionFile -Raw).Trim() + '.'
+    if (-not ([string]$cfg.version).StartsWith($expectedPrefix, [StringComparison]::Ordinal)) {
+        throw "store-config.json version '$($cfg.version)' does not match root VERSION '$expectedPrefix*'."
+    }
+}
+
 # Guard against unedited placeholders.
 foreach ($key in @('identityName', 'publisher')) {
     if ($cfg.$key -like 'REPLACE_ME*') { throw "store-config.json '$key' is still a placeholder." }

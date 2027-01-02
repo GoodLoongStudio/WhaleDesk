@@ -5,7 +5,6 @@ WhaleDesK product C++ lives directly under `src/` by process/domain. Do not add 
 - `app/` — executable composition/startup
 - `ai/` — Pi, native tool adapters, Direct fallback agent
 - `search/` — native search integrations
-- `harness/` — DeepSeek Harness host/runtime bridge
 - `desktop/control/` — Desktop Control facade
 - `desktop/shell/` — Windows desktop attachment/recovery
 - `desktop/wallpaper/` — wallpaper runtime/library/renderers
@@ -20,7 +19,6 @@ Shared headers remain under `include/whaledesk/` so existing `#include <whaledes
 
 - `WhaleDesK.exe` — user-facing application entry
 - `WhaleDesKWallpaper.exe` — isolated desktop/wallpaper process
-- `WhaleDesKHarness.exe` — isolated DeepSeek Harness host
 
 Diagnostic acceptance executables are not part of the production build graph. Non-trivial runtime behavior is checked through the production binaries' `--self-test` paths and package smoke checks.
 

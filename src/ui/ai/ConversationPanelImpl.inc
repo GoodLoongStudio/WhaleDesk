@@ -15,11 +15,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -39,6 +42,7 @@ constexpr UINT kDeltaMessage = WM_APP + 31;
 constexpr UINT kDirectDoneMessage = WM_APP + 32;
 constexpr UINT kPiDoneMessage = WM_APP + 33;
 constexpr UINT kPreviewArtifactMessage = WM_APP + 35;
+constexpr UINT kToolConfirmRequestMessage = WM_APP + 36;
 constexpr UINT_PTR kActivityTimer = 41;
 constexpr std::size_t kNoIndex = static_cast<std::size_t>(-1);
 
@@ -146,6 +150,9 @@ struct ConversationState {
     bool restoredContextPending{};
     bool pendingRetry{};
     bool pendingConfirmation{};
+    bool pendingToolApproval{};
+    std::wstring pendingConfirmTitle;
+    std::wstring pendingConfirmDetail;
     std::uint64_t generation{};
     std::uintmax_t activityLogOffset{};
     ActiveRuntime activeRuntime{ActiveRuntime::Pi};
@@ -175,6 +182,28 @@ struct ConversationState {
 std::atomic_uint64_t gCliGeneration{0};
 PiRuntime gPiRuntime;
 ConversationState* gConversationState{};
+
+struct ToolConfirmBridge {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool active{};
+    bool decided{};
+    bool approved{};
+    std::wstring title;
+    std::wstring detail;
+};
+ToolConfirmBridge gToolConfirmBridge;
+
+void ResolveToolConfirm(bool approved) {
+    {
+        std::lock_guard<std::mutex> lock(gToolConfirmBridge.mutex);
+        if (!gToolConfirmBridge.active && gToolConfirmBridge.decided) return;
+        gToolConfirmBridge.approved = approved;
+        gToolConfirmBridge.decided = true;
+        gToolConfirmBridge.active = false;
+    }
+    gToolConfirmBridge.cv.notify_all();
+}
 
 int Px(const ConversationState& state, int value) {
     return MulDiv(value, state.dpi, 96);
@@ -1144,8 +1173,16 @@ void StartDirectFallback(ConversationState& state, const std::wstring& piError) 
 void StopTurn(ConversationState& state) {
     if (!state.busy) return;
     gCliGeneration.fetch_add(1, std::memory_order_relaxed);
-    if (state.activeRuntime == ActiveRuntime::Pi) state.pi->Stop();
-    else state.agent->Stop();
+    if (state.activeRuntime == ActiveRuntime::Pi) {
+        ResolveToolConfirm(false);
+        state.pendingToolApproval = false;
+        state.pendingConfirmation = false;
+        state.pendingConfirmTitle.clear();
+        state.pendingConfirmDetail.clear();
+        state.pi->Stop();
+    } else {
+        state.agent->Stop();
+    }
     AppendRouteLog(L"route: request cancelled; runtime=" + RuntimeName(state.activeRuntime));
     if (state.streaming.empty()) state.streaming = L"已停止。";
     else state.streaming += L"\r\n已停止。";
@@ -1199,6 +1236,10 @@ void StartModelTurn(ConversationState& state, const std::wstring& typedPrompt,
     const HWND hwnd = state.window;
     auto onDelta = [hwnd, generation](std::wstring delta) { PostUi(hwnd, kDeltaMessage, generation, std::move(delta)); };
     auto onDone = [hwnd, generation](std::wstring done) { PostUi(hwnd, kPiDoneMessage, generation, std::move(done)); };
+    if (state.pi) {
+        state.pi->SetLaunchProfile(
+            whaledesk::MakeChatLaunchProfileForMode(paths::PiAgentRoot().wstring(), state.advancedMode));
+    }
     state.pi->AskAsync(*state.agent, actualPrompt, std::move(onDelta), std::move(onDone));
 }
 
@@ -1221,6 +1262,10 @@ void ResetConversationTransient(ConversationState& state) {
     state.pendingAttachments.clear();
     state.artifactHits.clear();
     state.pendingConfirmation = false;
+    state.pendingToolApproval = false;
+    state.pendingConfirmTitle.clear();
+    state.pendingConfirmDetail.clear();
+    ResolveToolConfirm(false);
     state.pendingTypedPrompt.clear();
     state.pendingActualPrompt.clear();
     state.assistantIndex = kNoIndex;
@@ -1488,6 +1533,15 @@ void SendPrompt(ConversationState& state) {
 
 void ConfirmPending(ConversationState& state) {
     if (!state.pendingConfirmation) return;
+    if (state.pendingToolApproval) {
+        state.pendingConfirmation = false;
+        state.pendingToolApproval = false;
+        state.pendingConfirmTitle.clear();
+        state.pendingConfirmDetail.clear();
+        ResolveToolConfirm(true);
+        InvalidateConversation(state, true);
+        return;
+    }
     const auto typed = state.pendingTypedPrompt;
     const auto actual = state.pendingActualPrompt;
     const bool retry = state.pendingRetry;
@@ -1499,6 +1553,16 @@ void ConfirmPending(ConversationState& state) {
 
 void CancelPending(ConversationState& state) {
     if (!state.pendingConfirmation) return;
+    if (state.pendingToolApproval) {
+        state.pendingConfirmation = false;
+        state.pendingToolApproval = false;
+        state.pendingConfirmTitle.clear();
+        state.pendingConfirmDetail.clear();
+        ResolveToolConfirm(false);
+        AddEntry(state, EntryKind::System, L"已拒绝执行该高风险操作。");
+        InvalidateConversation(state, true);
+        return;
+    }
     state.pendingConfirmation = false;
     state.pendingTypedPrompt.clear();
     state.pendingActualPrompt.clear();
@@ -1630,9 +1694,13 @@ void DrawConfirmationCard(HDC dc, ConversationState& state, int left, int top, i
     FillRounded(dc, card, Px(state, 16), RGB(255, 250, 244));
     StrokeRounded(dc, card, Px(state, 16), RGB(244, 211, 169));
     RECT title{left + Px(state, 18), top + Px(state, 14), left + width - Px(state, 18), top + Px(state, 38)};
-    DrawWrapped(dc, state.bodyBoldFont, RGB(74, 57, 44), L"需要你确认", title, DT_SINGLELINE);
-    RECT detail{left + Px(state, 18), top + Px(state, 42), left + width - Px(state, 18), top + Px(state, 72)};
-    DrawWrapped(dc, state.smallFont, RGB(116, 92, 72), L"这项操作可能删除、覆盖或改变本机内容。确认后鲸鱼才会继续。", detail);
+    const std::wstring confirmHeading = state.pendingConfirmTitle.empty() ? L"需要你确认" : state.pendingConfirmTitle;
+    const std::wstring confirmBody = state.pendingConfirmDetail.empty()
+        ? L"这项操作可能删除、覆盖或改变本机内容。确认后鲸鱼才会继续。"
+        : state.pendingConfirmDetail;
+    DrawWrapped(dc, state.bodyBoldFont, RGB(74, 57, 44), confirmHeading, title, DT_SINGLELINE | DT_END_ELLIPSIS);
+    RECT detail{left + Px(state, 18), top + Px(state, 42), left + width - Px(state, 18), top + Px(state, 74)};
+    DrawWrapped(dc, state.smallFont, RGB(116, 92, 72), confirmBody, detail, DT_WORDBREAK | DT_END_ELLIPSIS);
 
     const int buttonW = Px(state, 92);
     const int buttonH = Px(state, 34);
@@ -2197,8 +2265,8 @@ void ShowMoreMenu(ConversationState& state) {
             UpdateConversationApiProfileRect(state, static_cast<int>(client.right));
         }
         AddEntry(state, EntryKind::System, state.advancedMode
-            ? L"已开启高级模式：显示 API 配置切换与运行状态。"
-            : L"已切换为简单模式：隐藏技术选项，只保留常用操作。");
+            ? L"已开启高级模式：显示 API 配置切换与运行状态，并开放受逐次确认保护的命令行/文件改写工具。"
+            : L"已切换为简单模式：隐藏技术选项并关闭命令行/直接文件改写，只保留常用安全操作。");
     } else if (command == 8) {
         ToggleConversationSearch(state);
     }
@@ -2416,6 +2484,7 @@ LRESULT CALLBACK ConversationProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
         KillTimer(hwnd, kActivityTimer);
         gCliGeneration.fetch_add(1, std::memory_order_relaxed);
         if (state->agent) state->agent->Stop();
+        ResolveToolConfirm(false);
         if (state->pi) state->pi->Stop();
         return 0;
 

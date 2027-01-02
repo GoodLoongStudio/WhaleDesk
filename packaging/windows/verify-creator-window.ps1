@@ -162,7 +162,7 @@ catch {
     throw
 }
 finally {
-    Get-Process WhaleDesK,WhaleDesKWallpaper,WhaleDesKHarness -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process WhaleDesK,WhaleDesKWallpaper -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     $env:LOCALAPPDATA = $previousLocalAppData
     Remove-Item $stateBase -Recurse -Force -ErrorAction SilentlyContinue
 }

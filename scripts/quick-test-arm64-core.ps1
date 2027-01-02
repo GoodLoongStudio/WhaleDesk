@@ -149,7 +149,7 @@ function Download-Artifact($Info,[string]$Dir) {
 }
 
 function Stop-Product {
-  foreach ($n in @('WhaleDesK','WhaleDesKWallpaper','WhaleDesKHarness')) {
+  foreach ($n in @('WhaleDesK','WhaleDesKWallpaper')) {
     Get-Process $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   }
 }
@@ -188,7 +188,7 @@ function Apply-Full([string]$SourceRoot) {
   foreach ($d in @('Runtime','AI','Assets','Config','Wallpapers','Widgets','skills')) {
     Remove-Item (Join-Path $RunRoot $d) -Recurse -Force -ErrorAction SilentlyContinue
   }
-  foreach ($f in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','WhaleDesKHarness.exe','LICENSE','THIRD-PARTY-NOTICES.md')) {
+  foreach ($f in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','LICENSE','THIRD-PARTY-NOTICES.md')) {
     Remove-Item (Join-Path $RunRoot $f) -Force -ErrorAction SilentlyContinue
   }
   robocopy $SourceRoot $RunRoot /E /XD (Join-Path $SourceRoot 'Goz') /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -206,7 +206,7 @@ function Apply-Delta([string]$SourceRoot) {
 
 function Verify-And-Launch {
   Step 'Fast self-tests'
-  foreach ($e in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','WhaleDesKHarness.exe')) {
+  foreach ($e in @('WhaleDesK.exe','WhaleDesKWallpaper.exe')) {
     $p = Start-Process (Join-Path $RunRoot $e) -ArgumentList '--self-test' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "$e --self-test failed: $($p.ExitCode)" }
     Pass "$e --self-test"

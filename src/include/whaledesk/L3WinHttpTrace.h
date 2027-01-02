@@ -1,6 +1,6 @@
 #pragma once
 
-#include "whaledesk/RuntimeLogPaths.h"
+#include "whaledesk/RuntimeLogger.h"
 
 #include <windows.h>
 #include <winhttp.h>
@@ -88,11 +88,6 @@ inline void Append(const wchar_t* stage, DWORD error, const std::wstring& detail
     const auto path = RuntimeLogPath(L"l3-winhttp.log");
     if (path.empty()) return;
 
-    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (!file || file == INVALID_HANDLE_VALUE) return;
-
     SYSTEMTIME now{};
     GetLocalTime(&now);
     wchar_t prefix[128]{};
@@ -113,12 +108,7 @@ inline void Append(const wchar_t* stage, DWORD error, const std::wstring& detail
     if (!detail.empty()) line += L"; " + detail;
     line += L"\r\n";
 
-    const auto utf8 = Utf8(line);
-    if (!utf8.empty()) {
-        DWORD written = 0;
-        WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    }
-    CloseHandle(file);
+    whaledesk::log::AppendRotatingLineUtf8(path, Utf8(line));
 }
 
 inline HINTERNET Open(LPCWSTR userAgent, DWORD accessType, LPCWSTR proxyName,

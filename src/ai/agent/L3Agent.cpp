@@ -992,8 +992,7 @@ bool L3Agent::TryHandleLocal(const std::wstring& raw, std::wstring& reply, bool&
     if (lower == L"/status") {
         reply = L"Native L3 · Provider=" + config_.providerId + L" · Model=" +
                 (config_.model.empty() ? L"未配置" : config_.model) + L" · API Key=" +
-                (HasStoredApiKey() ? L"已配置" : (IsLocalUrl(config_.baseUrl) ? L"本地服务无需 Key" : L"未配置")) +
-                L" · Harness=未参与";
+                (HasStoredApiKey() ? L"已配置" : (IsLocalUrl(config_.baseUrl) ? L"本地服务无需 Key" : L"未配置"));
         // 上一次配置来源升级对会话做了什么。没有这一行,`LastSessionMigration()`
         // 就是个只写不读的字段 —— 我这一轮已经差点那么交付一次。
         if (!lastSessionMigration_.empty()) {

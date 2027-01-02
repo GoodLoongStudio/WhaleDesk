@@ -1,4 +1,6 @@
 #include "WhaleIndexProtocol.h"
+#define WHALEDESK_CRASH_NO_APPPATHS 1
+#include "whaledesk/WhaleCrashHandler.h"
 
 #include <windows.h>
 #include <sddl.h>
@@ -710,6 +712,16 @@ int UninstallService() {
 } // namespace whaledesk::index_daemon
 
 int wmain(int argc, wchar_t** argv) {
+    wchar_t programData[MAX_PATH]{};
+    const DWORD pdLen = GetEnvironmentVariableW(
+        L"ProgramData", programData, MAX_PATH);
+    if (pdLen > 0 && pdLen + 20 < MAX_PATH) {
+        wchar_t crashDir[MAX_PATH]{};
+        swprintf_s(crashDir, L"%s\\WhaleDesK\\Crashes", programData);
+        whaledesk::crash::InstallCrashHandlerAtDir(L"WhaleDesKIndexd", crashDir);
+    } else {
+        whaledesk::crash::InstallCrashHandlerAtDir(L"WhaleDesKIndexd", nullptr);
+    }
     using namespace whaledesk::index_daemon;
     if (argc >= 2) {
         if (_wcsicmp(argv[1], L"install") == 0) return InstallService();

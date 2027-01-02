@@ -68,7 +68,7 @@ jobs:
           sccache --zero-stats
           cmake -S "$env:GITHUB_WORKSPACE" -B C:\b\WhaleDesK\arm64-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM="$ninja" -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded -DCMAKE_INSTALL_PREFIX=C:\pkg\WhaleDesK\arm64-fast
           if errorlevel 1 exit /b %errorlevel%
-          cmake --build C:\b\WhaleDesK\arm64-fast --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness WhaleDesKIndex WhaleDesKIndexd --parallel
+          cmake --build C:\b\WhaleDesK\arm64-fast --target WhaleDesK WhaleDesKWallpaper WhaleDesKIndex WhaleDesKIndexd --parallel
           if errorlevel 1 exit /b %errorlevel%
           sccache --show-stats
           "@ | Set-Content $batch -Encoding ascii
@@ -90,7 +90,7 @@ jobs:
       - name: Refresh fast runnable package
         shell: pwsh
         run: |
-          Get-Process WhaleDesK,WhaleDesKWallpaper,WhaleDesKHarness -ErrorAction SilentlyContinue |
+          Get-Process WhaleDesK,WhaleDesKWallpaper -ErrorAction SilentlyContinue |
             ForEach-Object { Write-Host "Stale $($_.ProcessName) (pid $($_.Id)) holds the dev package; stopping it."; Stop-Process -Id $_.Id -Force }
           Start-Sleep -Seconds 2
           Remove-Item C:\pkg\WhaleDesK\arm64-fast -Recurse -Force -ErrorAction SilentlyContinue
@@ -111,7 +111,7 @@ jobs:
       - name: Verify fast delta
         shell: pwsh
         run: |
-          foreach ($exe in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','WhaleDesKHarness.exe')) {
+          foreach ($exe in @('WhaleDesK.exe','WhaleDesKWallpaper.exe')) {
             $path = Join-Path 'C:\pkg\WhaleDesK\arm64-fast' $exe
             if (-not (Test-Path $path -PathType Leaf)) { throw "Fast delta is missing $exe" }
             if ((Get-Item $path).Length -lt 4096) { throw "Fast delta has invalid $exe" }

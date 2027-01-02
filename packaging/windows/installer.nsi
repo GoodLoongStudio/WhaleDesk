@@ -16,7 +16,9 @@ Unicode true
 !endif
 
 !define PRODUCT_NAME "WhaleDesK"
-!define PRODUCT_VERSION "0.1.3"
+!ifndef PRODUCT_VERSION
+    !define PRODUCT_VERSION "0.1.3"
+!endif
 !define PRODUCT_PUBLISHER "GoodLoongStudio"
 !define PRODUCT_REG_KEY "Software\GoodLoongStudio\WhaleDesK"
 !define UNINSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WhaleDesK"
@@ -98,6 +100,7 @@ IndexUpgradeStopped:
     Sleep 500
     RMDir /r "$INSTDIR\Goz"
     RMDir /r "$INSTDIR\Wallpapers"
+    Delete "$INSTDIR\WhaleDesKHarness.exe"
 
     SetOutPath "$INSTDIR"
     File /r "${STAGE_DIR}\*.*"
@@ -176,6 +179,16 @@ PerUserUninstall:
     DeleteRegKey HKCU "${PRODUCT_REG_KEY}"
 
 RemoveFiles:
+    ; Stop any running product processes before removing binaries so files are
+    ; never locked in place during uninstall.
+    nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM WhaleDesK.exe'
+    Pop $0
+    nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM WhaleDesKWallpaper.exe'
+    Pop $0
+    nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM WhaleDesKHarness.exe'
+    Pop $0
+    Sleep 500
+
     ; Stop and unregister the indexer before deleting its executable. This is
     ; also required for upgrades because Windows locks a running service image.
     StrCmp $InstallMode "all" 0 IndexServiceRemoved
@@ -192,6 +205,9 @@ IndexServiceRemoved:
     Delete "$INSTDIR\WhaleDesK.exe"
     Delete "$INSTDIR\WhaleDesKWallpaper.exe"
     Delete "$INSTDIR\WhaleDesKHarness.exe"
+    Delete "$INSTDIR\LICENSE"
+    Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
+    Delete "$INSTDIR\.fastdev-state.json"
     Delete "$INSTDIR\Uninstall.exe"
 
     ; Delete only product-owned subtrees. Never recursively delete an arbitrary
@@ -202,6 +218,7 @@ IndexServiceRemoved:
     RMDir /r "$INSTDIR\Goz"
     RMDir /r "$INSTDIR\Index"
     RMDir /r "$INSTDIR\Assets"
+    RMDir /r "$INSTDIR\UI"
     RMDir /r "$INSTDIR\Config"
     RMDir /r "$INSTDIR\Wallpapers"
     RMDir /r "$INSTDIR\Widgets"

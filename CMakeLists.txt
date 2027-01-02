@@ -1,6 +1,23 @@
 cmake_minimum_required(VERSION 3.28)
 project(WhaleDesK LANGUAGES CXX)
 
+# Single source of truth for the product version. Every native resource,
+# manifest, installer, and MSIX check reads or asserts against root VERSION.
+file(READ "${CMAKE_SOURCE_DIR}/VERSION" WHALEDESK_VERSION_RAW)
+string(STRIP "${WHALEDESK_VERSION_RAW}" WHALEDESK_VERSION_STRING)
+if(NOT WHALEDESK_VERSION_STRING MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
+    message(FATAL_ERROR "Invalid VERSION file contents: '${WHALEDESK_VERSION_STRING}' (expected MAJOR.MINOR.PATCH)")
+endif()
+set(WHALEDESK_VERSION_MAJOR "${CMAKE_MATCH_1}")
+set(WHALEDESK_VERSION_MINOR "${CMAKE_MATCH_2}")
+set(WHALEDESK_VERSION_PATCH "${CMAKE_MATCH_3}")
+
+file(CONFIGURE
+    OUTPUT "${CMAKE_BINARY_DIR}/generated/WhaleDesKVersionGenerated.h"
+    CONTENT "#pragma once\n#define WHALEDESK_VERSION_MAJOR @WHALEDESK_VERSION_MAJOR@\n#define WHALEDESK_VERSION_MINOR @WHALEDESK_VERSION_MINOR@\n#define WHALEDESK_VERSION_PATCH @WHALEDESK_VERSION_PATCH@\n#define WHALEDESK_VERSION_STR \"@WHALEDESK_VERSION_STRING@\"\n#define WHALEDESK_VERSION_STR_4 \"@WHALEDESK_VERSION_STRING@.0\"\n#define WHALEDESK_VERSION_WSTR L\"@WHALEDESK_VERSION_STRING@\"\n"
+    @ONLY
+)
+
 # Ship the MSVC runtime inside each native executable. Both the standalone
 # Store installer and the MSIX payload must start on a clean Windows machine
 # without depending on a separately installed Visual C++ Redistributable.
@@ -42,7 +59,6 @@ target_sources(WhaleDesK PRIVATE
 install(TARGETS
     WhaleDesK
     WhaleDesKWallpaper
-    WhaleDesKHarness
     RUNTIME DESTINATION "."
 )
 

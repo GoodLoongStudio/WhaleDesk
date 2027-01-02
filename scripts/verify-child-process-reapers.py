@@ -21,14 +21,10 @@ SRC = os.path.join(ROOT, 'src')
 # 这里的字符串是**普通字符串而不是正则**:第一版写成了正则,把不属于反斜杠的点也转义了,
 # 于是永远匹配不上,门把三个正确登记的站点全判成"登记已过期"。
 SEPARATE = {
-    'app/main.cpp': ('kHarnessBackgroundStopEvent', 'Local\\WhaleDesK.Native.Harness.Background.Stop'),
-    'harness/HarnessHost.cpp': ('kBackgroundStopEventName', 'Local\\WhaleDesK.Native.Harness.Background.Stop'),
     'desktop/wallpaper/runtime/WallpaperEntry.cpp': ('stopEventName', None),
 }
 NOTES = {
-    'app/main.cpp': '后台 Harness 所有者:自带单实例 mutex 与 stop event,设计上就是另一个进程的生命周期',
-    'harness/HarnessHost.cpp': '同上(与 app/main.cpp 是两份相同的实现,本身也该合并)',
-    'desktop/wallpaper/runtime/WallpaperEntry.cpp': '壁纸 helper:自带 HelperSpec::mutexName / stopEventName,同上',
+    'desktop/wallpaper/runtime/WallpaperEntry.cpp': '壁纸 helper:自带 HelperSpec::mutexName / stopEventName,设计上就是另一个进程的生命周期',
 }
 
 def strip_line_comments(text):

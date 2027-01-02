@@ -26,6 +26,7 @@
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <locale>
 #include <map>
 #include <sstream>
@@ -779,6 +780,11 @@ struct WallpaperControlCenterWebUi::Impl {
     void ConfigureWebView(const std::shared_ptr<std::atomic<bool>>& token) {
         ComPtr<ICoreWebView2Settings> settings;
         if (SUCCEEDED(webview->get_Settings(settings.GetAddressOf())) && settings) {
+            wchar_t allowDevTools[8]{};
+            const DWORD dtLen = GetEnvironmentVariableW(
+                L"WHALEDESK_ALLOW_DEVTOOLS", allowDevTools, static_cast<DWORD>(std::size(allowDevTools)));
+            const bool devToolsAllowed = (dtLen == 1 && allowDevTools[0] == L'1');
+            settings->put_AreDevToolsEnabled(devToolsAllowed ? TRUE : FALSE);
             settings->put_IsStatusBarEnabled(FALSE);
             settings->put_AreDefaultContextMenusEnabled(FALSE);
             settings->put_IsZoomControlEnabled(FALSE);
@@ -1020,7 +1026,16 @@ struct WallpaperControlCenterWebUi::Impl {
             for (const auto& p : profiles) {
                 if (_wcsicmp(p.id.c_str(), targetId.c_str()) == 0) { key = store.Key(p); break; }
             }
-            replyOk(L"{\"key\":" + JsonEscapeString(key) + L"}");
+            std::wstring masked;
+            if (!key.empty()) {
+                if (key.size() >= 8) {
+                    masked = key.substr(0, 3) + L"••••" + key.substr(key.size() - 4);
+                } else {
+                    masked = L"••••••••";
+                }
+            }
+            replyOk(L"{\"hasKey\":" + std::wstring(key.empty() ? L"false" : L"true")
+                    + L",\"masked\":" + JsonEscapeString(masked) + L"}");
             return;
         }
         if (action == L"saveAiProfile") {

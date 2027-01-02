@@ -1,5 +1,11 @@
 #include "WallpaperLibraryV2Impl.h"
 
+#ifdef WHALEDESK_HAS_GENERATED_VERSION
+#include "WhaleDesKVersionGenerated.h"
+#else
+#define WHALEDESK_VERSION_WSTR L"0.1.3"
+#endif
+
 namespace whaledesk::wallpaper {
 
 WallpaperLibraryWindow::Impl::~Impl() {
@@ -943,7 +949,7 @@ public:
 
         std::wstring out = L"{\"themeMode\":" + ControlCenterJsonEscape(ui::UiThemeModeKey(themeMode))
             + L",\"resolvedDark\":" + (resolvedDark ? L"true" : L"false")
-            + L",\"version\":\"0.1.3\""
+            + L",\"version\":\"" + std::wstring(WHALEDESK_VERSION_WSTR) + L"\""
             + L",\"wallpaperEnabled\":" + (wpEnabled ? L"true" : L"false")
             + L",\"monitors\":[";
         for (std::size_t i = 0; i < impl_->targets.size(); ++i) {

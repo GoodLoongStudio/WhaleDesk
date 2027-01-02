@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - CMakeLists.txt
+      - VERSION
       - CMakePresets.json
       - src/**
       - assets/app/**
@@ -21,6 +22,7 @@ on:
   pull_request:
     paths:
       - CMakeLists.txt
+      - VERSION
       - CMakePresets.json
       - src/**
       - assets/app/**
@@ -93,7 +95,7 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          $gateOut = cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKHarness WhaleDesKIndex WhaleDesKIndexd --parallel 2>&1
+          $gateOut = cmake --build $env:WHALEDESK_BUILD_ROOT --config Release --target WhaleDesK WhaleDesKWallpaper WhaleDesKIndex WhaleDesKIndexd --parallel 2>&1
           $gateExit = $LASTEXITCODE
           $gateOut | Write-Host
           if ($gateExit -ne 0) {
@@ -141,7 +143,7 @@ jobs:
               throw "Built-in widget package file is missing: $relative"
             }
           }
-          foreach ($exe in @('WhaleDesKHarness.exe','WhaleDesKWallpaper.exe','WhaleDesK.exe')) {
+          foreach ($exe in @('WhaleDesKWallpaper.exe','WhaleDesK.exe')) {
             $p = Start-Process -FilePath (Join-Path $env:WHALEDESK_STAGE_ROOT $exe) -ArgumentList '--self-test' -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "$exe self-test failed: $($p.ExitCode)" }
           }

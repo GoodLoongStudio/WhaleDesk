@@ -967,24 +967,24 @@
       if (input.value === '************************' && state.selectedAiId) {
         try {
           const res = await rpc('getAiProfileKey', { id: state.selectedAiId });
-          if (res.key) input.value = res.key;
+          if (res.hasKey && res.masked) {
+            toast(`已安全保存（${res.masked}），不回显明文；如需更换请直接输入新 Key`);
+          } else {
+            toast('当前配置尚未保存 API Key', 'err');
+          }
         } catch (err) {
           toast(err.message, 'err');
         }
+        return;
       }
       input.type = 'text';
       $('aiRevealKeyBtn').textContent = '隐藏';
     });
     $('aiCopyKeyBtn').addEventListener('click', async () => {
-      let key = $('aiApiKey').value;
+      const key = $('aiApiKey').value;
       if (key === '************************' && state.selectedAiId) {
-        try {
-          const res = await rpc('getAiProfileKey', { id: state.selectedAiId });
-          key = res.key || '';
-        } catch (err) {
-          toast(err.message, 'err');
-          return;
-        }
+        toast('出于安全考虑，已保存的 API Key 不支持导出明文，如需更换请直接输入新 Key');
+        return;
       }
       if (!key) { toast('当前配置没有 API Key', 'err'); return; }
       copyText(key, 'API Key 已复制');

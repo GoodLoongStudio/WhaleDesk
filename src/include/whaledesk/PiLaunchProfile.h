@@ -48,6 +48,9 @@ struct PiLaunchProfile {
     // 用于进程身份:同一份 Provider 配置下,Chat 与 Creator 必须各自持有进程,
     // 不能因为 signature 相同而复用对方的子进程。
     std::wstring signatureSalt;
+    // 普通聊天模式级别:简单模式默认关闭 bash/edit/write/read/grep/find/ls,
+    // 高级模式开放这些工具并由 extension tool_call hook + 宿主确认卡逐次审批。
+    bool advancedMode{false};
 
     // 派生值:同一个 runtime 实例换 profile 时,用它判断是否需要重启进程。
     std::wstring Signature() const;
@@ -58,6 +61,7 @@ struct PiLaunchProfile {
 // 下面两个构造函数把今天的真实取值固定住,这样"聊天行为不变"是编译期可见的事实,
 // 而不是靠"我记得没改"。
 PiLaunchProfile MakeChatLaunchProfile(std::wstring agentDir);
+PiLaunchProfile MakeChatLaunchProfileForMode(std::wstring agentDir, bool advancedMode);
 PiLaunchProfile MakeCreatorLaunchProfile(std::wstring agentDir, std::wstring workspaceRoot,
                                         std::wstring extensionPath);
 
@@ -65,6 +69,7 @@ PiLaunchProfile MakeCreatorLaunchProfile(std::wstring agentDir, std::wstring wor
 // 放在这里而不是只写在 PiRuntime.cpp 里,是为了让"两套 allowlist 真的不同"
 // 成为可断言的公开事实。
 extern const wchar_t kPiChatToolAllowlist[];
+extern const wchar_t kPiChatSimpleToolAllowlist[];
 extern const wchar_t kPiCreatorToolAllowlist[];
 
 } // namespace whaledesk

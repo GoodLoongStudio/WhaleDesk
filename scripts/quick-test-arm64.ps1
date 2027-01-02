@@ -64,7 +64,7 @@ if ($needsExactOverlay) {
     if (-not $exe) { throw 'Downloaded ARM64 overlay has no WhaleDesK.exe.' }
     $source = $exe.Directory.FullName
 
-    foreach ($name in @('WhaleDesK','WhaleDesKWallpaper','WhaleDesKHarness')) {
+    foreach ($name in @('WhaleDesK','WhaleDesKWallpaper')) {
       Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     }
 
@@ -73,14 +73,14 @@ if ($needsExactOverlay) {
     foreach ($dir in @('Assets','Config','Wallpapers','Widgets','skills')) {
       Remove-Item (Join-Path $RunRoot $dir) -Recurse -Force -ErrorAction SilentlyContinue
     }
-    foreach ($file in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','WhaleDesKHarness.exe','LICENSE','THIRD-PARTY-NOTICES.md')) {
+    foreach ($file in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','LICENSE','THIRD-PARTY-NOTICES.md')) {
       Remove-Item (Join-Path $RunRoot $file) -Force -ErrorAction SilentlyContinue
     }
 
     robocopy $source $RunRoot /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "ARM64 overlay copy failed: $LASTEXITCODE" }
 
-    foreach ($exeName in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','WhaleDesKHarness.exe')) {
+    foreach ($exeName in @('WhaleDesK.exe','WhaleDesKWallpaper.exe')) {
       $p = Start-Process (Join-Path $RunRoot $exeName) -ArgumentList '--self-test' -Wait -PassThru
       if ($p.ExitCode -ne 0) { throw "$exeName --self-test failed after current overlay: $($p.ExitCode)" }
       Write-Host "[PASS] $exeName --self-test" -ForegroundColor Green
@@ -107,7 +107,7 @@ function Start-ExactDevHost {
   # owns the mutex simply exits and all creator IPC continues going to the old
   # installation. Kill product UI processes before launch, then prove the host
   # that survives is the EXE from C:\WhaleDesKDev.
-  foreach ($name in @('WhaleDesK','WhaleDesKWallpaper','WhaleDesKHarness')) {
+  foreach ($name in @('WhaleDesK','WhaleDesKWallpaper')) {
     Get-Process $name -ErrorAction SilentlyContinue |
       Stop-Process -Force -ErrorAction SilentlyContinue
   }

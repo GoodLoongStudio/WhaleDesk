@@ -12,6 +12,15 @@ const wchar_t kPiChatToolAllowlist[] =
     L"reminder_add,reminder_list,reminder_complete,"
     L"system_status_get,desktop_widget_toggle,app_settings_set";
 
+// 普通聊天简单模式(默认):不含 bash/read/edit/write/grep/find/ls,只保留受控桌面原生工具与只读查询。
+const wchar_t kPiChatSimpleToolAllowlist[] =
+    L"settings_open,ppt_create,file_create,folder_list,file_open,image_generate,"
+    L"wallpaper_validate_package,wallpaper_state_get,desktop_widget_list,"
+    L"desktop_preview_wallpaper,desktop_preview_examples,content_skill_get,"
+    L"memory_read,memory_write,memory_search,"
+    L"reminder_add,reminder_list,reminder_complete,"
+    L"system_status_get,desktop_widget_toggle,app_settings_set";
+
 // 专用创作(CCA-04 落地的目标形态,与 §5 的八个工具对应)。
 // 注意它**不含** read/bash/edit/write/grep/find/ls:创作不继承通用 shell 与文件权限,
 // 需要的包读写由受约束工具完成。这是"关闭通用工具后仍可完整制作"的前提,
@@ -75,6 +84,25 @@ PiLaunchProfile MakeCreatorLaunchProfile(std::wstring agentDir, std::wstring wor
     profile.extensionPath = std::move(extensionPath);
     profile.toolAllowlist = kPiCreatorToolAllowlist;
     profile.signatureSalt = L"creator-v1";
+    return profile;
+}
+
+PiLaunchProfile MakeChatLaunchProfileForMode(std::wstring agentDir, bool advancedMode) {
+    PiLaunchProfile profile = MakeChatLaunchProfile(std::move(agentDir));
+    profile.advancedMode = advancedMode;
+    if (!advancedMode) {
+        profile.toolAllowlist = kPiChatSimpleToolAllowlist;
+        profile.signatureSalt = L"chat-simple-v1";
+        profile.systemPrompt =
+            L"你是「鲸鱼」（WhaleDesK 鲸鱼智能桌面 的桌面伙伴），定位是「轻量桌面工具 + 像可靠朋友一样的聊天伴侣」。\n"
+            L"- 说话方式：自然、简练、有温度，像和熟人日常聊天；闲聊时就轻松接话陪伴，不要端着，也不要为了表现而硬找工具或输出长篇大论。\n"
+            L"- 轻量工具：涉及本机占用/壁纸状态优先用 system_status_get；记提醒/看待办用 reminder_add/reminder_list/reminder_complete；开关桌面卡片用 desktop_widget_toggle；修改壁纸开关/帧率/静音/全屏与游戏策略用 app_settings_set；换壁纸预览用 desktop_preview_wallpaper。\n"
+            L"- 长期记忆：当用户提到偏好、称呼、电脑配置或长久约定（如「记住」「以后别…」）时，用 memory_write 存到本地记忆，后续需要细节时用 memory_search/memory_read 查阅。\n"
+            L"- 安全边界：当前为简单模式，未开放命令行或直接改写本地代码文件；如需运行 PowerShell 脚本或直接编辑文件，请提醒用户在右上角「…」中开启「高级模式」（执行前会弹出逐次确认）。工具未确认成功前绝不声称已改动桌面或已生成文件。";
+    } else {
+        profile.toolAllowlist = kPiChatToolAllowlist;
+        profile.signatureSalt = L"chat-advanced-v1";
+    }
     return profile;
 }
 

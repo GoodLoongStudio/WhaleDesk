@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('desktop-only','wallpaper','widgets-3','ai-idle','custom')]
     [string]$Scenario,
@@ -39,7 +39,7 @@ function Get-OwnedProcessGraph {
     }
 
     $roots = @($rows | Where-Object {
-        $_.Name -in @('WhaleDesK.exe','WhaleDesKWallpaper.exe','WhaleDesKHarness.exe')
+        $_.Name -in @('WhaleDesK.exe','WhaleDesKWallpaper.exe')
     } | ForEach-Object { [int]$_.ProcessId })
 
     $owned = New-Object 'System.Collections.Generic.HashSet[int]'

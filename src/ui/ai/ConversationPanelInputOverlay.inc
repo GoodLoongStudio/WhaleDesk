@@ -481,6 +481,27 @@ LRESULT CALLBACK ConversationOverlayPanelProc(HWND hwnd, UINT message, WPARAM wP
     if (!core) return DefWindowProcW(hwnd, message, wParam, lParam);
     auto* state = reinterpret_cast<ConversationState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 
+    if (message == kToolConfirmRequestMessage && state) {
+        std::wstring title;
+        std::wstring detail;
+        bool active = false;
+        {
+            std::lock_guard<std::mutex> lock(gToolConfirmBridge.mutex);
+            active = gToolConfirmBridge.active;
+            title = gToolConfirmBridge.title;
+            detail = gToolConfirmBridge.detail;
+        }
+        if (active) {
+            state->pendingToolApproval = true;
+            state->pendingConfirmation = true;
+            state->pendingConfirmTitle = std::move(title);
+            state->pendingConfirmDetail = std::move(detail);
+            state->scrollToBottom = true;
+            RenderConversationLayerSurface(*state);
+        }
+        return 0;
+    }
+
     if (message == kConversationPiActivityMessage) {
         std::unique_ptr<ConversationActivityPayload> payload(reinterpret_cast<ConversationActivityPayload*>(lParam));
         // A Pi activity event must not resurrect the card after the turn ended. The
@@ -662,7 +683,9 @@ LRESULT CALLBACK ConversationOverlayPanelProc(HWND hwnd, UINT message, WPARAM wP
 
     if (message == WM_NCDESTROY) {
         KillTimer(hwnd, kConversationCaretTimer);
+        ResolveToolConfirm(false);
         gPiRuntime.SetActivityCallback({});
+        gPiRuntime.SetConfirmCallback({});
         ReleaseConversationLayerSurface();
         RemovePropW(hwnd, kConversationCoreProcProperty);
         return CallWindowProcW(core, hwnd, message, wParam, lParam);
@@ -712,6 +735,28 @@ void EnsureConversationActivityBridge(HWND panel) {
         auto payload = std::make_unique<ConversationActivityPayload>();
         payload->event = std::move(event);
         if (PostMessageW(panel, kConversationPiActivityMessage, 0, reinterpret_cast<LPARAM>(payload.get()))) payload.release();
+    });
+
+    gPiRuntime.SetConfirmCallback([panel](std::wstring title, std::wstring detail) -> bool {
+        if (!panel || !IsWindow(panel)) return false;
+        {
+            std::lock_guard<std::mutex> lock(gToolConfirmBridge.mutex);
+            gToolConfirmBridge.active = true;
+            gToolConfirmBridge.decided = false;
+            gToolConfirmBridge.approved = false;
+            gToolConfirmBridge.title = std::move(title);
+            gToolConfirmBridge.detail = std::move(detail);
+        }
+        if (!PostMessageW(panel, kToolConfirmRequestMessage, 0, 0)) {
+            ResolveToolConfirm(false);
+            return false;
+        }
+        std::unique_lock<std::mutex> lock(gToolConfirmBridge.mutex);
+        while (!gToolConfirmBridge.decided) {
+            if (!IsWindow(panel)) return false;
+            gToolConfirmBridge.cv.wait_for(lock, std::chrono::milliseconds(250));
+        }
+        return gToolConfirmBridge.approved;
     });
 }
 

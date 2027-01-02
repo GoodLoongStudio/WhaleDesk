@@ -11,15 +11,7 @@ WhaleDesK includes or redistributes the following third-party components. Runtim
 - License: MIT
 - WhaleDesK usage: default Agent Runtime for ordinary AI and desktop-agent requests, launched in RPC mode on WhaleDesK's private Node.js runtime.
 
-## DeepSeek Harness
-
-- Project: DeepSeek Harness
-- Package: `@deepseek-ai/dsh`
-- Source: https://github.com/deepseek-ai/deepseek-harness
-- License: MIT
-- WhaleDesK usage: official upstream package launched by `WhaleDesKHarness.exe` and rendered inside WhaleDesK WebView2.
-
-The Windows x64 package resolves Pi and DeepSeek Harness together into one production `Runtime/Agent` dependency graph. End-user machines do not install them with npm or npx.
+The Windows x64 and ARM64 packages resolve Pi into the production `AI/` runtime dependency tree. End-user machines do not install it with npm or npx.
 
 ## Node.js
 

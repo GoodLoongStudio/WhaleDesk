@@ -14,7 +14,6 @@ function Assert-File([string]$Relative) {
 foreach ($relative in @(
     'WhaleDesK.exe',
     'WhaleDesKWallpaper.exe',
-    'WhaleDesKHarness.exe',
     'Assets\WhaleWhale.ico',
     'Assets\WhaleWhale.png',
     'UI\index.html',
@@ -35,7 +34,6 @@ foreach ($relative in @(
     'Runtime\Node\node.exe',
     'AI\package.json',
     'AI\package-lock.json',
-    'AI\node_modules\@deepseek-ai\dsh\lib\bin.js',
     'AI\node_modules\pi\dist\cli.js',
     'Index\WhaleDesKIndex.exe',
     'Index\WhaleDesKIndexd.exe',

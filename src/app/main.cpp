@@ -6,7 +6,6 @@
 #include "whaledesk/GeneratedDesktopPreview.h"
 #include "whaledesk/WhaleLockOwnershipHost.h"
 #include "whaledesk/GozSearch.h"
-#include "whaledesk/HarnessProcessManager.h"
 #include "whaledesk/L3Agent.h"
 #include "whaledesk/CreatorToolWorker.h"
 #include "whaledesk/ContentCreatorDialog.h"
@@ -21,6 +20,7 @@
 #include "whaledesk/WhaleSearchBandPolicy.h"
 #include "whaledesk/WhaleSystemSyncBridge.h"
 #include "whaledesk/WhaleContentArchive.h"
+#include "whaledesk/WhaleCrashHandler.h"
 #include "whaledesk/WhaleCreatorCliRunner.h"
 
 #include <windows.h>
@@ -49,8 +49,6 @@ bool RunL3PersistenceSelfTest();
 namespace {
 
 constexpr wchar_t kLoopbackNoProxy[] = L"localhost,127.0.0.1,::1";
-constexpr wchar_t kHarnessBackgroundMutex[] = L"Local\\WhaleDesK.Native.Harness.Background.Singleton";
-constexpr wchar_t kHarnessBackgroundStopEvent[] = L"Local\\WhaleDesK.Native.Harness.Background.Stop";
 
 int ReportUnexpectedExit(int exitCode, std::wstring reason) {
     const std::wstring details = L"原因：" + reason +
@@ -70,29 +68,6 @@ int ReportUnexpectedExit(int exitCode, std::wstring reason) {
                 MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
     if (!logPath.empty()) whaledesk::log::OpenLogDirectory();
     return exitCode;
-}
-
-LONG WINAPI ReportUnhandledException(EXCEPTION_POINTERS* exception) {
-    const DWORD code = exception && exception->ExceptionRecord
-        ? exception->ExceptionRecord->ExceptionCode : 0;
-    const auto address = exception && exception->ExceptionRecord
-        ? exception->ExceptionRecord->ExceptionAddress : nullptr;
-    wchar_t details[256]{};
-    swprintf_s(details, L"未处理的系统异常；异常代码=0x%08X；地址=%p", code, address);
-    ReportUnexpectedExit(static_cast<int>(code ? code : 0xE0000001), details);
-    return EXCEPTION_EXECUTE_HANDLER;
-}
-
-[[noreturn]] void ReportUnexpectedTerminate() noexcept {
-    try {
-        ReportUnexpectedExit(70, L"发生未处理的 C++ 异常");
-    } catch (...) {
-        MessageBoxW(nullptr,
-                    L"WhaleDesK 发生未处理异常，即将退出。请截图此窗口。",
-                    L"WhaleDesK · 意外退出", MB_OK | MB_ICONERROR | MB_TOPMOST);
-    }
-    TerminateProcess(GetCurrentProcess(), 70);
-    __assume(false);
 }
 
 std::wstring ReadEnvironmentValue(const wchar_t* name) {
@@ -199,53 +174,6 @@ fs::path ModuleDirectory() {
     if (count == 0 || count >= path.size()) return {};
     path.resize(count);
     return fs::path(path).parent_path();
-}
-
-bool NamedMutexExists(const wchar_t* name) {
-    HANDLE mutex = OpenMutexW(SYNCHRONIZE, FALSE, name);
-    if (!mutex) return false;
-    CloseHandle(mutex);
-    return true;
-}
-
-bool LaunchHarnessBackgroundOwner() {
-    if (NamedMutexExists(kHarnessBackgroundMutex)) {
-        // 上一版:锁在就当它在好好干活。锁在不管持有者是死了还是卡住都会在,
-        // 而那两类要分开说。裁决是纯逻辑那份(WhaleLockOwnership),这里只按它改返回值:
-        // 健康的返回 true,卡住/判不了的返回 false —— 我们并没有拿到一个能干活的
-        // 后台 Harness。不起第二个这条不变,变的是不再谎报成功。
-        return whaledesk::lock_host::ExistingOwnerIsHealthy(
-            kHarnessBackgroundMutex,
-            static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::seconds>(
-                    std::chrono::system_clock::now().time_since_epoch()).count()),
-            whaledesk::lock_host::kDefaultOwnershipLeaseSeconds);
-    }
-    const fs::path harness = ModuleDirectory() / L"WhaleDesKHarness.exe";
-    std::error_code ec;
-    if (!fs::is_regular_file(harness, ec)) return false;
-
-    std::wstring command = L"\"" + harness.wstring() + L"\"";
-    std::vector<wchar_t> mutableCommand(command.begin(), command.end());
-    mutableCommand.push_back(L'\0');
-
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process{};
-    const BOOL created = CreateProcessW(harness.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
-                                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                                        nullptr, harness.parent_path().c_str(), &startup, &process);
-    if (!created) return false;
-    CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
-    return true;
-}
-
-void SignalHarnessBackgroundStop() {
-    HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, kHarnessBackgroundStopEvent);
-    if (!event) return;
-    SetEvent(event);
-    CloseHandle(event);
 }
 
 bool PathContainsDirectory(const std::wstring& rawPath, const fs::path& directory) {
@@ -761,7 +689,6 @@ bool RunNativeSelfTest() {
     whaledesk::GozSearch files;
     if (!files.SelfTest()) return false;
 
-    if (!whaledesk::HarnessProcessManager::SelfTest()) return false;
     if (!whaledesk::RunL3PersistenceSelfTest()) return false;
 
     whaledesk::L3Agent l3;
@@ -772,7 +699,6 @@ bool RunNativeSelfTest() {
     reply.clear();
     consumedSecret = false;
     if (!l3.TryHandleLocal(L"/status", reply, consumedSecret) || reply.empty() || consumedSecret) return false;
-    if (reply.find(L"Harness=未参与") == std::wstring::npos) return false;
     if (reply.find(L"4317") != std::wstring::npos || reply.find(L"4318") != std::wstring::npos || reply.find(L"MCP") != std::wstring::npos) return false;
 
     reply.clear();
@@ -848,8 +774,7 @@ void ActivateExistingSearchWindow() {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
-    SetUnhandledExceptionFilter(&ReportUnhandledException);
-    std::set_terminate(&ReportUnexpectedTerminate);
+    whaledesk::crash::InstallCrashHandler(L"WhaleDesK");
     EnsureLoopbackProxyBypass();
     EnsureBundledRuntimePath();
 
@@ -962,19 +887,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     if (creatorKind != whaledesk::creator::ContentCreatorKind::None)
         window.OpenContentCreator(creatorKind);
 
-    // Keep WhaleDesK startup responsive, then prewarm the full DeepSeek workbench in the
-    // background. If the user opens it earlier, the UI launches the same singleton owner.
-    std::jthread harnessWarmup;
-    if (!startupLaunch) {
-        harnessWarmup = std::jthread([](std::stop_token stopToken) {
-            for (int i = 0; i < 30 && !stopToken.stop_requested(); ++i) Sleep(100);
-            if (!stopToken.stop_requested()) LaunchHarnessBackgroundOwner();
-        });
-    }
-
     const int result = window.RunMessageLoop();
-    harnessWarmup.request_stop();
-    SignalHarnessBackgroundStop();
     if (SUCCEEDED(com)) CoUninitialize();
     CloseHandle(mutex);
     if (result == -1) {

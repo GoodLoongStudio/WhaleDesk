@@ -27,7 +27,7 @@ if (-not (Test-Path $appPathsHeader -PathType Leaf)) { Fail 'shared AppPaths.h i
 if (-not (Test-Path $productConfig -PathType Leaf)) { Fail 'config/product.ini is missing.' }
 if (-not (Test-Path $agentRuntimeScript -PathType Leaf)) { Fail 'Agent Runtime staging script is missing.' }
 if (Test-Path (Join-Path $sourceRoot 'native')) { Fail 'obsolete src/native container returned.' }
-$canonicalSourceDomains = @('app','ai','content','desktop','harness','search','tests','ui','include\whaledesk')
+$canonicalSourceDomains = @('app','ai','content','desktop','search','tests','ui','include\whaledesk')
 $canonicalTopLevel = $canonicalSourceDomains | ForEach-Object { ($_ -split '\\')[0] }
 foreach ($relative in $canonicalSourceDomains) {
     if (-not (Test-Path (Join-Path $sourceRoot $relative) -PathType Container)) {
@@ -113,7 +113,6 @@ if ($agentRuntimeText -match 'Join-Path \$Root ''Runtime\\Agent''|Join-Path \$Ro
     Fail 'Agent dependency graph returned to an over-budget physical path.'
 }
 foreach ($shimTarget in @(
-    "await import('../../../../../../AI/node_modules/@deepseek-ai/dsh/lib/bin.js');",
     "await import('../../../../../AI/node_modules/pi/dist/cli.js');"
 )) {
     if (-not $agentRuntimeText.Contains($shimTarget)) {
@@ -181,11 +180,45 @@ foreach ($root in $packagingRoots) {
 }
 
 $appMain = Join-Path $sourceRoot 'app\main.cpp'
-$harnessBootstrap = Join-Path $sourceRoot 'harness\HarnessBundledRuntimeBootstrap.cpp'
-foreach ($file in @($appMain,$harnessBootstrap)) {
+foreach ($file in @($appMain)) {
     if (-not (Test-Path $file -PathType Leaf)) { Fail "runtime bootstrap source is missing: $file" }
     if ((Get-Content $file -Raw) -notmatch 'GetModuleFileNameW\s*\(') {
         Fail "runtime discovery is no longer executable-relative: $file"
+    }
+}
+
+# Single source of truth VERSION consistency check.
+$versionFile = Join-Path $RepoRoot 'VERSION'
+if (-not (Test-Path $versionFile -PathType Leaf)) { Fail 'root VERSION file is missing.' }
+$productVersion = (Get-Content $versionFile -Raw).Trim()
+if ($productVersion -notmatch '^\d+\.\d+\.\d+$') { Fail "invalid VERSION '$productVersion' (expected MAJOR.MINOR.PATCH)." }
+$productVersionQuad = "$productVersion.0"
+$storeCfgPath = Join-Path $RepoRoot 'packaging\store\msix\store-config.json'
+if (Test-Path $storeCfgPath -PathType Leaf) {
+    $storeCfg = Get-Content $storeCfgPath -Raw | ConvertFrom-Json
+    if ([string]$storeCfg.version -ne $productVersionQuad) {
+        Fail "store-config.json version '$($storeCfg.version)' != VERSION quad '$productVersionQuad'."
+    }
+}
+$nsiPath = Join-Path $RepoRoot 'packaging\windows\installer.nsi'
+if (Test-Path $nsiPath -PathType Leaf) {
+    $nsiText = Get-Content $nsiPath -Raw
+    if ($nsiText -notmatch ('!define\s+PRODUCT_VERSION\s+"' + [regex]::Escape($productVersion) + '"')) {
+        Fail "installer.nsi PRODUCT_VERSION default does not match VERSION '$productVersion'."
+    }
+}
+$manifestPath = Join-Path $RepoRoot 'assets\app\WhaleDesK.manifest'
+if (Test-Path $manifestPath -PathType Leaf) {
+    $manifestText = Get-Content $manifestPath -Raw
+    if ($manifestText -notmatch ('<assemblyIdentity[^>]*version="' + [regex]::Escape($productVersionQuad) + '"')) {
+        Fail "WhaleDesK.manifest assemblyIdentity version does not match VERSION quad '$productVersionQuad'."
+    }
+}
+$indexHtmlPath = Join-Path $RepoRoot 'assets\ui\index.html'
+if (Test-Path $indexHtmlPath -PathType Leaf) {
+    $indexHtmlText = Get-Content $indexHtmlPath -Raw
+    if ($indexHtmlText -notmatch ('id="appVersion">v' + [regex]::Escape($productVersion) + '<')) {
+        Fail "assets/ui/index.html appVersion badge does not match VERSION 'v$productVersion'."
     }
 }
 
