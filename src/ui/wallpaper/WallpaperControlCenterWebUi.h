@@ -49,6 +49,8 @@ public:
 
     void OnWindowShown();
     void OnWindowHidden();
+    bool PrepareCloakedShow();
+    bool CanUseWebUi() const noexcept;
     void SyncBounds();
     void NotifyStateChanged();
     void NotifyThemeChanged();

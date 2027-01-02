@@ -147,4 +147,21 @@ inline void ApplyModernWindowChrome(HWND hwnd, bool darkMode) noexcept {
     fn(hwnd, 36u, &textColor, sizeof(textColor));
 }
 
+inline bool SetWindowCloaked(HWND hwnd, bool cloaked) noexcept {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    static DwmSetWindowAttributeFn fn = []() -> DwmSetWindowAttributeFn {
+        HMODULE dwm = GetModuleHandleW(L"dwmapi.dll");
+        if (!dwm) dwm = LoadLibraryW(L"dwmapi.dll");
+        if (!dwm) return nullptr;
+        return reinterpret_cast<DwmSetWindowAttributeFn>(
+            GetProcAddress(dwm, "DwmSetWindowAttribute"));
+    }();
+    if (!fn) return false;
+    const BOOL value = cloaked ? TRUE : FALSE;
+    // DWMWA_CLOAK = 13 (Windows 8+). Keeps window invisible to DWM while
+    // allowing Direct2D / WebView2 to compose Frame 1 before revealing.
+    return SUCCEEDED(fn(hwnd, 13u, &value, sizeof(value)));
+}
+
 } // namespace whaledesk::ui

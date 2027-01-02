@@ -1217,7 +1217,7 @@ struct ContentWidgetHostApp {
         slot.desktopRegion = desktopRegion;
         DesktopShellHost shell;
         std::wstring error;
-        if (!shell.EnsureSurface(slot.hwnd, DesktopSurfaceRole::Widget, desktopRegion, !paused, &error)) {
+        if (!shell.EnsureSurface(slot.hwnd, DesktopSurfaceRole::Widget, desktopRegion, false, &error)) {
             ReportFailure(&slot, L"Content Widget attach failed: " + error);
             return false;
         }

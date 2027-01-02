@@ -150,4 +150,80 @@ const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8").replace(
   }
 }
 
+// 8. Window cloaking helper & zero-flash Control Center / Onboarding / Widgets / Double-buffered swaps
+{
+  const themeH = read("src/include/whaledesk/NativeWindowTheme.h");
+  assert.ok(themeH.includes("inline bool SetWindowCloaked("), "NativeWindowTheme.h must define SetWindowCloaked");
+  assert.ok(themeH.includes("fn(hwnd, 13u, &value, sizeof(value))"), "SetWindowCloaked must use DWMWA_CLOAK (13)");
+
+  const ccH = read("src/ui/wallpaper/WallpaperControlCenterWebUi.h");
+  const ccCpp = read("src/ui/wallpaper/WallpaperControlCenterWebUi.cpp");
+  assert.ok(ccH.includes("bool PrepareCloakedShow();"), "WallpaperControlCenterWebUi.h must declare PrepareCloakedShow");
+  assert.ok(ccH.includes("bool CanUseWebUi() const noexcept;"), "WallpaperControlCenterWebUi.h must declare CanUseWebUi");
+  for (const token of [
+    "kRevealFallbackTimerId",
+    "kRevealFallbackDelayMs",
+    "BuildEntryUrl()",
+    "UncloakParent(",
+    "PrepareCloakedShow()",
+    'action == L"uiReady"',
+    "firstPaintReady = true;",
+    "kIdleReleaseDelayMs = 45000;",
+  ]) {
+    assert.ok(ccCpp.includes(token), `WallpaperControlCenterWebUi.cpp must contain ${token}`);
+  }
+
+  const libLines = read("src/ui/wallpaper/WallpaperLibraryWindowV2.cpp").split("\n");
+  assert.equal(
+    libLines[408].trim(),
+    "return self->DrawContentFilterButton(draw);",
+    "WallpaperLibraryWindowV2.cpp line 409 must stay pinned to DrawContentFilterButton"
+  );
+  const libV2 = libLines.join("\n");
+  assert.ok(libV2.includes("wc.hbrBackground = nullptr;"), "WallpaperLibraryWindowV2.cpp must clear wc.hbrBackground");
+  assert.ok(libV2.includes("gridClass.hbrBackground = nullptr;"), "WallpaperLibraryWindowV2.cpp must clear gridClass.hbrBackground");
+  assert.ok(libV2.includes("if (webUi && webUi->CanUseWebUi()) SetLegacyControlsVisible(false);"), "Legacy controls must stay hidden when WebView2 UI exists");
+  assert.ok(libV2.includes("impl_->webUi->PrepareCloakedShow()"), "WallpaperLibraryWindow::Show must cloak until first frame");
+
+  const wiz = read("src/ui/onboarding/FirstRunWizard.cpp");
+  assert.ok(wiz.includes("whaledesk::ui::SetWindowCloaked(wnd, true);"), "FirstRunWizard must cloak before ShowWindow");
+  assert.ok(wiz.includes("whaledesk::ui::SetWindowCloaked(wnd, false);"), "FirstRunWizard must uncloak after UpdateWindow");
+
+  const nwh = read("src/desktop/widgets/NativeWidgetHost.cpp");
+  assert.ok(nwh.includes("AttachSlotSurface(slot, desktopRegion, false)"), "NativeWidgetHost must attach hidden before PaintSlot");
+  const cwh = read("src/desktop/widgets/ContentWidgetHost.cpp");
+  assert.ok(cwh.includes("shell.EnsureSurface(slot.hwnd, DesktopSurfaceRole::Widget, desktopRegion, false, &error)"), "ContentWidgetHost must attach hidden before PaintSlot");
+
+  const ihCpp = read("src/desktop/wallpaper/monitor/IndependentWallpaperHost.cpp");
+  assert.ok(ihCpp.includes("std::vector<std::unique_ptr<Slot>> retiredSlots;"), "IndependentWallpaperHost must double-buffer replaced slots");
+  assert.ok(ihCpp.includes("if (slot->gpuScene) DrawSlot(*slot);"), "IndependentWallpaperHost must re-present GPU scene after ShowWindow");
+  assert.ok(ihCpp.includes("if (slot.gpuScene) DrawSlot(slot);"), "IndependentWallpaperHost must re-present GPU scene on policy resume");
+
+  const rt = read("src/desktop/wallpaper/legacy/WallpaperAppRuntime.cpp");
+  const createStart = rt.indexOf("hostFade_.ResetHidden(host_);");
+  const applyCfgCall = rt.indexOf("ApplyConfig(config_, false);", createStart);
+  assert.ok(createStart > 0 && applyCfgCall > createStart, "Expected Create() block");
+  assert.doesNotMatch(rt.slice(createStart, applyCfgCall), /AttachToDesktop\(\);/, "WallpaperApp::Create() must not double-attach before ApplyConfig()");
+  const rebuildStart = rt.indexOf("void WallpaperApp::RebuildRuntime()");
+  const loadCoverIdx = rt.indexOf("LoadCoverOverlays();", rebuildStart);
+  const startIndIdx = rt.indexOf("StartIndependent();", rebuildStart);
+  assert.ok(loadCoverIdx > rebuildStart && loadCoverIdx < startIndIdx, "RebuildRuntime must load cover overlays before rebuilding runtime");
+
+  const html = read("assets/ui/index.html");
+  assert.ok(html.includes("new URLSearchParams(window.location.search)"), "index.html must apply theme/lang query params before styles.css");
+  const js = read("assets/ui/app.js");
+  for (const token of [
+    "notifyUiReadyOnce",
+    "prewarmSecondaryTabsOnce",
+    "syncWallpaperSelection",
+    "action: 'uiReady'",
+    'decoding="async"',
+  ]) {
+    assert.ok(js.includes(token), `assets/ui/app.js must contain ${token}`);
+  }
+  const css = read("assets/ui/styles.css");
+  assert.ok(css.includes("@keyframes viewFadeIn"), "assets/ui/styles.css must define viewFadeIn");
+  assert.ok(css.includes("background: var(--bg-elevated);"), "assets/ui/styles.css must use theme-matched thumbnail background");
+}
+
 console.log("PASS: zero-black-flash reveal, instant cover overlay, and fast web startup contracts verified.");

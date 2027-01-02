@@ -72,7 +72,6 @@ bool WallpaperApp::Create() {
     if (!SetLayeredWindowAttributes(host_, 0, 0, LWA_ALPHA)) return false;
     hostFade_.ResetHidden(host_);
 
-    AttachToDesktop();
     AddTray();
     whaledesk::backup::EnsureDailyConfigBackup();
     const auto bootStatus = whaledesk::wallpaper::safe_mode::BeginBootCheck(config_.scene);
@@ -723,6 +722,8 @@ void WallpaperApp::RebuildRuntime() {
         StopRuntime();
         return;
     }
+    LoadCoverOverlays();
+    if (!coverSlots_.empty()) Draw();
     if (IsIndependent()) {
         videoSet_.Stop();
         StartIndependent();
@@ -737,7 +738,6 @@ void WallpaperApp::RebuildRuntime() {
         InvalidateRect(host_, nullptr, FALSE);
         UpdateWindow(host_);
     }
-    LoadCoverOverlays();
 }
 
 void WallpaperApp::ApplyPerformanceSnapshot(const whaledesk::wallpaper::PerformanceSnapshot& snapshot) {

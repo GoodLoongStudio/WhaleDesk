@@ -64,7 +64,9 @@ constexpr wchar_t kWebHostClass[] = L"WhaleDesK.ControlCenter.WebHost";
 constexpr wchar_t kUiOrigin[] = L"https://whaledesk.ui/";
 constexpr wchar_t kUiEntryUrl[] = L"https://whaledesk.ui/index.html";
 constexpr UINT_PTR kIdleReleaseTimerId = 0x5744;
-constexpr UINT kIdleReleaseDelayMs = 15000;
+constexpr UINT kIdleReleaseDelayMs = 45000;
+constexpr UINT_PTR kRevealFallbackTimerId = 0x5745;
+constexpr UINT kRevealFallbackDelayMs = 750;
 constexpr UINT kAsyncReplyMessage = WM_APP + 0x240;
 constexpr UINT kDeferredActionMessage = WM_APP + 0x241;
 constexpr wchar_t kStoredKeyMask[] = L"************************";
@@ -801,14 +803,51 @@ struct WallpaperControlCenterWebUi::Impl {
     bool overlayActive{};
     bool failed{};
     bool hidden{true};
+    bool firstPaintReady{};
+    bool cloakedForReveal{};
 
     Impl(HWND parentWindow, Delegate* del) : parent(parentWindow), delegate(del) {}
 
     ~Impl() {
         alive->store(false);
+        UncloakParent(false);
         ReleaseWebView();
         if (host && IsWindow(host)) DestroyWindow(host);
         host = nullptr;
+    }
+
+    bool HasUiBundle() const {
+        std::error_code ec;
+        return fs::is_regular_file(paths::ExecutableDirectory() / L"UI" / L"index.html", ec);
+    }
+
+    std::wstring BuildEntryUrl() const {
+        const auto mode = ui::LoadUiThemeMode();
+        const bool dark = ui::ResolveDarkModeActive(mode);
+        const std::wstring lang = ui::LoadUiLanguage();
+        return std::wstring(kUiEntryUrl)
+            + L"?theme=" + (dark ? L"dark" : L"light")
+            + L"&themeMode=" + ui::UiThemeModeKey(mode)
+            + L"&lang=" + lang;
+    }
+
+    void UncloakParent(bool bringToFront) {
+        if (host && IsWindow(host)) KillTimer(host, kRevealFallbackTimerId);
+        if (!cloakedForReveal) return;
+        cloakedForReveal = false;
+        ui::SetWindowCloaked(parent, false);
+        if (bringToFront && parent && IsWindow(parent) && !hidden) {
+            SetForegroundWindow(parent);
+        }
+    }
+
+    bool PrepareCloakedShow() {
+        if (failed || (webview && firstPaintReady) || !HasUiBundle() || !parent || !IsWindow(parent)) {
+            return false;
+        }
+        if (!ui::SetWindowCloaked(parent, true)) return false;
+        cloakedForReveal = true;
+        return true;
     }
 
     static LRESULT CALLBACK HostProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -828,6 +867,11 @@ struct WallpaperControlCenterWebUi::Impl {
             self->SyncControllerBounds();
             return 0;
         case WM_TIMER:
+            if (wParam == kRevealFallbackTimerId) {
+                KillTimer(hwnd, kRevealFallbackTimerId);
+                self->UncloakParent(!self->hidden);
+                return 0;
+            }
             if (wParam == kIdleReleaseTimerId) {
                 KillTimer(hwnd, kIdleReleaseTimerId);
                 if (self->hidden || !self->parent || !IsWindowVisible(self->parent)) {
@@ -947,7 +991,10 @@ struct WallpaperControlCenterWebUi::Impl {
     }
 
     void ReleaseWebView() {
-        if (host && IsWindow(host)) KillTimer(host, kIdleReleaseTimerId);
+        if (host && IsWindow(host)) {
+            KillTimer(host, kIdleReleaseTimerId);
+            KillTimer(host, kRevealFallbackTimerId);
+        }
         alive->store(false);
         alive = std::make_shared<std::atomic<bool>>(true);
         if (controller) controller->Close();
@@ -956,6 +1003,8 @@ struct WallpaperControlCenterWebUi::Impl {
         environment.Reset();
         initializing = false;
         overlayActive = false;
+        firstPaintReady = false;
+        UncloakParent(false);
         if (host && IsWindow(host)) ShowWindow(host, SW_HIDE);
     }
 
@@ -966,13 +1015,12 @@ struct WallpaperControlCenterWebUi::Impl {
         overlayActive = false;
         if (host && IsWindow(host)) ShowWindow(host, SW_HIDE);
         if (delegate) delegate->OnWebUiAvailabilityChanged(false);
+        UncloakParent(!hidden);
     }
 
     void EnsureStarted() {
         if (failed || initializing || webview) return;
-        const fs::path uiDir = paths::ExecutableDirectory() / L"UI";
-        std::error_code ec;
-        if (!fs::is_regular_file(uiDir / L"index.html", ec)) {
+        if (!HasUiBundle()) {
             MarkUnavailable(L"UI/index.html 缺失");
             return;
         }
@@ -982,6 +1030,9 @@ struct WallpaperControlCenterWebUi::Impl {
         }
         ShowWindow(host, SW_SHOW);
         SyncBounds();
+        if (cloakedForReveal) {
+            SetTimer(host, kRevealFallbackTimerId, kRevealFallbackDelayMs, nullptr);
+        }
         overlayActive = true;
         if (delegate) delegate->OnWebUiAvailabilityChanged(true);
 
@@ -1018,7 +1069,8 @@ struct WallpaperControlCenterWebUi::Impl {
                                 SyncBounds();
                                 controller->put_IsVisible(hidden ? FALSE : TRUE);
                                 initializing = false;
-                                if (FAILED(webview->Navigate(kUiEntryUrl))) {
+                                const std::wstring entryUrl = BuildEntryUrl();
+                                if (FAILED(webview->Navigate(entryUrl.c_str()))) {
                                     MarkUnavailable(L"导航到控制中心页面失败");
                                     return S_OK;
                                 }
@@ -1149,6 +1201,12 @@ struct WallpaperControlCenterWebUi::Impl {
 
         if (action == L"importDroppedFiles") {
             HandleDroppedFiles(args);
+            return;
+        }
+        if (action == L"uiReady") {
+            firstPaintReady = true;
+            UncloakParent(!hidden);
+            replyOk(L"{}");
             return;
         }
         if (action == L"getBootstrapState") {
@@ -1626,11 +1684,15 @@ void WallpaperControlCenterWebUi::OnWindowShown() {
         impl_->PostEvent(L"stateChanged", L"{}");
         return;
     }
+    if (impl_->initializing && impl_->cloakedForReveal && impl_->host && IsWindow(impl_->host)) {
+        SetTimer(impl_->host, kRevealFallbackTimerId, kRevealFallbackDelayMs, nullptr);
+    }
     impl_->EnsureStarted();
 }
 
 void WallpaperControlCenterWebUi::OnWindowHidden() {
     impl_->hidden = true;
+    impl_->UncloakParent(false);
     if (!impl_->webview) return;
     ComPtr<ICoreWebView2_3> wv3;
     if (SUCCEEDED(impl_->webview.As(&wv3)) && wv3) {
@@ -1669,6 +1731,14 @@ void WallpaperControlCenterWebUi::NotifyToast(const std::wstring& message, bool 
         L"toast",
         L"{\"message\":" + JsonEscapeString(message)
             + L",\"kind\":" + JsonEscapeString(ok ? L"ok" : L"err") + L"}");
+}
+
+bool WallpaperControlCenterWebUi::PrepareCloakedShow() {
+    return impl_ && impl_->PrepareCloakedShow();
+}
+
+bool WallpaperControlCenterWebUi::CanUseWebUi() const noexcept {
+    return impl_ && !impl_->failed && impl_->HasUiBundle();
 }
 
 bool WallpaperControlCenterWebUi::IsOverlayActive() const noexcept {

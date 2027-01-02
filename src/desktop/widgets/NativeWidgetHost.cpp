@@ -1383,7 +1383,7 @@ struct NativeWidgetHostApp {
         return nullptr;
     }
 
-    bool AttachSlotSurface(NativeSlot& slot, const RECT& desktopRegion) {
+    bool AttachSlotSurface(NativeSlot& slot, const RECT& desktopRegion, bool showImmediately = true) {
         if (!slot.hwnd || !IsWindow(slot.hwnd)) {
             ReportFailure(&slot, L"Native Widget attach rejected: HWND invalid");
             return false;
@@ -1391,7 +1391,7 @@ struct NativeWidgetHostApp {
         slot.desktopRegion = desktopRegion;
         DesktopShellHost shell;
         std::wstring error;
-        const bool visible = !paused;
+        const bool visible = showImmediately && !paused;
         if (!shell.EnsureSurface(slot.hwnd, DesktopSurfaceRole::Widget, desktopRegion, visible, &error)) {
             ReportFailure(&slot, L"Native Widget attach failed: " +
                                  (error.empty() ? std::wstring(L"no detail") : error));
@@ -1430,7 +1430,7 @@ struct NativeWidgetHostApp {
         MarkNativeSurfaceRole(hwnd);
         LogSlot(whaledesk::log::Level::Info, L"组件 Surface 已创建", slot,
                 L"requestedDesktop=" + RectText(desktopRegion));
-        if (!AttachSlotSurface(slot, desktopRegion)) {
+        if (!AttachSlotSurface(slot, desktopRegion, false)) {
             DestroyWindow(hwnd);
             slot.hwnd = nullptr;
             ReleaseLayerSurface(slot);

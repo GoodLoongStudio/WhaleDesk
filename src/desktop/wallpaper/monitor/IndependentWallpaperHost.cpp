@@ -600,6 +600,8 @@ struct IndependentWallpaperHost::Impl {
                 slot.revealed = true;
                 if (slot.window && IsWindow(slot.window)) {
                     ShowWindow(slot.window, SW_SHOWNOACTIVATE);
+                    // DXGI_SWAP_EFFECT_DISCARD may drop a Present performed while hidden.
+                    if (slot.gpuScene) DrawSlot(slot);
                     SetWindowPos(slot.window, HWND_BOTTOM, 0, 0, 0, 0,
                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
                 }
@@ -755,13 +757,21 @@ struct IndependentWallpaperHost::Impl {
             desired.push_back(std::move(entry));
         }
 
-        // Destroy replaced or removed slots before creating new child HWNDs for those monitors.
+        // Hold replaced slots alive until incoming replacements are prepared,
+        // drawn, and visible so switching wallpapers never exposes a black gap.
+        std::vector<std::unique_ptr<Slot>> retiredSlots;
         for (std::size_t i = 0; i < slots.size(); ++i) {
             if (keepExisting[i] || !slots[i]) continue;
-            ReleaseSlotResources(*slots[i]);
-            if (slots[i]->window && IsWindow(slots[i]->window)) DestroyWindow(slots[i]->window);
-            slots[i].reset();
+            retiredSlots.push_back(std::move(slots[i]));
         }
+        auto destroyRetiredSlots = [&]() {
+            for (auto& oldSlot : retiredSlots) {
+                if (!oldSlot) continue;
+                ReleaseSlotResources(*oldSlot);
+                if (oldSlot->window && IsWindow(oldSlot->window)) DestroyWindow(oldSlot->window);
+            }
+            retiredSlots.clear();
+        };
 
         parent = parentWindow;
         scaleMode = nextScaleMode;
@@ -776,6 +786,7 @@ struct IndependentWallpaperHost::Impl {
         else audioTap.Stop();
 
         if (desired.empty()) {
+            destroyRetiredSlots();
             slots.clear();
             return webOnly;
         }
@@ -809,6 +820,7 @@ struct IndependentWallpaperHost::Impl {
                 slot.get());
             if (!slot->window) {
                 lastError = L"创建 Independent 显示器 Surface 失败，Win32=" + std::to_wstring(GetLastError());
+                destroyRetiredSlots();
                 slots = std::move(nextSlots);
                 Stop();
                 return false;
@@ -826,14 +838,23 @@ struct IndependentWallpaperHost::Impl {
             if (!waitingForVideo) {
                 if (!slot->appHost) DrawSlot(*slot);
                 slot->revealed = true;
-                ShowWindow(slot->window, SW_SHOWNOACTIVATE);
-                // 沉到图标层下面。盖在快捷方式上时，双击不会执行。
-                SetWindowPos(slot->window, HWND_BOTTOM, 0, 0, 0, 0,
+                SetWindowPos(slot->window, HWND_TOP, 0, 0, 0, 0,
                              SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                ShowWindow(slot->window, SW_SHOWNOACTIVATE);
+                // DXGI_SWAP_EFFECT_DISCARD may drop a Present performed while hidden.
+                if (slot->gpuScene) DrawSlot(*slot);
             }
             nextSlots.push_back(std::move(slot));
         }
 
+        destroyRetiredSlots();
+        for (auto& slot : nextSlots) {
+            if (slot && slot->revealed && slot->window && IsWindow(slot->window)) {
+                // 沉到图标层下面。盖在快捷方式上时，双击不会执行。
+                SetWindowPos(slot->window, HWND_BOTTOM, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
         slots = std::move(nextSlots);
         return !slots.empty();
     }

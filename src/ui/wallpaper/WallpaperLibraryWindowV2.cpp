@@ -561,7 +561,7 @@ bool WallpaperLibraryWindow::Impl::CreateWindowUi() {
         instance, MAKEINTRESOURCEW(101), IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.hbrBackground = nullptr;
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
     WNDCLASSEXW gridClass{};
@@ -570,7 +570,7 @@ bool WallpaperLibraryWindow::Impl::CreateWindowUi() {
     gridClass.lpfnWndProc = &Impl::GridProc;
     gridClass.lpszClassName = kGridClass;
     gridClass.hCursor = LoadCursorW(nullptr, IDC_HAND);
-    gridClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    gridClass.hbrBackground = nullptr;
     gridClass.style = CS_DBLCLKS;
     if (!RegisterClassExW(&gridClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
@@ -651,6 +651,7 @@ bool WallpaperLibraryWindow::Impl::CreateWindowUi() {
     SetPage(Page::Installed);
     Layout();
     EnsureWebUi();
+    if (webUi && webUi->CanUseWebUi()) SetLegacyControlsVisible(false);
     return true;
 }
 
@@ -1257,9 +1258,13 @@ bool WallpaperLibraryWindow::Show(HINSTANCE instance, WallpaperLibrary* library,
     // not refresh wallpaper, probe widget runtime, or touch Explorer attachment.
     impl_->RebuildTargets();
     ui::ApplyModernWindowChrome(impl_->window, ui::ResolveDarkModeActive());
+    const bool wasVisible = IsWindowVisible(impl_->window) != FALSE;
+    const bool cloakUntilReady = !wasVisible && impl_->webUi && impl_->webUi->PrepareCloakedShow();
     if (impl_->webUi) impl_->webUi->OnWindowShown();
     ShowWindow(impl_->window, SW_SHOWNORMAL);
-    SetForegroundWindow(impl_->window);
+    if (!cloakUntilReady) {
+        SetForegroundWindow(impl_->window);
+    }
     return true;
 }
 

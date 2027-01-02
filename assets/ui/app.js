@@ -112,18 +112,33 @@
     },
   };
 
+  function readInitParams() {
+    try {
+      return new URLSearchParams(window.location.search);
+    } catch { return new URLSearchParams(); }
+  }
+
+  const initParams = readInitParams();
+
   function readSavedLang() {
     try {
+      const qLang = initParams.get('lang');
+      if (qLang === 'en-US' || qLang === 'zh-CN') return qLang;
       const saved = window.localStorage && window.localStorage.getItem('whaledesk.lang');
       return saved === 'en-US' ? 'en-US' : 'zh-CN';
     } catch { return 'zh-CN'; }
   }
 
+  const initTheme = initParams.get('theme');
+  const initThemeMode = initParams.get('themeMode');
+
   const state = {
     tab: 'wallpapers',
     lang: readSavedLang(),
-    themeMode: 'dark',
-    resolvedDark: true,
+    themeMode: (initThemeMode === 'light' || initThemeMode === 'dark' || initThemeMode === 'system')
+      ? initThemeMode
+      : (initTheme === 'light' ? 'light' : 'dark'),
+    resolvedDark: initTheme !== 'light',
     about: null,
     safeMode: null,
     bgCompat: null,
@@ -157,6 +172,36 @@
 
   let rpcSeq = 1;
   const pendingRpc = new Map();
+  let uiReadySent = false;
+  let tabsPrewarmed = false;
+  const renderKeys = {
+    wpChips: '',
+    wpGrid: '',
+    wgChips: '',
+    wgGrid: '',
+    aiList: '',
+    logs: '',
+  };
+
+  function notifyUiReadyOnce() {
+    if (uiReadySent) return;
+    uiReadySent = true;
+    if (!hasHost()) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      try { window.chrome.webview.postMessage({ id: 0, action: 'uiReady' }); } catch {}
+    }));
+  }
+
+  function prewarmSecondaryTabsOnce() {
+    if (tabsPrewarmed || !hasHost()) return;
+    tabsPrewarmed = true;
+    setTimeout(() => {
+      loadAbout(true);
+      loadAiProfiles(true);
+      loadSkills(true);
+      loadLogs(true);
+    }, 80);
+  }
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -378,8 +423,15 @@
 
   function renderMonitorTopology(container, compact) {
     if (!container) return;
-    container.innerHTML = '';
     const monitors = state.monitors || [];
+    const boxW = container.clientWidth || (compact ? 640 : 720);
+    const boxH = container.clientHeight || (compact ? 78 : 162);
+    const topoKey = JSON.stringify(monitors.map((m, idx) => [
+      m.id, m.index || idx + 1, m.name, m.primary ? 1 : 0, m.left, m.top, m.width, m.height,
+    ])) + '|' + state.selectedMonitorId + '|' + state.lang + '|' + boxW + 'x' + boxH;
+    if (container.dataset.topoKey === topoKey) return;
+    container.dataset.topoKey = topoKey;
+    container.innerHTML = '';
     if (monitors.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'topo-empty';
@@ -412,8 +464,6 @@
     const spanW = Math.max(1, maxR - minL);
     const spanH = Math.max(1, maxB - minT);
 
-    const boxW = container.clientWidth || (compact ? 640 : 720);
-    const boxH = container.clientHeight || (compact ? 78 : 162);
     const padX = compact ? 10 : 18;
     const padY = compact ? 8 : 14;
     const availW = Math.max(40, boxW - padX * 2);
@@ -516,9 +566,13 @@
 
   function renderWallpaperChips() {
     const bar = $('wallpaperChips');
+    const counts = WALLPAPER_FILTERS.map((_, idx) => state.wallpapers.filter((w) => matchesWallpaperFilter(w, idx)).length);
+    const key = counts.join(',') + '|' + state.wallpaperFilter;
+    if (key === renderKeys.wpChips && bar.childElementCount === WALLPAPER_FILTERS.length) return;
+    renderKeys.wpChips = key;
     bar.innerHTML = '';
     WALLPAPER_FILTERS.forEach((label, idx) => {
-      const count = state.wallpapers.filter((w) => matchesWallpaperFilter(w, idx)).length;
+      const count = counts[idx];
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'chip' + (state.wallpaperFilter === idx ? ' active' : '');
@@ -540,6 +594,14 @@
     return '桌面';
   }
 
+  function syncWallpaperSelection() {
+    const grid = $('wallpaperGrid');
+    if (!grid) return;
+    grid.querySelectorAll('.wp-card').forEach((card) => {
+      card.classList.toggle('selected', card.dataset.wpId === state.selectedWallpaperId);
+    });
+  }
+
   function renderWallpapers() {
     $('navWallpaperCount').textContent = String(state.wallpapers.length);
     $('wallpaperSubtitle').textContent = `共 ${state.wallpapers.length} 项 · 支持直接拖入图片、视频或 .wdwall 包`;
@@ -547,6 +609,16 @@
     const list = filteredWallpapers();
     const grid = $('wallpaperGrid');
     const empty = $('wallpaperEmpty');
+    const wpKey = JSON.stringify(list.map((w) => [
+      w.id, w.title, w.description, w.kind, w.thumbUrl,
+      !!w.active, !!w.favorite, !!w.missing, !!w.externalMount,
+    ])) + '|' + state.wallpapers.length + '|' + state.wallpaperQuery.trim();
+    if (wpKey === renderKeys.wpGrid && grid.childElementCount === list.length) {
+      syncWallpaperSelection();
+      renderInspector();
+      return;
+    }
+    renderKeys.wpGrid = wpKey;
     grid.innerHTML = '';
 
     if (list.length === 0) {
@@ -568,8 +640,9 @@
     for (const item of list) {
       const card = document.createElement('article');
       card.className = 'wp-card' + (item.id === state.selectedWallpaperId ? ' selected' : '');
+      card.dataset.wpId = item.id;
       const thumbHtml = item.thumbUrl
-        ? `<img src="${esc(item.thumbUrl)}" alt="${esc(item.title)}" loading="lazy" />`
+        ? `<img src="${esc(item.thumbUrl)}" alt="${esc(item.title)}" loading="lazy" decoding="async" />`
         : `<div class="wp-thumb-fallback kind-${esc(item.kind)}"><span>${esc(kindBadgeLabel(item.kind))}</span></div>`;
       card.innerHTML = `
         <div class="wp-thumb">
@@ -605,7 +678,7 @@
         }
         state.selectedWallpaperId = item.id;
         state.inspectorOpen = true;
-        renderWallpapers();
+        syncWallpaperSelection();
         renderInspector();
       });
 
@@ -664,9 +737,13 @@
 
   function renderWidgetChips() {
     const bar = $('widgetChips');
+    const counts = WIDGET_FILTERS.map((_, idx) => state.widgets.filter((w) => matchesWidgetFilter(w, idx)).length);
+    const key = counts.join(',') + '|' + state.widgetFilter;
+    if (key === renderKeys.wgChips && bar.childElementCount === WIDGET_FILTERS.length) return;
+    renderKeys.wgChips = key;
     bar.innerHTML = '';
     WIDGET_FILTERS.forEach((label, idx) => {
-      const count = state.widgets.filter((w) => matchesWidgetFilter(w, idx)).length;
+      const count = counts[idx];
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'chip' + (state.widgetFilter === idx ? ' active' : '');
@@ -690,6 +767,11 @@
     });
     const grid = $('widgetGrid');
     const empty = $('widgetEmpty');
+    const wgKey = JSON.stringify(list.map((w) => [
+      w.id, w.title, w.kind, w.thumbUrl, !!w.enabled, !!w.healthy, w.statusText, w.monitor, !!w.hasSettings,
+    ])) + '|' + state.widgetFilter + '|' + q;
+    if (wgKey === renderKeys.wgGrid && grid.childElementCount === list.length) return;
+    renderKeys.wgGrid = wgKey;
     grid.innerHTML = '';
     if (list.length === 0) {
       empty.hidden = false;
@@ -702,7 +784,7 @@
       card.className = 'wp-card';
       const dotClass = !w.enabled ? '' : w.healthy ? 'ok' : 'warn';
       const preview = w.thumbUrl
-        ? `<img src="${esc(w.thumbUrl)}" alt="${esc(w.title)}" loading="lazy" />`
+        ? `<img src="${esc(w.thumbUrl)}" alt="${esc(w.title)}" loading="lazy" decoding="async" />`
         : `<span style="color:var(--text-muted);font-weight:600">${esc(w.kind === 'content' ? '自定义组件' : '原生组件')}</span>`;
       card.innerHTML = `
         <div class="wg-thumb">${preview}</div>
@@ -807,6 +889,14 @@
 
   function renderAiList() {
     const pane = $('aiProfileList');
+    const aiKey = JSON.stringify(state.aiProfiles.map((p) => [p.id, p.name, p.model, !!p.configured]));
+    if (aiKey === renderKeys.aiList && pane.childElementCount === state.aiProfiles.length && state.aiProfiles.length > 0) {
+      pane.querySelectorAll('.ai-profile-item').forEach((el) => {
+        el.classList.toggle('active', el.dataset.aiId === state.selectedAiId);
+      });
+      return;
+    }
+    renderKeys.aiList = aiKey;
     pane.innerHTML = '';
     if (state.aiProfiles.length === 0) {
       pane.innerHTML = '<div style="padding:18px 8px;color:var(--text-muted);text-align:center;font-size:12px">还没有配置<br/>点右上角「＋ 新增配置」</div>';
@@ -817,6 +907,7 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ai-profile-item' + (p.id === state.selectedAiId ? ' active' : '');
+      btn.dataset.aiId = p.id;
       const isDefault = firstConfigured && firstConfigured.id === p.id;
       btn.innerHTML = `
         <div class="ai-item-top">
@@ -829,7 +920,9 @@
         state.selectedAiId = p.id;
         state.aiProbedModels = [];
         state.aiRevealedKey = '';
-        renderAiList();
+        pane.querySelectorAll('.ai-profile-item').forEach((el) => {
+          el.classList.toggle('active', el.dataset.aiId === p.id);
+        });
         fillAiForm(p);
       });
       pane.appendChild(btn);
@@ -892,6 +985,9 @@
   function renderLogs() {
     const viewer = $('logsViewer');
     const q = state.logQuery.trim().toLowerCase();
+    const logKey = state.logLevel + '|' + q + '|' + state.logs.length + '|' + (state.logs[state.logs.length - 1] || '');
+    if (logKey === renderKeys.logs && viewer.childElementCount > 0) return;
+    renderKeys.logs = logKey;
     const lines = state.logs.filter((line) => {
       if (state.logLevel !== 'ALL' && !line.includes(`[${state.logLevel}`)) return false;
       if (q && !line.toLowerCase().includes(q)) return false;
@@ -941,6 +1037,9 @@
       renderPerformance();
     } catch (err) {
       toast(err.message || '加载状态失败', 'err');
+    } finally {
+      notifyUiReadyOnce();
+      prewarmSecondaryTabsOnce();
     }
   }
 
@@ -1041,7 +1140,7 @@
     }
   }
 
-  async function loadAiProfiles() {
+  async function loadAiProfiles(silent = false) {
     try {
       const data = await rpc('listAiProfiles');
       state.aiProfiles = data.profiles || [];
@@ -1051,11 +1150,11 @@
       renderAiList();
       fillAiForm(state.aiProfiles.find((p) => p.id === state.selectedAiId) || null);
     } catch (err) {
-      toast(err.message, 'err');
+      if (!silent) toast(err.message, 'err');
     }
   }
 
-  async function loadSkills() {
+  async function loadSkills(silent = false) {
     try {
       const data = await rpc('getSkillsContent', { domain: state.skillDomain });
       state.skillData = data;
@@ -1063,11 +1162,11 @@
       $('skillInstallBox').textContent = data.install || '';
       $('skillSpecBox').textContent = data.spec || '';
     } catch (err) {
-      toast(err.message, 'err');
+      if (!silent) toast(err.message, 'err');
     }
   }
 
-  async function loadLogs() {
+  async function loadLogs(silent = false) {
     try {
       const data = await rpc('getLogs');
       state.logs = data.lines || [];
@@ -1075,11 +1174,11 @@
       $('logsPathText').textContent = state.logsPath;
       renderLogs();
     } catch (err) {
-      toast(err.message, 'err');
+      if (!silent) toast(err.message, 'err');
     }
   }
 
-  async function loadAbout() {
+  async function loadAbout(silent = false) {
     try {
       const info = await rpc('getAboutInfo');
       state.about = info;
@@ -1099,7 +1198,7 @@
       $('aboutLogsDir').textContent = info.logsDir || '—';
       $('aboutCrashesDir').textContent = info.crashesDir || '—';
     } catch (err) {
-      toast(err.message, 'err');
+      if (!silent) toast(err.message, 'err');
     }
   }
 

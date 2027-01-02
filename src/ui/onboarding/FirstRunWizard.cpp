@@ -998,9 +998,11 @@ FirstRunWizardResult ShowFirstRunWizard(HINSTANCE instance, HWND owner, bool for
     if (!wnd) return result;
 
     app.ApplyThemeChrome();
+    whaledesk::ui::SetWindowCloaked(wnd, true);
     ShowWindow(wnd, SW_SHOW);
-    SetForegroundWindow(wnd);
     UpdateWindow(wnd);
+    whaledesk::ui::SetWindowCloaked(wnd, false);
+    SetForegroundWindow(wnd);
 
     MSG msg{};
     while (!app.closed) {
